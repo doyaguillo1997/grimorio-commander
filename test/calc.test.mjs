@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  CEDH_TOP_STAPLE_NAMES,
   buildCommanderExampleLists,
   buildTournamentRecord,
   calcBreakEvenSeries,
@@ -15,6 +16,7 @@ import {
   calcVoucherDistribution,
   getMarketPrice,
   getPlaceMultiplier,
+  isCedhStaple,
   isOldOrReservedCard,
   parsePlace,
   roundUpToStep,
@@ -681,7 +683,9 @@ test('buildCommanderExampleLists respects 100/85/75% budgets and RL toggle with 
       currency: 'eur',
     });
     assert.equal(noRl.targetBudget, Math.round(240 * pct) / 100);
-    assert.equal(noRl.lists.length, 3);
+    assert.equal(noRl.lists.length, 5);
+    assert.equal(noRl.lists.filter((l) => !l.isCedh).length, 3);
+    assert.equal(noRl.lists.filter((l) => l.isCedh).length, 2);
     for (const list of noRl.lists) {
       assert.ok(list.totalEffectiveCost <= noRl.targetBudget + 0.01);
       assert.equal(list.hasReserved, false);
@@ -761,4 +765,77 @@ test('calcTournament keeps entryFee invariant across tiers and checks chained in
   assert.equal(s48.addedCost, 300);
   assert.equal(s48.incrementalBalance, -140);
   assert.equal(s48.isCovered, false);
+});
+
+test('buildCommanderExampleLists generates 2 cEDH meta lists from cedhCards with budgets, RL toggle and +20%', () => {
+  assert.ok(CEDH_TOP_STAPLE_NAMES.length >= 80);
+  assert.equal(isCedhStaple("Thassa's Oracle"), true);
+  assert.equal(isCedhStaple('Force of Will'), true);
+  assert.equal(isCedhStaple('Colossal Dreadmaw'), false);
+
+  const generalOnly = [
+    { name: 'Casual Filler A', reserved: false, releasedAt: '2024-01-01', prices: { eur: '100.00' } },
+    { name: 'Casual Filler B', reserved: false, releasedAt: '2024-01-01', prices: { eur: '30.00' } },
+    { name: 'Casual Filler C', reserved: false, releasedAt: '2024-01-01', prices: { eur: '10.00' } },
+  ];
+  const cedhCards = [
+    { name: 'Wheel of Fortune', reserved: true, releasedAt: '1994-04-11', prices: { eur: '100.00' } }, // eff 120
+    { name: 'Ancient Tomb', reserved: false, releasedAt: '1997-10-14', prices: { eur: '70.00' } }, // eff 84
+    { name: 'Chrome Mox', reserved: false, releasedAt: '2020-08-07', prices: { eur: '75.00' } },
+    { name: 'Force of Will', reserved: false, releasedAt: '2023-01-13', prices: { eur: '60.00' } },
+    { name: 'Vampiric Tutor', reserved: false, releasedAt: '2023-01-13', prices: { eur: '38.00' } },
+    { name: 'Orcish Bowmasters', reserved: false, releasedAt: '2023-06-23', prices: { eur: '32.00' } },
+    { name: 'Flusterstorm', reserved: false, releasedAt: '2024-06-14', prices: { eur: '28.00' } },
+    { name: 'Underworld Breach', reserved: false, releasedAt: '2020-01-24', prices: { eur: '16.00' } },
+    { name: 'Lotus Petal', reserved: false, releasedAt: '1997-10-14', prices: { eur: '12.00' } }, // eff 14.4
+    { name: 'Swan Song', reserved: false, releasedAt: '2023-08-04', prices: { eur: '9.50' } },
+  ];
+  const cedhNames = new Set(cedhCards.map((c) => c.name));
+
+  for (const pct of [100, 85, 75]) {
+    const res = buildCommanderExampleLists({
+      cards: generalOnly,
+      cedhCards,
+      revenue: 240,
+      players: 16,
+      entryFee: 15,
+      budgetPct: pct,
+      includeReserved: false,
+      currency: 'eur',
+    });
+    const cedhLists = res.lists.filter((l) => l.isCedh);
+    assert.equal(cedhLists.length, 2);
+    for (const list of cedhLists) {
+      assert.ok(list.totalEffectiveCost <= res.targetBudget + 0.01);
+      assert.equal(list.hasReserved, false);
+      assert.ok(list.items.every((i) => cedhNames.has(i.card.name)));
+      assert.ok(list.items.every((i) => !i.isReserved));
+    }
+  }
+
+  const withRl = buildCommanderExampleLists({
+    cards: generalOnly,
+    cedhCards,
+    revenue: 240,
+    players: 16,
+    entryFee: 15,
+    budgetPct: 100,
+    includeReserved: true,
+    currency: 'eur',
+  });
+  const podFinal = withRl.lists.find((l) => l.id === 'cedh_pod_final');
+  const top8 = withRl.lists.find((l) => l.id === 'cedh_top8_meta');
+  assert.ok(podFinal && top8);
+  assert.equal(podFinal.category, 'cedh');
+  assert.equal(top8.category, 'cedh');
+  assert.equal(podFinal.items[0].place, '1º');
+  assert.equal(podFinal.items[1].place, '2º-4º');
+  assert.equal(podFinal.items[1].totalQty, 3);
+  assert.equal(podFinal.hasReserved, true);
+  assert.equal(podFinal.items[0].effectiveUnit, 120);
+  assert.equal(podFinal.items[0].surchargePct, 20);
+  assert.ok(podFinal.totalEffectiveCost <= 240.01);
+  assert.equal(top8.items[top8.items.length - 1].place, '5º-8º');
+  assert.equal(top8.items[top8.items.length - 1].totalQty, 4);
+  assert.ok(top8.totalEffectiveCost <= 240.01);
 });

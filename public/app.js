@@ -1,4 +1,5 @@
 import {
+  CEDH_TOP_STAPLE_NAMES,
   buildCommanderExampleLists,
   calcCedhDistribution,
   calcExampleCardCost,
@@ -64,6 +65,21 @@ const OFFLINE_COMMANDER_STAPLES = [
   { id: 'off-aluren', name: 'Aluren', setCode: 'TMP', setName: 'Tempest', collectorNumber: '213', releasedAt: '1997-10-14', reserved: true, imageSmall: '', imageNormal: '', prices: { eur: '48.00', usd: '56.00' } },
   { id: 'off-treachery', name: 'Treachery', setCode: 'UDS', setName: "Urza's Destiny", collectorNumber: '50', releasedAt: '1999-06-07', reserved: true, imageSmall: '', imageNormal: '', prices: { eur: '38.00', usd: '45.00' } },
   { id: 'off-palin', name: 'Palinchron', setCode: 'ULG', setName: "Urza's Legacy", collectorNumber: '38', releasedAt: '1999-02-15', reserved: true, imageSmall: '', imageNormal: '', prices: { eur: '28.00', usd: '34.00' } },
+  // cEDH meta staples fallback (offline)
+  { id: 'off-petal', name: 'Lotus Petal', setCode: 'TMP', setName: 'Tempest', collectorNumber: '294', releasedAt: '1997-10-14', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '15.00', usd: '18.00' } },
+  { id: 'off-misstep', name: 'Mental Misstep', setCode: 'NPH', setName: 'New Phyrexia', collectorNumber: '38', releasedAt: '2011-05-13', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '5.50', usd: '7.00' } },
+  { id: 'off-thoracle', name: "Thassa's Oracle", setCode: 'THB', setName: 'Theros Beyond Death', collectorNumber: '73', releasedAt: '2020-01-24', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '16.00', usd: '19.00' } },
+  { id: 'off-breach', name: 'Underworld Breach', setCode: 'THB', setName: 'Theros Beyond Death', collectorNumber: '161', releasedAt: '2020-01-24', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '14.00', usd: '16.00' } },
+  { id: 'off-silence', name: 'Silence', setCode: 'M14', setName: 'Magic 2014', collectorNumber: '35', releasedAt: '2013-07-19', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '8.50', usd: '10.00' } },
+  { id: 'off-bowmasters', name: 'Orcish Bowmasters', setCode: 'LTR', setName: 'Tales of Middle-earth', collectorNumber: '103', releasedAt: '2023-06-23', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '32.00', usd: '38.00' } },
+  { id: 'off-vtutor', name: 'Vampiric Tutor', setCode: 'DMR', setName: 'Dominaria Remastered', collectorNumber: '108', releasedAt: '2023-01-13', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '36.00', usd: '42.00' } },
+  { id: 'off-fon', name: 'Force of Negation', setCode: '2X2', setName: 'Double Masters 2022', collectorNumber: '50', releasedAt: '2022-07-08', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '42.00', usd: '48.00' } },
+  { id: 'off-fow', name: 'Force of Will', setCode: 'DMR', setName: 'Dominaria Remastered', collectorNumber: '50', releasedAt: '2023-01-13', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '58.00', usd: '66.00' } },
+  { id: 'off-cmox', name: 'Chrome Mox', setCode: '2XM', setName: 'Double Masters', collectorNumber: '240', releasedAt: '2020-08-07', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '72.00', usd: '84.00' } },
+  { id: 'off-moxopal', name: 'Mox Opal', setCode: '2XM', setName: 'Double Masters', collectorNumber: '275', releasedAt: '2020-08-07', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '78.00', usd: '92.00' } },
+  { id: 'off-gdrake', name: 'Gilded Drake', setCode: 'USG', setName: "Urza's Saga", collectorNumber: '76', releasedAt: '1998-10-12', reserved: true, imageSmall: '', imageNormal: '', prices: { eur: '135.00', usd: '160.00' } },
+  { id: 'off-wheel', name: 'Wheel of Fortune', setCode: '3ED', setName: 'Revised Edition', collectorNumber: '185', releasedAt: '1994-04-11', reserved: true, imageSmall: '', imageNormal: '', prices: { eur: '245.00', usd: '280.00' } },
+  { id: 'off-monolith', name: 'Grim Monolith', setCode: 'ULG', setName: "Urza's Legacy", collectorNumber: '126', releasedAt: '1999-02-15', reserved: true, imageSmall: '', imageNormal: '', prices: { eur: '295.00', usd: '330.00' } },
 ];
 
 const defaultState = () => ({
@@ -123,6 +139,7 @@ let exampleBudgetPct = 85;
 let exampleIncludeRl = false;
 let exampleVariantSeed = 0;
 let exampleNormalPool = [];
+let exampleCedhPool = [];
 let exampleRlPool = [];
 let examplePoolsLoadedFor = '';
 let examplePoolsLoading = false;
@@ -1469,12 +1486,20 @@ function getExamplePoolCards() {
   });
 }
 
+function getExampleCedhPoolCards() {
+  const source = exampleCedhPool.length ? exampleCedhPool : OFFLINE_COMMANDER_STAPLES;
+  return source.map((c) => {
+    const ov = exampleCardOverrides.get(c.name.toLowerCase());
+    return ov || c;
+  });
+}
+
 async function ensureExamplePoolsLoaded() {
   const cur = state.currency === 'usd' ? 'usd' : 'eur';
   if (examplePoolsLoading || examplePoolsLoadedFor === cur) return;
   examplePoolsLoading = true;
   if (els.examplePoolStatus) {
-    els.examplePoolStatus.textContent = 'Actualizando staples de Commander…';
+    els.examplePoolStatus.textContent = 'Actualizando staples de Commander y cEDH…';
   }
   try {
     const fetchOne = async (qBase) => {
@@ -1492,15 +1517,24 @@ async function ensureExamplePoolsLoaded() {
         throw err;
       }
     };
-    const [normalCards, rlCards] = await Promise.all([
+    const cedhChunks = [];
+    for (let i = 0; i < CEDH_TOP_STAPLE_NAMES.length; i += 30) {
+      cedhChunks.push(CEDH_TOP_STAPLE_NAMES.slice(i, i + 30));
+    }
+    const [normalCards, rlCards, ...cedhParts] = await Promise.all([
       fetchOne(`f:commander game:paper -t:basic -st:memorabilia -is:reserved ${cur}>=2`),
       fetchOne(`f:commander game:paper -st:memorabilia is:reserved ${cur}>=5`),
+      ...cedhChunks.map((chunk) =>
+        fetchOne(`(${chunk.map((n) => `!"${n}"`).join(' or ')}) game:paper -st:memorabilia`)
+      ),
     ]);
+    const cedhCards = cedhParts.flat();
     exampleNormalPool = normalCards;
     exampleRlPool = rlCards;
+    exampleCedhPool = cedhCards;
     examplePoolsLoadedFor = cur;
     if (els.examplePoolStatus) {
-      els.examplePoolStatus.textContent = `Pool Scryfall: ${normalCards.length} staples + ${rlCards.length} RL`;
+      els.examplePoolStatus.textContent = `Pool Scryfall: ${normalCards.length} Commander · ${cedhCards.length} cEDH · ${rlCards.length} RL`;
     }
     renderExampleStapleLists(calcTournament(getCalcInput()));
   } catch {
@@ -1528,6 +1562,7 @@ function renderExampleStapleLists(result) {
 
   const built = buildCommanderExampleLists({
     cards: getExamplePoolCards(),
+    cedhCards: getExampleCedhPoolCards(),
     revenue: baseRevenue,
     players: state.players,
     entryFee: result.entryFee,
@@ -1547,16 +1582,25 @@ function renderExampleStapleLists(result) {
   els.exampleListsGrid.textContent = '';
   for (const list of built.lists) {
     const cardEl = document.createElement('article');
-    cardEl.className = 'example-list-card';
+    cardEl.className = `example-list-card${list.isCedh ? ' is-cedh' : ''}`;
     cardEl.dataset.listId = list.id;
 
     const head = document.createElement('div');
     head.className = 'example-list-head';
+    const headTop = document.createElement('div');
+    headTop.className = 'example-head-top';
     const h3 = document.createElement('h3');
     h3.textContent = list.name;
+    headTop.appendChild(h3);
+    if (list.isCedh) {
+      const cBadge = document.createElement('span');
+      cBadge.className = 'badge badge-scryfall';
+      cBadge.textContent = 'Meta cEDH';
+      headTop.appendChild(cBadge);
+    }
     const sub = document.createElement('span');
     sub.textContent = list.subtitle;
-    head.append(h3, sub);
+    head.append(headTop, sub);
     cardEl.appendChild(head);
 
     if (!list.items.length) {

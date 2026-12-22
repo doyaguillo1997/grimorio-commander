@@ -617,6 +617,107 @@ export function calcVoucherDistribution(input = {}) {
   };
 }
 
+export const CEDH_TOP_STAPLE_NAMES = [
+  // Fast mana, tutors, free interaction, engines, wincons & fetchlands (low/mid -> high)
+  'Sol Ring',
+  'Arcane Signet',
+  'Lotus Petal',
+  'Mental Misstep',
+  'Swan Song',
+  "An Offer You Can't Refuse",
+  'Silence',
+  'Red Elemental Blast',
+  'Pyroblast',
+  'Veil of Summer',
+  'Swords to Plowshares',
+  'Chain of Vapor',
+  'Mystic Remora',
+  'Mystical Tutor',
+  'Worldly Tutor',
+  'Gamble',
+  'Underworld Breach',
+  "Thassa's Oracle",
+  'Tainted Pact',
+  'Demonic Consultation',
+  'Ad Nauseam',
+  'Necropotence',
+  'Drannith Magistrate',
+  'Grand Abolisher',
+  'Lotho, Corrupt Shirriff',
+  'Talion, the Kindly Lord',
+  'Pollywog Prodigy',
+  'Valley Floodcaller',
+  'Windswept Heath',
+  'Flooded Strand',
+  'Bloodstained Mire',
+  'Wooded Foothills',
+  'Polluted Delta',
+  'Marsh Flats',
+  'Arid Mesa',
+  'Esper Sentinel',
+  'Ranger-Captain of Eos',
+  'Flusterstorm',
+  'Pact of Negation',
+  'Mindbreak Trap',
+  'Opposition Agent',
+  'Ragavan, Nimble Pilferer',
+  'Misty Rainforest',
+  'Scalding Tarn',
+  'Verdant Catacombs',
+  'Boseiju, Who Endures',
+  'Otawara, Soaring City',
+  "Urza's Saga",
+  'City of Brass',
+  'Mana Confluence',
+  'Gemstone Caverns',
+  'Enlightened Tutor',
+  'Cyclonic Rift',
+  'Orcish Bowmasters',
+  'Rhystic Study',
+  'Vampiric Tutor',
+  'Demonic Tutor',
+  'Force of Negation',
+  'Fierce Guardianship',
+  'Deadly Rollick',
+  'Deflecting Swat',
+  'Force of Will',
+  'Mana Vault',
+  'Mox Amber',
+  'The One Ring',
+  'Mox Opal',
+  'Chrome Mox',
+  'Imperial Seal',
+  'Ancient Tomb',
+  // Reserved List cEDH staples (included only when includeReserved === true, +20% surcharge)
+  'Copy Artifact',
+  'Transmute Artifact',
+  "Yawgmoth's Will",
+  'Intuition',
+  'Gilded Drake',
+  'Scrubland',
+  'Plateau',
+  'Savannah',
+  'Taiga',
+  'Wheel of Fortune',
+  'Underground Sea',
+  'Bayou',
+  'Badlands',
+  'Grim Monolith',
+  'Tropical Island',
+  'Tundra',
+  "Lion's Eye Diamond",
+  'Volcanic Island',
+  'Mox Diamond',
+  "Gaea's Cradle",
+];
+
+const CEDH_STAPLE_SET = new Set(CEDH_TOP_STAPLE_NAMES.map((n) => n.toLowerCase()));
+
+export function isCedhStaple(cardOrName) {
+  const name = typeof cardOrName === 'string' ? cardOrName : cardOrName?.name;
+  return !!name && CEDH_STAPLE_SET.has(String(name).trim().toLowerCase());
+}
+
 export function isOldOrReservedCard(card) {
   const isReserved = !!card?.reserved;
   const rawYear = card?.releasedAt ? String(card.releasedAt).slice(0, 4) : '';
@@ -643,6 +744,7 @@ export function calcExampleCardCost(card, currency = 'eur') {
 
 export function buildCommanderExampleLists({
   cards = [],
+  cedhCards = null,
   revenue = 0,
   players = 16,
   entryFee = 15,
@@ -659,22 +761,32 @@ export function buildCommanderExampleLists({
   const seed = Math.max(0, Math.floor(toNum(variantSeed) ?? 0));
   const targetBudget = round2(rev * (pct / 100));
 
-  const seenNames = new Set();
-  const pool = [];
-  for (const card of Array.isArray(cards) ? cards : []) {
-    if (!card || !card.name) continue;
-    const key = String(card.name).trim().toLowerCase();
-    if (!key || seenNames.has(key)) continue;
-    const costInfo = calcExampleCardCost(card, currency);
-    if (costInfo.marketPrice <= 0) continue;
-    if (!includeReserved && costInfo.isReserved) continue;
-    seenNames.add(key);
-    pool.push({ card, ...costInfo });
-  }
+  const buildPool = (rawList) => {
+    const seenNames = new Set();
+    const out = [];
+    for (const card of Array.isArray(rawList) ? rawList : []) {
+      if (!card || !card.name) continue;
+      const key = String(card.name).trim().toLowerCase();
+      if (!key || seenNames.has(key)) continue;
+      const costInfo = calcExampleCardCost(card, currency);
+      if (costInfo.marketPrice <= 0) continue;
+      if (!includeReserved && costInfo.isReserved) continue;
+      seenNames.add(key);
+      out.push({ card, ...costInfo });
+    }
+    return out;
+  };
 
-  const pickForSlot = (targetUnit, maxUnit, usedNames, preferReserved, listSalt) => {
+  const generalPool = buildPool(cards);
+  const rawCedhSource = Array.isArray(cedhCards)
+    ? cedhCards
+    : (Array.isArray(cards) ? cards : []).filter((c) => isCedhStaple(c));
+  const rawCedhPool = buildPool(rawCedhSource);
+  const cedhPool = rawCedhPool.length >= 3 ? rawCedhPool : generalPool;
+
+  const pickForSlot = (activePool, targetUnit, maxUnit, usedNames, preferReserved, listSalt) => {
     if (maxUnit <= 0) return null;
-    const eligible = pool.filter(
+    const eligible = activePool.filter(
       (c) => !usedNames.has(c.card.name.toLowerCase()) && c.effectiveCost <= maxUnit + 1e-9
     );
     if (!eligible.length) return null;
@@ -686,7 +798,10 @@ export function buildCommanderExampleLists({
     });
     scored.sort((a, b) => a.score - b.score);
 
-    const windowSize = Math.min(scored.length, Math.max(1, Math.min(5, scored.filter((x) => x.score <= scored[0].score + 0.45).length)));
+    const windowSize = Math.min(
+      scored.length,
+      Math.max(1, Math.min(5, scored.filter((x) => x.score <= scored[0].score + 0.45).length))
+    );
     const idx = (seed + listSalt) % windowSize;
     return scored[idx].c;
   };
@@ -694,6 +809,8 @@ export function buildCommanderExampleLists({
   const templates = [
     {
       id: 'pod_final',
+      category: 'commander',
+      isCedh: false,
       name: 'Pod Final · Top 4',
       subtitle: 'Alta recompensa en la mesa final',
       slots: [
@@ -704,6 +821,8 @@ export function buildCommanderExampleLists({
     },
     {
       id: 'balanced_raffle',
+      category: 'commander',
+      isCedh: false,
       name: 'Equilibrada · Top 4 + Sorteo',
       subtitle: 'Mesa final + incentivo para todos',
       slots: [
@@ -715,6 +834,8 @@ export function buildCommanderExampleLists({
     },
     {
       id: 'wide_pods',
+      category: 'commander',
+      isCedh: false,
       name: 'Reparto Amplio · Top 8',
       subtitle: 'Premia dos mesas completas',
       slots: [
@@ -724,9 +845,34 @@ export function buildCommanderExampleLists({
         { place: '5º-8º', weight: 0.32, qty: 1, maxRecipients: 8, preferRl: false },
       ],
     },
+    {
+      id: 'cedh_pod_final',
+      category: 'cedh',
+      isCedh: true,
+      name: 'cEDH · Mesa Final (55/15/15/15)',
+      subtitle: 'Staple top al campeón y 3 staples iguales para 2º-4º',
+      slots: [
+        { place: '1º', weight: 0.55, qty: 1, maxRecipients: 1, preferRl: true },
+        { place: '2º-4º', weight: 0.45, qty: 1, maxRecipients: 4, preferRl: false },
+      ],
+    },
+    {
+      id: 'cedh_top8_meta',
+      category: 'cedh',
+      isCedh: true,
+      name: 'cEDH · Pod Final + Semifinalistas',
+      subtitle: 'Premios meta cEDH para Top 4 y staples jugables en 5º-8º',
+      slots: [
+        { place: '1º', weight: 0.34, qty: 1, maxRecipients: 1, preferRl: true },
+        { place: '2º', weight: 0.22, qty: 1, maxRecipients: 2, preferRl: true },
+        { place: '3º-4º', weight: 0.24, qty: 1, maxRecipients: 4, preferRl: false },
+        { place: '5º-8º', weight: 0.2, qty: 1, maxRecipients: 8, preferRl: false },
+      ],
+    },
   ];
 
   const lists = templates.map((tpl, tIdx) => {
+    const activePool = tpl.isCedh ? cedhPool : generalPool;
     const usedNames = new Set();
     const items = [];
     let totalMarket = 0;
@@ -746,7 +892,14 @@ export function buildCommanderExampleLists({
       const slotBudget = round2(targetBudget * (slot.weight / weightSum));
       const targetUnit = slotBudget / totalQty;
       const maxUnit = Math.min(remaining, Math.max(slotBudget * 1.15, slotBudget)) / totalQty;
-      const picked = pickForSlot(targetUnit, maxUnit, usedNames, slot.preferRl, tIdx * 3 + sIdx);
+      const picked = pickForSlot(
+        activePool,
+        targetUnit,
+        maxUnit,
+        usedNames,
+        slot.preferRl,
+        tIdx * 3 + sIdx
+      );
       if (!picked) continue;
 
       usedNames.add(picked.card.name.toLowerCase());
@@ -780,6 +933,8 @@ export function buildCommanderExampleLists({
 
     return {
       id: tpl.id,
+      category: tpl.category,
+      isCedh: tpl.isCedh,
       name: tpl.name,
       subtitle: tpl.subtitle,
       items,

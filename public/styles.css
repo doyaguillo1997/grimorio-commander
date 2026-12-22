@@ -891,11 +891,12 @@ textarea.mac-input {
 
 .example-lists-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 12px;
 }
 
 .example-list-card {
+  grid-column: span 2;
   background: #14111a;
   border: 1px solid var(--brass-dim);
   display: flex;
@@ -904,14 +905,36 @@ textarea.mac-input {
   min-width: 0;
 }
 
+.example-list-card.is-cedh {
+  grid-column: span 3;
+  background: linear-gradient(180deg, #161524 0%, #12101a 100%);
+  border-color: rgba(124, 154, 232, 0.42);
+}
+
 .example-list-card:hover {
   border-color: var(--brass);
+}
+
+.example-list-card.is-cedh:hover {
+  border-color: var(--arcane);
 }
 
 .example-list-head {
   padding: 9px 11px;
   border-bottom: 1px solid var(--hairline);
   background: rgba(184, 148, 82, 0.06);
+}
+
+.example-list-card.is-cedh .example-list-head {
+  background: rgba(124, 154, 232, 0.09);
+  border-bottom-color: rgba(124, 154, 232, 0.22);
+}
+
+.example-head-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
 }
 
 .example-list-head h3 {
@@ -921,6 +944,10 @@ textarea.mac-input {
   font-weight: 700;
   letter-spacing: 0.05em;
   color: var(--brass-bright);
+}
+
+.example-list-card.is-cedh .example-list-head h3 {
+  color: #b7cbff;
 }
 
 .example-list-head span {
@@ -1503,6 +1530,7 @@ textarea.mac-input {
   .realm-stage { padding: 0; }
   .codex-frame { border: 0; outline: 0; border-radius: 0; }
   .example-lists-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .example-list-card, .example-list-card.is-cedh { grid-column: span 1; }
   .analytics-grid { grid-template-columns: 1fr; }
   .cedh-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
