@@ -1,0 +1,19 @@
+{
+  "name": "tournament-calc",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/",
+    "build:mac": "sh scripts/build-mac.sh",
+    "build:dmg": "sh scripts/build-dmg.sh",
+    "db:start": "lsof -i :27017 >/dev/null 2>&1 || mongod --config /usr/local/etc/mongod.conf --fork"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "mongodb": "^5.9.2"
+  }
+}

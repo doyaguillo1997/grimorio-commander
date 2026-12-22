@@ -1,0 +1,1108 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Grimorio Commander · Calculadora de Torneos</title>
+    <link rel="icon" href="./icon.png" />
+    <link rel="apple-touch-icon" href="./icon.png" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="realm-stage">
+      <div class="codex-frame" role="application" aria-label="Grimorio Commander">
+        <!-- RPG Ledger Topbar -->
+        <header class="titlebar">
+          <div class="titlebar-left">
+            <div class="guild-crest">
+              <img class="app-icon" src="./icon.png" alt="" aria-hidden="true" />
+              <div class="guild-title">
+                <h1>Grimorio Commander</h1>
+                <span class="guild-sub">Códice de Premios · Mesas de 4</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="titlebar-center">
+            <nav class="segmented nav-segmented" role="tablist" aria-label="Vistas principales">
+              <button type="button" class="seg-btn active" data-view="designer" role="tab" aria-selected="true">Mesa</button>
+              <button type="button" class="seg-btn" data-view="cedh" role="tab" aria-selected="false">cEDH</button>
+              <button type="button" class="seg-btn" data-view="history" role="tab" aria-selected="false">Crónica <span class="count-pill" id="history-count">0</span></button>
+              <button type="button" class="seg-btn" data-view="insights" role="tab" aria-selected="false">Oráculo</button>
+            </nav>
+          </div>
+
+          <div class="titlebar-right">
+            <span id="db-status-pill" class="db-pill is-local" title="Guardado en localStorage">Local</span>
+            <div class="segmented" role="group" aria-label="Moneda">
+              <button type="button" class="seg-btn active" data-currency="eur">€</button>
+              <button type="button" class="seg-btn" data-currency="usd">$</button>
+            </div>
+            <button type="button" id="btn-open-save" class="mac-btn mac-btn-primary">Registrar</button>
+            <button type="button" id="btn-reset" class="mac-btn mac-btn-toolbar">Reiniciar</button>
+          </div>
+        </header>
+
+        <!-- View 1: Commander Table Designer -->
+        <div id="view-designer" class="window-body">
+          <!-- Left Ledger Column -->
+          <aside class="sidebar" aria-label="Parámetros del torneo Commander">
+            <div class="sidebar-section">
+              <h2 class="section-heading">Convocatoria Base</h2>
+              <div class="inset-group">
+                <div class="inset-row">
+                  <label for="input-players">Jugadores base</label>
+                  <input id="input-players" class="mac-input compact" type="number" min="4" max="1000" step="1" value="16" />
+                </div>
+                <div class="inset-row inset-row-stack">
+                  <span id="pods-hint" class="pods-hint">4 mesas de 4 jugadores</span>
+                  <div class="chip-row" aria-label="Presets de mesas Commander">
+                    <button type="button" class="chip" data-players="8">8</button>
+                    <button type="button" class="chip" data-players="12">12</button>
+                    <button type="button" class="chip active" data-players="16">16</button>
+                    <button type="button" class="chip" data-players="20">20</button>
+                    <button type="button" class="chip" data-players="24">24</button>
+                    <button type="button" class="chip" data-players="32">32</button>
+                  </div>
+                </div>
+                <div id="sim-active-banner" class="inset-row inset-row-stack sim-banner hidden" aria-live="polite">
+                  <span id="sim-banner-label">Simulando 32 jug. (base: 16)</span>
+                  <button type="button" id="btn-exit-sim" class="mac-btn mac-btn-secondary mac-btn-sm">Volver a Base</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="sidebar-section">
+              <h2 class="section-heading">Tributo y Regla</h2>
+              <div class="inset-group">
+                <div class="inset-row inset-row-stack">
+                  <div class="segmented full" role="group" aria-label="Modo de cálculo">
+                    <button type="button" class="seg-btn active" data-mode="entry">Entrada</button>
+                    <button type="button" class="seg-btn" data-mode="fixed">Fijo</button>
+                    <button type="button" class="seg-btn" data-mode="percent">% Margen</button>
+                  </div>
+                </div>
+
+                <div class="inset-row" id="group-entry">
+                  <label for="input-fixed-entry">Entrada (<span class="cur-symbol">€</span>)</label>
+                  <input id="input-fixed-entry" class="mac-input compact" type="number" min="0" step="0.5" value="15" />
+                </div>
+
+                <div class="inset-row hidden" id="group-fixed">
+                  <label for="input-profit-fixed">Beneficio (<span class="cur-symbol">€</span>)</label>
+                  <input id="input-profit-fixed" class="mac-input compact" type="number" min="0" step="0.5" value="25" />
+                </div>
+
+                <div class="inset-row hidden" id="group-percent">
+                  <label for="input-profit-pct">Margen (%)</label>
+                  <input id="input-profit-pct" class="mac-input compact" type="number" min="0" step="1" value="25" />
+                </div>
+
+                <div class="inset-row hidden" id="group-rounding">
+                  <label for="select-rounding">Redondeo</label>
+                  <select id="select-rounding" class="mac-select compact-sel">
+                    <option value="0">Exacto</option>
+                    <option value="0.5">0,50</option>
+                    <option value="1" selected>1,00</option>
+                    <option value="2.5">2,50</option>
+                    <option value="5">5,00</option>
+                  </select>
+                </div>
+              </div>
+              <p class="section-footnote">La entrada se calcula sobre el tramo base y permanece fija al subir tramos.</p>
+            </div>
+
+            <div class="sidebar-section">
+              <h2 class="section-heading">Arcas y Gastos</h2>
+              <div class="inset-group">
+                <div class="inset-row">
+                  <label for="input-extra-costs">Costes extra (<span class="cur-symbol">€</span>)</label>
+                  <input id="input-extra-costs" class="mac-input compact" type="number" min="0" step="0.5" value="0" />
+                </div>
+                <div class="inset-row">
+                  <label for="input-prize-budget">Presupuesto (<span class="cur-symbol">€</span>)</label>
+                  <input id="input-prize-budget" class="mac-input compact" type="number" min="0" step="1" value="0" />
+                </div>
+                <div id="budget-meter" class="inset-row inset-row-stack budget-meter hidden" aria-live="polite">
+                  <div class="breakdown-head">
+                    <span>Uso presupuesto</span>
+                    <strong id="budget-meter-label">0%</strong>
+                  </div>
+                  <div class="bar-track">
+                    <div class="bar-seg budget-bar" id="budget-bar" style="width: 0%"></div>
+                  </div>
+                  <span class="field-hint" id="budget-meter-detail"></span>
+                </div>
+              </div>
+              <p class="section-footnote">Local, árbitro, fundas o envío. Presupuesto 0 = sin límite.</p>
+            </div>
+
+            <div class="sidebar-section">
+              <h2 class="section-heading">Balance del Botín</h2>
+              <div class="inset-group">
+                <div class="inset-row inset-row-stack">
+                  <div class="breakdown-head">
+                    <span>Coste activo</span>
+                    <strong id="breakdown-cost-label">0,00 €</strong>
+                  </div>
+                  <div class="bar-track" aria-hidden="true">
+                    <div class="bar-seg bar-prizes" id="bar-prizes" style="width: 0%"></div>
+                    <div class="bar-seg bar-extra" id="bar-extra" style="width: 0%"></div>
+                    <div class="bar-seg bar-profit" id="bar-profit" style="width: 0%"></div>
+                  </div>
+                  <div class="legend">
+                    <span><i class="dot dot-prizes"></i>Premios <strong id="leg-prizes">0%</strong></span>
+                    <span><i class="dot dot-extra"></i>Extras <strong id="leg-extra">0%</strong></span>
+                    <span><i class="dot dot-profit"></i>Beneficio <strong id="leg-profit">0%</strong></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </aside>
+
+          <!-- Main Content Chronicle -->
+          <main class="content">
+            <!-- Unified Economic Summary Strip -->
+            <section class="summary-strip" aria-label="Resumen económico Commander">
+              <div class="summary-cell summary-accent">
+                <span class="kpi-label" id="kpi-entry-label">Entrada fija / jug.</span>
+                <strong class="kpi-value" id="kpi-entry">15,00 €</strong>
+                <span class="kpi-meta" id="kpi-entry-meta">Premios / ingreso: 0.0%</span>
+              </div>
+
+              <div class="summary-cell">
+                <span class="kpi-label">Coste premios</span>
+                <div class="kpi-val-row">
+                  <strong class="kpi-value" id="kpi-prizes">0,00 €</strong>
+                  <span id="kpi-leverage" class="badge badge-leverage hidden">1,00x</span>
+                </div>
+                <span class="kpi-meta" id="kpi-prizes-meta">Valor mercado: 0,00 €</span>
+              </div>
+
+              <div class="summary-cell">
+                <span class="kpi-label">Beneficio neto</span>
+                <strong class="kpi-value" id="kpi-profit">0,00 €</strong>
+                <span class="kpi-meta" id="kpi-profit-meta">Margen: 0% · 0,00 € / jug.</span>
+              </div>
+
+              <div class="summary-cell">
+                <span class="kpi-label">Equilibrio</span>
+                <strong class="kpi-value" id="kpi-breakeven">0 jug.</strong>
+                <span class="kpi-meta" id="kpi-revenue">Recaudación: 0,00 €</span>
+              </div>
+            </section>
+
+            <!-- Profit Target Advice Banner -->
+            <div id="profit-advice-banner" class="advice-banner hidden" role="status" aria-live="polite">
+              <div class="advice-main">
+                <span class="advice-icon" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" fill="none"><path d="M8 2.2 14.2 13H1.8L8 2.2Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 6.4v3.2M8 11.4h.01" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+                </span>
+                <p id="profit-advice-msg" class="advice-msg"></p>
+              </div>
+              <div class="advice-foot">
+                <div id="profit-advice-slots" class="advice-slots"></div>
+                <button type="button" id="btn-advice-staples" class="mac-btn mac-btn-secondary mac-btn-sm">Abrir Staples</button>
+              </div>
+            </div>
+
+            <!-- Commander Example Prize Lists (Entry mode only) -->
+            <section class="surface-card example-lists-section" id="staple-lists-card" aria-label="Listas de premios recomendadas con staples de Commander">
+              <div class="card-head">
+                <div>
+                  <h2>Listas de Premios · Staples Commander</h2>
+                  <span class="field-hint">Calculadas con precio publicado Scryfall. Cartas antiguas (≤2003) o Reserved List añaden <strong>+20%</strong>.</span>
+                </div>
+                <div class="example-toolbar">
+                  <div class="segmented" role="group" aria-label="Porcentaje de recaudación para premios">
+                    <button type="button" class="seg-btn" data-example-pct="100">100%</button>
+                    <button type="button" class="seg-btn active" data-example-pct="85">85%</button>
+                    <button type="button" class="seg-btn" data-example-pct="75">75%</button>
+                  </div>
+                  <label class="mac-switch-wrap">
+                    <input id="toggle-example-rl" type="checkbox" class="mac-switch-input" />
+                    <span class="mac-switch" aria-hidden="true"></span>
+                    <span>Incluir Reserved List</span>
+                  </label>
+                  <button type="button" id="btn-reroll-examples" class="mac-btn mac-btn-secondary mac-btn-sm">Rotar propuestas</button>
+                </div>
+              </div>
+
+              <div class="example-meta-bar">
+                <span id="example-budget-label" class="example-budget-label">Bote ejemplo (85%): 204,00 € sobre 240,00 €</span>
+                <span id="example-dest-label" class="example-dest-label">Se aplicarán al tramo: <strong>Base</strong></span>
+                <span id="example-pool-status" class="field-hint">Cargando staples de Commander…</span>
+              </div>
+
+              <div id="example-lists-grid" class="example-lists-grid"></div>
+            </section>
+
+            <!-- Analytics Grid: Break-even & Player ROI -->
+            <section class="analytics-grid" aria-label="Análisis de rentabilidad">
+              <article class="surface-card">
+                <div class="card-head">
+                  <h2>Punto de Equilibrio</h2>
+                  <span class="field-hint">Arrastra la línea dorada o pulsa en el mapa</span>
+                </div>
+                <div id="breakeven-chart"></div>
+              </article>
+
+              <article class="surface-card">
+                <div class="card-head">
+                  <h2>Retorno por Puesto</h2>
+                  <span class="field-hint">Valor de mercado percibido</span>
+                </div>
+                <div id="payout-chart"></div>
+              </article>
+            </section>
+
+            <!-- Prize Composer Card -->
+            <section class="surface-card" id="composer-card" aria-label="Añadir premio">
+              <div class="card-head">
+                <h2>Forja de Premios</h2>
+                <div class="segmented" role="group" aria-label="Tipo de premio">
+                  <button type="button" class="seg-btn active" data-add-tab="card">Carta</button>
+                  <button type="button" class="seg-btn" data-add-tab="staples">Staples Commander</button>
+                  <button type="button" class="seg-btn" data-add-tab="voucher">Vales y Sellado</button>
+                  <button type="button" class="seg-btn" data-add-tab="raffle">Sorteo / Stock</button>
+                </div>
+              </div>
+
+              <!-- Destination panel selector + inline tier creator -->
+              <div class="dest-bar" aria-label="Tramo destino">
+                <div class="dest-left">
+                  <span class="dest-label">Tramo destino:</span>
+                  <div id="tier-target-chips" class="tier-target-chips"></div>
+                </div>
+                <div class="dest-create">
+                  <button type="button" class="chip" data-quick-tier="24">+24</button>
+                  <button type="button" class="chip" data-quick-tier="32">+32</button>
+                  <button type="button" class="chip" data-quick-tier="48">+48</button>
+                  <button type="button" class="chip" data-quick-tier="64">+64</button>
+                  <input id="composer-new-tier" class="mac-input tier-new-inp" type="number" min="2" max="500" step="1" placeholder="N" aria-label="Crear tramo desde compositor" />
+                  <button type="button" id="btn-composer-add-tier" class="mac-btn mac-btn-secondary mac-btn-sm">+ Tramo</button>
+                </div>
+              </div>
+
+              <!-- Card Search Picker -->
+              <div id="tab-card" class="add-box">
+                <div class="search-row">
+                  <div class="combobox-wrap">
+                    <svg class="search-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                      <circle cx="9" cy="9" r="5.5" stroke="currentColor" stroke-width="1.6" />
+                      <path d="M13.2 13.2L17 17" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                    </svg>
+                    <label for="card-search" class="sr-only">Buscar carta de Magic</label>
+                    <input
+                      id="card-search"
+                      class="mac-input search-input"
+                      type="search"
+                      autocomplete="off"
+                      spellcheck="false"
+                      role="combobox"
+                      aria-expanded="false"
+                      aria-autocomplete="list"
+                      aria-controls="card-results"
+                      placeholder="Buscar carta de Commander (Rhystic Study, Ancient Tomb, Sol Ring…)"
+                    />
+                    <span id="search-status" class="search-status" aria-live="polite"></span>
+                    <ul id="card-results" class="results-dropdown hidden" role="listbox" aria-label="Resultados de Scryfall"></ul>
+                  </div>
+
+                  <label class="mac-switch-wrap">
+                    <input id="toggle-prints" type="checkbox" class="mac-switch-input" />
+                    <span class="mac-switch" aria-hidden="true"></span>
+                    <span>Todas las ediciones</span>
+                  </label>
+                </div>
+
+                <div id="search-error" class="alert hidden" role="alert"></div>
+
+                <!-- Saved Cards Strip (IndexedDB offline image cache) -->
+                <section id="saved-cards" class="saved-cards hidden" aria-label="Cartas guardadas">
+                  <div class="saved-cards-head">
+                    <span>Archivo arcano · imágenes guardadas sin conexión</span>
+                    <span class="count-pill" id="saved-cards-count">0</span>
+                  </div>
+                  <div id="saved-cards-list" class="saved-cards-list"></div>
+                </section>
+
+                <!-- Selected Card Preview -->
+                <div id="selected-card-box" class="selected-preview hidden">
+                  <div class="preview-art-wrap">
+                    <img id="preview-img" src="" alt="" />
+                  </div>
+                  <div class="preview-info">
+                    <div class="preview-head">
+                      <div>
+                        <h3 id="preview-name"></h3>
+                        <p class="preview-meta" id="preview-meta"></p>
+                      </div>
+                      <button type="button" id="btn-clear-card" class="mac-btn mac-btn-secondary mac-btn-sm">Cambiar</button>
+                    </div>
+
+                    <div class="preview-grid">
+                      <div class="field-stack">
+                        <label for="preview-version">Versión / edición</label>
+                        <select id="preview-version" class="mac-select"></select>
+                      </div>
+
+                      <div class="field-stack">
+                        <label for="preview-finish">Acabado</label>
+                        <select id="preview-finish" class="mac-select">
+                          <option value="nonfoil">Normal</option>
+                          <option value="foil">Foil</option>
+                        </select>
+                      </div>
+
+                      <div class="field-stack">
+                        <label for="preview-condition">Estado</label>
+                        <select id="preview-condition" class="mac-select">
+                          <option value="MT">MT · Mint</option>
+                          <option value="NM" selected>NM · Near Mint</option>
+                          <option value="EX">EX · Excellent</option>
+                          <option value="GD">GD · Good</option>
+                          <option value="LP">LP · Light Played</option>
+                          <option value="PL">PL · Played</option>
+                          <option value="PO">PO · Poor</option>
+                        </select>
+                      </div>
+
+                      <div class="field-stack">
+                        <label for="preview-place">Puesto</label>
+                        <input id="preview-place" class="mac-input" type="text" list="place-options" placeholder="1º" />
+                      </div>
+
+                      <div class="field-stack">
+                        <label for="preview-qty">Cantidad</label>
+                        <input id="preview-qty" class="mac-input" type="number" min="1" max="999" placeholder="1" />
+                      </div>
+
+                      <div class="field-stack">
+                        <label for="preview-price">Coste adq. (<span class="cur-symbol">€</span>)</label>
+                        <input id="preview-price" class="mac-input" type="number" min="0" step="0.01" placeholder="0.00" />
+                      </div>
+                    </div>
+
+                    <p id="preview-condition-hint" class="field-hint condition-hint hidden"></p>
+
+                    <div class="preview-footer">
+                      <span class="field-hint" id="preview-market-note"></span>
+                      <button type="button" id="btn-add-card" class="mac-btn mac-btn-primary">Añadir a Base</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Commander Staples Tab (Full paginated 175/page + version picker) -->
+              <div id="tab-staples" class="add-box hidden">
+                <div class="form-grid form-grid-5">
+                  <div class="field-stack">
+                    <label for="staples-query">Buscar en Commander</label>
+                    <input id="staples-query" class="mac-input" type="search" placeholder="Opcional (ej. tutor, land, mana…)" />
+                  </div>
+                  <div class="field-stack">
+                    <label for="staples-min">Precio mín (<span class="cur-symbol">€</span>)</label>
+                    <input id="staples-min" class="mac-input" type="number" min="0" step="0.5" value="2" />
+                  </div>
+                  <div class="field-stack">
+                    <label for="staples-max">Precio máx (<span class="cur-symbol">€</span>, 0=∞)</label>
+                    <input id="staples-max" class="mac-input" type="number" min="0" step="1" value="0" />
+                  </div>
+                  <div class="field-stack">
+                    <label for="staples-rl-filter">Reserved List</label>
+                    <select id="staples-rl-filter" class="mac-select">
+                      <option value="all" selected>Todas las cartas</option>
+                      <option value="no_rl">Sin Reserved List</option>
+                      <option value="only_rl">Solo Reserved List</option>
+                    </select>
+                  </div>
+                  <div class="field-stack">
+                    <label for="staples-place">Puesto al añadir</label>
+                    <input id="staples-place" class="mac-input" type="text" list="place-options" value="1º" />
+                  </div>
+                </div>
+                <div class="staples-count-bar">
+                  <span id="staples-count-label" class="field-hint">Catálogo completo de staples de Commander ordenado por EDHREC (175 por página).</span>
+                  <span class="field-hint">Pulsa «Elegir versión…» para seleccionar edición, acabado y estado.</span>
+                </div>
+                <div id="staples-error" class="alert hidden" role="alert"></div>
+                <div id="staples-status" class="staples-status hidden"></div>
+                <div id="staples-grid" class="staples-grid"></div>
+                <div id="staples-pager" class="staples-pager hidden">
+                  <button type="button" id="btn-staples-more" class="mac-btn mac-btn-secondary">Cargar más staples</button>
+                  <div id="staples-sentinel" class="staples-sentinel" aria-hidden="true"></div>
+                </div>
+              </div>
+
+              <!-- Vales, Sellado & Custom Tab -->
+              <div id="tab-voucher" class="add-box hidden">
+                <div class="vs-subbar">
+                  <div class="segmented" role="group" aria-label="Subtipo de premio">
+                    <button type="button" class="seg-btn active" data-vs-kind="voucher">Vale tienda</button>
+                    <button type="button" class="seg-btn" data-vs-kind="sealed">Sellado dist.</button>
+                    <button type="button" class="seg-btn" data-vs-kind="custom">Otro premio</button>
+                  </div>
+                </div>
+
+                <!-- Subpanel: Vale tienda -->
+                <div id="vs-panel-voucher" class="vs-panel">
+                  <div class="form-grid form-grid-4">
+                    <div class="field-stack">
+                      <label for="voucher-face">Valor facial PVP (<span class="cur-symbol">€</span>)</label>
+                      <input id="voucher-face" class="mac-input" type="number" min="0" step="0.5" placeholder="25,00" />
+                    </div>
+                    <div class="field-stack">
+                      <label for="voucher-margin">Margen tienda (%)</label>
+                      <input id="voucher-margin" class="mac-input" type="number" min="0" max="95" step="1" placeholder="40" />
+                    </div>
+                    <div class="field-stack">
+                      <label for="voucher-place">Puesto</label>
+                      <input id="voucher-place" class="mac-input" type="text" list="place-options" placeholder="1º" />
+                    </div>
+                    <div class="field-stack">
+                      <label for="voucher-qty">Cantidad</label>
+                      <input id="voucher-qty" class="mac-input" type="number" min="1" max="999" placeholder="1" />
+                    </div>
+                  </div>
+                  <div class="preview-footer">
+                    <span class="field-hint" id="voucher-live-hint">Introduce el valor facial para ver el coste real</span>
+                    <button type="button" id="btn-add-voucher" class="mac-btn mac-btn-primary">Añadir a Base</button>
+                  </div>
+                </div>
+
+                <!-- Subpanel: Sellado distribuidor -->
+                <div id="vs-panel-sealed" class="vs-panel hidden">
+                  <div class="preset-chips-row" aria-label="Presets de sellado">
+                    <button type="button" class="chip" data-sealed-preset="play">Sobre Play (3,40 / 5,50)</button>
+                    <button type="button" class="chip" data-sealed-preset="collector">Sobre Collector (17,50 / 26,00)</button>
+                    <button type="button" class="chip" data-sealed-preset="bundle">Bundle (30,00 / 45,00)</button>
+                  </div>
+                  <div class="form-grid form-grid-5">
+                    <div class="field-stack">
+                      <label for="sealed-name">Nombre</label>
+                      <input id="sealed-name" class="mac-input" type="text" placeholder="Ej. Sobre Play" />
+                    </div>
+                    <div class="field-stack">
+                      <label for="sealed-cost">Coste dist. (<span class="cur-symbol">€</span>)</label>
+                      <input id="sealed-cost" class="mac-input" type="number" min="0" step="0.01" placeholder="3,40" />
+                    </div>
+                    <div class="field-stack">
+                      <label for="sealed-market">PVP percibido (<span class="cur-symbol">€</span>)</label>
+                      <input id="sealed-market" class="mac-input" type="number" min="0" step="0.01" placeholder="5,50" />
+                    </div>
+                    <div class="field-stack">
+                      <label for="sealed-place">Puesto</label>
+                      <input id="sealed-place" class="mac-input" type="text" list="place-options" placeholder="3º-4º" />
+                    </div>
+                    <div class="field-stack">
+                      <label for="sealed-qty">Cantidad</label>
+                      <input id="sealed-qty" class="mac-input" type="number" min="1" max="999" placeholder="1" />
+                    </div>
+                  </div>
+                  <div class="preview-footer">
+                    <span class="field-hint">El coste real entra en tu margen y el PVP en el retorno del jugador.</span>
+                    <button type="button" id="btn-add-sealed" class="mac-btn mac-btn-primary">Añadir a Base</button>
+                  </div>
+                </div>
+
+                <!-- Subpanel: Custom Prize Form -->
+                <div id="vs-panel-custom" class="vs-panel hidden">
+                  <div class="form-grid form-grid-4">
+                    <div class="field-stack">
+                      <label for="custom-name">Descripción</label>
+                      <input id="custom-name" class="mac-input" type="text" placeholder="Ej. Tapete, Fundas, Caja…" />
+                    </div>
+                    <div class="field-stack">
+                      <label for="custom-place">Puesto</label>
+                      <input id="custom-place" class="mac-input" type="text" list="place-options" placeholder="2º" />
+                    </div>
+                    <div class="field-stack">
+                      <label for="custom-qty">Cantidad</label>
+                      <input id="custom-qty" class="mac-input" type="number" min="1" max="999" placeholder="1" />
+                    </div>
+                    <div class="field-stack">
+                      <label for="custom-price">Coste adq. (<span class="cur-symbol">€</span>)</label>
+                      <input id="custom-price" class="mac-input" type="number" min="0" step="0.01" placeholder="5,00" />
+                    </div>
+                  </div>
+                  <div class="preview-footer">
+                    <span class="field-hint">Premio genérico con coste manual directo.</span>
+                    <button type="button" id="btn-add-custom" class="mac-btn mac-btn-primary">Añadir a Base</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Raffle / Dead Stock Tab -->
+              <div id="tab-raffle" class="add-box hidden">
+                <div class="form-grid form-grid-5">
+                  <div class="field-stack">
+                    <label for="raffle-name">Artículo de stock</label>
+                    <input id="raffle-name" class="mac-input" type="text" placeholder="Ej. Tapete evento anterior, Promo…" />
+                  </div>
+                  <div class="field-stack">
+                    <label for="raffle-cost">Coste real (<span class="cur-symbol">€</span>)</label>
+                    <input id="raffle-cost" class="mac-input" type="number" min="0" step="0.01" placeholder="4,00" />
+                  </div>
+                  <div class="field-stack">
+                    <label for="raffle-market">PVP percibido (<span class="cur-symbol">€</span>)</label>
+                    <input id="raffle-market" class="mac-input" type="number" min="0" step="0.01" placeholder="18,00" />
+                  </div>
+                  <div class="field-stack">
+                    <label for="raffle-qty">Unidades</label>
+                    <input id="raffle-qty" class="mac-input" type="number" min="1" max="999" placeholder="1" />
+                  </div>
+                  <div class="field-stack">
+                    <label for="raffle-place">Puesto</label>
+                    <input id="raffle-place" class="mac-input" type="text" list="place-options" placeholder="Sorteo" />
+                  </div>
+                </div>
+                <div class="preview-footer">
+                  <span class="field-hint" id="raffle-live-hint">Introduce coste y PVP para ver el impacto</span>
+                  <button type="button" id="btn-add-raffle" class="mac-btn mac-btn-primary">Añadir a Base</button>
+                </div>
+              </div>
+            </section>
+
+            <!-- Separate Prize Panels by Attendance Tier -->
+            <section id="prize-panels-section" class="prize-panels-section" aria-label="Botín por asistencia">
+              <div class="section-bar">
+                <div class="section-bar-left">
+                  <h2>Botín por Tramos <span class="count-pill" id="prize-count">0</span></h2>
+                  <span class="warning-text" id="missing-price-warning"></span>
+                </div>
+                <div class="tier-create-bar" aria-label="Crear nuevo tramo de asistencia">
+                  <button type="button" class="chip" data-quick-tier="24">+24 jug.</button>
+                  <button type="button" class="chip" data-quick-tier="32">+32 jug.</button>
+                  <button type="button" class="chip" data-quick-tier="48">+48 jug.</button>
+                  <button type="button" class="chip" data-quick-tier="64">+64 jug.</button>
+                  <input id="input-new-tier" class="mac-input tier-new-inp" type="number" min="2" max="500" step="1" placeholder="N" aria-label="Nuevo tramo de jugadores" />
+                  <button type="button" id="btn-add-tier" class="mac-btn mac-btn-secondary mac-btn-sm">+ Tramo</button>
+                </div>
+              </div>
+
+              <div id="prize-panels" class="prize-panels"></div>
+
+              <div id="prize-grand-totals" class="grand-totals hidden">
+                <span class="grand-label">Total activo (<span id="grand-players-label">16</span> jug.)</span>
+                <div class="grand-nums">
+                  <span>Mercado <strong id="tfoot-market">0,00 €</strong></span>
+                  <span id="tfoot-savings">—</span>
+                  <span>Coste <strong id="tfoot-cost">0,00 €</strong></span>
+                </div>
+              </div>
+            </section>
+
+            <!-- Voucher Distribution Simulator (Entry mode only) -->
+            <section class="surface-card hidden" id="voucher-sim-card" aria-label="Simulador de distribución en vales de tienda">
+              <div class="card-head">
+                <h2>Reparto en Vales de Tienda</h2>
+                <span class="field-hint">Solo en modo Entrada · Reparte la recaudación según margen</span>
+              </div>
+
+              <div class="vsim-controls">
+                <div class="field-stack">
+                  <label for="vsim-pct">% recaudación</label>
+                  <div class="vsim-pct-wrap">
+                    <input id="vsim-pct" class="mac-input" type="number" min="0" max="200" step="5" value="100" />
+                    <div class="vsim-pct-chips">
+                      <button type="button" class="chip" data-vsim-pct="75">75%</button>
+                      <button type="button" class="chip" data-vsim-pct="85">85%</button>
+                      <button type="button" class="chip active" data-vsim-pct="100">100%</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="field-stack">
+                  <label for="vsim-margin">Margen tienda (%)</label>
+                  <input id="vsim-margin" class="mac-input" type="number" min="0" max="95" step="1" value="40" />
+                </div>
+                <div class="field-stack">
+                  <label for="vsim-preset">Reparto</label>
+                  <select id="vsim-preset" class="mac-select">
+                    <option value="top4" selected>Top 4</option>
+                    <option value="top8">Top 8</option>
+                    <option value="top3">Top 3</option>
+                    <option value="topHalf">Mitad superior</option>
+                    <option value="custom">Personalizado</option>
+                  </select>
+                </div>
+                <div class="field-stack">
+                  <label for="vsim-rounding">Redondeo</label>
+                  <select id="vsim-rounding" class="mac-select">
+                    <option value="1" selected>1 €</option>
+                    <option value="5">5 €</option>
+                    <option value="0.5">0,50 €</option>
+                    <option value="0">Exacto</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="vsim-summary" id="vsim-summary"></div>
+
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Puesto</th>
+                      <th class="num">Jug.</th>
+                      <th class="num">%</th>
+                      <th class="num">Vale / jug.</th>
+                      <th class="num">Total PVP</th>
+                      <th class="num">Coste real</th>
+                      <th class="num">Neto vs entrada</th>
+                    </tr>
+                  </thead>
+                  <tbody id="vsim-tbody"></tbody>
+                </table>
+              </div>
+
+              <div class="preview-footer vsim-foot">
+                <span class="field-hint" id="vsim-remainder"></span>
+                <button type="button" id="btn-apply-vouchers" class="mac-btn mac-btn-primary">Aplicar vales al torneo</button>
+              </div>
+            </section>
+          </main>
+        </div>
+
+        <!-- View 2: cEDH External Prize Simulator -->
+        <section id="view-cedh" class="page-view hidden" aria-label="Simulador de entrega de premios cEDH">
+          <div class="surface-card">
+            <div class="card-head">
+              <div>
+                <h2>Simulador cEDH</h2>
+                <span class="field-hint">Premio fijo por mesa ganada y el resto repartido según clasificación final</span>
+              </div>
+              <button type="button" id="btn-cedh-import" class="mac-btn mac-btn-secondary mac-btn-sm">Traer datos de la Mesa</button>
+            </div>
+
+            <div class="cedh-controls">
+              <div class="field-stack">
+                <label for="cedh-players">Jugadores</label>
+                <input id="cedh-players" class="mac-input" type="number" min="4" max="256" step="1" value="16" />
+              </div>
+              <div class="field-stack">
+                <label for="cedh-entry">Entrada (<span class="cur-symbol">€</span>)</label>
+                <input id="cedh-entry" class="mac-input" type="number" min="0" step="0.5" value="15" />
+              </div>
+              <div class="field-stack">
+                <label for="cedh-rounds">Rondas</label>
+                <input id="cedh-rounds" class="mac-input" type="number" min="1" max="12" step="1" value="3" />
+              </div>
+              <div class="field-stack">
+                <label for="cedh-pod-prize">Premio / mesa (<span class="cur-symbol">€</span>)</label>
+                <div class="cedh-pod-wrap">
+                  <input id="cedh-pod-prize" class="mac-input" type="number" min="0" step="0.5" value="15" />
+                  <button type="button" id="btn-cedh-match-entry" class="mac-btn mac-btn-secondary mac-btn-sm">= Entrada</button>
+                </div>
+              </div>
+              <div class="field-stack">
+                <label for="cedh-draw-pct">Empates (%)</label>
+                <input id="cedh-draw-pct" class="mac-input" type="number" min="0" max="100" step="5" value="0" />
+              </div>
+              <div class="field-stack">
+                <label for="cedh-dist-pct">% a repartir</label>
+                <input id="cedh-dist-pct" class="mac-input" type="number" min="0" max="200" step="5" value="100" />
+              </div>
+              <div class="field-stack">
+                <label for="cedh-margin-pct">Margen tienda (%)</label>
+                <input id="cedh-margin-pct" class="mac-input" type="number" min="0" max="95" step="1" value="0" />
+              </div>
+              <div class="field-stack">
+                <label for="cedh-extra">Costes extra (<span class="cur-symbol">€</span>)</label>
+                <input id="cedh-extra" class="mac-input" type="number" min="0" step="0.5" value="0" />
+              </div>
+              <div class="field-stack">
+                <label for="cedh-preset">Reparto resto</label>
+                <select id="cedh-preset" class="mac-select">
+                  <option value="cedh_top4_55" selected>Top 4 cEDH (55/15/15/15)</option>
+                  <option value="cedh_top4_40">Top 4 cEDH (40/20/20/20)</option>
+                  <option value="top4_classic">Top 4 clásico (45/25/15/15)</option>
+                  <option value="winner_all">Solo 1º (100%)</option>
+                </select>
+              </div>
+              <div class="field-stack">
+                <label for="cedh-rounding">Redondeo</label>
+                <select id="cedh-rounding" class="mac-select">
+                  <option value="1" selected>1 €</option>
+                  <option value="5">5 €</option>
+                  <option value="0.5">0,50 €</option>
+                  <option value="0">Exacto</option>
+                </select>
+              </div>
+            </div>
+
+            <div id="cedh-overflow-alert" class="alert hidden" role="alert"></div>
+          </div>
+
+          <section class="summary-strip" aria-label="Resumen simulador cEDH">
+            <div class="summary-cell summary-accent">
+              <span class="kpi-label">Recaudación bruta</span>
+              <strong class="kpi-value" id="cedh-kpi-rev">0,00 €</strong>
+              <span class="kpi-meta" id="cedh-kpi-rev-meta">0 mesas totales</span>
+            </div>
+            <div class="summary-cell">
+              <span class="kpi-label">Por mesas ganadas</span>
+              <strong class="kpi-value" id="cedh-kpi-bounty">0,00 €</strong>
+              <span class="kpi-meta" id="cedh-kpi-bounty-meta">0 mesas decididas</span>
+            </div>
+            <div class="summary-cell">
+              <span class="kpi-label">Bote por posición</span>
+              <strong class="kpi-value" id="cedh-kpi-pos">0,00 €</strong>
+              <span class="kpi-meta" id="cedh-kpi-pos-meta">Sobrante: 0,00 €</span>
+            </div>
+            <div class="summary-cell">
+              <span class="kpi-label">Beneficio neto tienda</span>
+              <strong class="kpi-value" id="cedh-kpi-profit">0,00 €</strong>
+              <span class="kpi-meta" id="cedh-kpi-profit-meta">Coste real: 0,00 €</span>
+            </div>
+          </section>
+
+          <section class="analytics-grid">
+            <article class="surface-card">
+              <div class="card-head">
+                <h2>Reparto por Posición</h2>
+                <span class="field-hint">Adicional a lo ganado por mesa</span>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Puesto</th>
+                      <th class="num">Jug.</th>
+                      <th class="num">%</th>
+                      <th class="num">Bono / jug.</th>
+                      <th class="num">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody id="cedh-standings-tbody"></tbody>
+                </table>
+              </div>
+            </article>
+
+            <article class="surface-card">
+              <div class="card-head">
+                <h2>Premio Total por Mesas Ganadas</h2>
+                <span class="field-hint">Mesa + bono final (neto vs entrada)</span>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Mesas ganadas</th>
+                      <th class="num">Sin Top</th>
+                      <th class="num">Finalista (2º-4º)</th>
+                      <th class="num">Campeón (1º)</th>
+                    </tr>
+                  </thead>
+                  <tbody id="cedh-matrix-tbody"></tbody>
+                </table>
+              </div>
+            </article>
+          </section>
+        </section>
+
+        <!-- View 3: History (Commander-only events) -->
+        <section id="view-history" class="page-view hidden" aria-label="Crónica de torneos Commander">
+          <div class="surface-card">
+            <div class="filter-bar">
+              <div class="filter-group">
+                <label class="sr-only" for="hist-event-type">Tipo de evento Commander</label>
+                <select id="hist-event-type" class="mac-select">
+                  <option value="all">Todos los eventos Commander</option>
+                  <option value="weekly">Semanal / Casual</option>
+                  <option value="rcq">cEDH / Competitivo</option>
+                  <option value="league">Liga Commander</option>
+                  <option value="fnm">FNM Commander</option>
+                  <option value="special">Especial / Precon</option>
+                </select>
+                <input id="hist-from" class="mac-input" type="date" aria-label="Desde fecha" />
+                <input id="hist-to" class="mac-input" type="date" aria-label="Hasta fecha" />
+                <input id="hist-q" class="mac-input filter-search" type="search" placeholder="Buscar nombre, nota o etiqueta…" />
+              </div>
+              <div class="filter-actions">
+                <button type="button" id="btn-seed-history" class="mac-btn mac-btn-secondary">Datos demo (6)</button>
+                <button type="button" id="btn-export-history" class="mac-btn mac-btn-secondary">Exportar JSON</button>
+              </div>
+            </div>
+
+            <div id="history-empty" class="empty-state hidden">
+              <p>La crónica está vacía</p>
+              <span>Registra un torneo Commander desde la Mesa o genera 6 ejemplos para probar el Oráculo.</span>
+              <div class="empty-actions">
+                <button type="button" id="btn-seed-empty-history" class="mac-btn mac-btn-primary">Generar 6 torneos Commander</button>
+              </div>
+            </div>
+
+            <div id="history-table-wrap" class="table-wrap hidden">
+              <table class="data-table history-table">
+                <thead>
+                  <tr>
+                    <th>Fecha</th>
+                    <th>Torneo Commander</th>
+                    <th>Asistencia</th>
+                    <th class="num">Entrada</th>
+                    <th class="num">Coste vs PVP</th>
+                    <th class="num">Beneficio neto</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="history-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- View 4: Insights (Commander-only analytics) -->
+        <section id="view-insights" class="page-view hidden" aria-label="Oráculo y evolución temporal Commander">
+          <div class="surface-card">
+            <div class="filter-bar">
+              <div class="filter-group">
+                <label class="sr-only" for="ins-event-type">Tipo de evento Commander</label>
+                <select id="ins-event-type" class="mac-select" aria-label="Filtrar tipo de evento Commander">
+                  <option value="all">Todos los eventos Commander</option>
+                  <option value="weekly">Semanal / Casual</option>
+                  <option value="rcq">cEDH / Competitivo</option>
+                  <option value="league">Liga Commander</option>
+                  <option value="fnm">FNM Commander</option>
+                  <option value="special">Especial / Precon</option>
+                </select>
+                <input id="ins-from" class="mac-input" type="date" aria-label="Desde fecha" />
+                <input id="ins-to" class="mac-input" type="date" aria-label="Hasta fecha" />
+              </div>
+              <div class="filter-actions">
+                <span id="insights-source-pill" class="badge badge-neutral">Local</span>
+              </div>
+            </div>
+            <div id="insights-currency-warn" class="alert hidden" role="status"></div>
+          </div>
+
+          <div id="insights-empty" class="surface-card empty-state hidden">
+            <p>Sin datos Commander para analizar en esta moneda o rango</p>
+            <span>Genera 6 torneos Commander de ejemplo o registra tus mesas realizadas.</span>
+            <div class="empty-actions">
+              <button type="button" id="btn-seed-empty-insights" class="mac-btn mac-btn-primary">Generar 6 torneos Commander</button>
+            </div>
+          </div>
+
+          <div id="insights-body" class="insights-body hidden">
+            <section class="summary-strip summary-strip-6" aria-label="Métricas agregadas">
+              <div class="summary-cell summary-accent">
+                <span class="kpi-label">Beneficio neto acumulado</span>
+                <strong class="kpi-value" id="ins-kpi-profit">0,00 €</strong>
+                <span class="kpi-meta" id="ins-kpi-profit-meta">Media: 0,00 € / torneo</span>
+              </div>
+              <div class="summary-cell">
+                <span class="kpi-label">Asistencia</span>
+                <strong class="kpi-value" id="ins-kpi-players">0 jug.</strong>
+                <span class="kpi-meta" id="ins-kpi-players-meta">Media: 0,0 / torneo</span>
+              </div>
+              <div class="summary-cell">
+                <span class="kpi-label">Beneficio / jugador</span>
+                <strong class="kpi-value" id="ins-kpi-per-player">0,00 €</strong>
+                <span class="kpi-meta" id="ins-kpi-per-player-meta">0 torneos</span>
+              </div>
+              <div class="summary-cell">
+                <span class="kpi-label">Ahorro en premios</span>
+                <strong class="kpi-value" id="ins-kpi-savings">0,00 €</strong>
+                <span class="kpi-meta" id="ins-kpi-savings-meta">Apalancamiento: 1,00x</span>
+              </div>
+              <div class="summary-cell">
+                <span class="kpi-label">Stock y vales</span>
+                <strong class="kpi-value" id="ins-kpi-stock">0,00 €</strong>
+                <span class="kpi-meta" id="ins-kpi-stock-meta">Vales: 0,00 €</span>
+              </div>
+              <div class="summary-cell">
+                <span class="kpi-label">Feel-Good y RTP</span>
+                <strong class="kpi-value" id="ins-kpi-feelgood">0%</strong>
+                <span class="kpi-meta" id="ins-kpi-feelgood-meta">RTP: 0%</span>
+              </div>
+            </section>
+
+            <article class="surface-card">
+              <div class="card-head">
+                <h2>Evolución Temporal</h2>
+                <span class="field-hint">Recaudación, coste total y beneficio neto por torneo</span>
+              </div>
+              <div id="insights-timeline-chart"></div>
+            </article>
+
+            <section class="analytics-grid">
+              <article class="surface-card">
+                <div class="card-head">
+                  <h2>Rentabilidad por Modalidad</h2>
+                  <span class="field-hint">Ordenado por beneficio neto</span>
+                </div>
+                <div id="insights-format-ranking"></div>
+              </article>
+
+              <article class="surface-card">
+                <div class="card-head">
+                  <h2>Mix de Premios</h2>
+                  <span class="field-hint">Coste real vs PVP por categoría</span>
+                </div>
+                <div id="insights-prize-mix"></div>
+              </article>
+            </section>
+
+            <article class="surface-card">
+              <div class="card-head">
+                <h2>Consejos del Oráculo</h2>
+                <span class="field-hint">Basados en asistencia, equilibrio y mix</span>
+              </div>
+              <ul id="insights-recommendations" class="recs-list"></ul>
+            </article>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <datalist id="place-options">
+      <option value="1º"></option>
+      <option value="2º"></option>
+      <option value="3º-4º"></option>
+      <option value="5º-8º"></option>
+      <option value="Top 4"></option>
+      <option value="Top 8"></option>
+      <option value="Sorteo"></option>
+      <option value="Participación"></option>
+    </datalist>
+
+    <!-- Card Image Zoom Dialog -->
+    <dialog id="image-dialog" class="image-dialog">
+      <div class="dialog-inner">
+        <div class="dialog-head">
+          <strong id="dialog-title">Carta</strong>
+          <button type="button" id="dialog-close" class="mac-btn mac-btn-secondary mac-btn-sm">Cerrar</button>
+        </div>
+        <img id="dialog-img" src="" alt="" />
+      </div>
+    </dialog>
+
+    <!-- Reusable Card Version / Print Picker Dialog (Staples, Prizes, Example Lists) -->
+    <dialog id="card-version-dialog" class="version-dialog">
+      <div class="dialog-inner">
+        <div class="dialog-head">
+          <div>
+            <strong id="ver-card-name">Elegir versión</strong>
+            <div id="ver-card-meta" class="preview-meta"></div>
+          </div>
+          <button type="button" id="ver-dialog-close" class="mac-btn mac-btn-secondary mac-btn-sm">Cancelar</button>
+        </div>
+
+        <div class="ver-body">
+          <div class="ver-art-wrap">
+            <img id="ver-img" src="" alt="" />
+          </div>
+          <div class="ver-controls">
+            <div class="field-stack">
+              <label for="ver-select">Versión / edición en papel</label>
+              <select id="ver-select" class="mac-select"></select>
+            </div>
+
+            <div class="ver-grid">
+              <div class="field-stack">
+                <label for="ver-finish">Acabado</label>
+                <select id="ver-finish" class="mac-select">
+                  <option value="nonfoil">Normal</option>
+                  <option value="foil">Foil</option>
+                </select>
+              </div>
+              <div class="field-stack">
+                <label for="ver-condition">Estado</label>
+                <select id="ver-condition" class="mac-select">
+                  <option value="MT">MT · Mint</option>
+                  <option value="NM" selected>NM · Near Mint</option>
+                  <option value="EX">EX · Excellent</option>
+                  <option value="GD">GD · Good</option>
+                  <option value="LP">LP · Light Played</option>
+                  <option value="PL">PL · Played</option>
+                  <option value="PO">PO · Poor</option>
+                </select>
+              </div>
+              <div class="field-stack">
+                <label for="ver-place">Puesto</label>
+                <input id="ver-place" class="mac-input" type="text" list="place-options" value="1º" />
+              </div>
+              <div class="field-stack">
+                <label for="ver-qty">Cantidad</label>
+                <input id="ver-qty" class="mac-input" type="number" min="1" max="999" value="1" />
+              </div>
+              <div class="field-stack">
+                <label for="ver-tier">Tramo</label>
+                <select id="ver-tier" class="mac-select"></select>
+              </div>
+              <div class="field-stack">
+                <label for="ver-price">Coste adq. (<span class="cur-symbol">€</span>)</label>
+                <input id="ver-price" class="mac-input" type="number" min="0" step="0.01" placeholder="Automático" />
+              </div>
+            </div>
+
+            <p id="ver-surcharge-note" class="field-hint condition-hint hidden"></p>
+            <p id="ver-market-note" class="field-hint"></p>
+          </div>
+        </div>
+
+        <div class="dialog-foot">
+          <button type="button" id="btn-confirm-version" class="mac-btn mac-btn-primary">Confirmar y añadir</button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Save Commander Tournament Dialog -->
+    <dialog id="save-tournament-dialog" class="save-dialog">
+      <form id="save-tournament-form" class="dialog-inner" method="dialog">
+        <div class="dialog-head">
+          <strong>Registrar Torneo Commander</strong>
+          <button type="button" id="save-dialog-close" class="mac-btn mac-btn-secondary mac-btn-sm">Cancelar</button>
+        </div>
+
+        <div class="save-form-grid">
+          <div class="field-stack span-2">
+            <label for="save-name">Nombre del torneo</label>
+            <input id="save-name" class="mac-input" type="text" required maxlength="120" placeholder="Ej. Noche Commander Viernes" />
+          </div>
+          <div class="field-stack">
+            <label for="save-date">Fecha</label>
+            <input id="save-date" class="mac-input" type="date" required />
+          </div>
+          <div class="field-stack">
+            <label for="save-event-type">Modalidad Commander</label>
+            <select id="save-event-type" class="mac-select">
+              <option value="weekly">Semanal / Casual</option>
+              <option value="rcq">cEDH / Competitivo</option>
+              <option value="league">Liga Commander</option>
+              <option value="fnm">FNM Commander</option>
+              <option value="special">Especial / Precon</option>
+            </select>
+          </div>
+          <div class="field-stack">
+            <label for="save-planned">Jug. base</label>
+            <input id="save-planned" class="mac-input" type="number" readonly />
+          </div>
+          <div class="field-stack">
+            <label for="save-actual">Jug. reales</label>
+            <input id="save-actual" class="mac-input" type="number" min="0" max="1000" required />
+          </div>
+          <div class="field-stack span-2">
+            <label for="save-tags">Etiquetas</label>
+            <input id="save-tags" class="mac-input" type="text" placeholder="commander, cedh, staples, sorteo" />
+          </div>
+          <div class="field-stack span-2">
+            <label for="save-notes">Notas</label>
+            <textarea id="save-notes" class="mac-input" rows="2" maxlength="500" placeholder="Observaciones de mesas, premios o asistencia…"></textarea>
+          </div>
+        </div>
+
+        <div id="save-preview-box" class="save-preview-box"></div>
+
+        <div class="dialog-foot">
+          <button type="submit" id="btn-confirm-save" class="mac-btn mac-btn-primary">Guardar en la Crónica</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,3406 @@
+import {
+  buildCommanderExampleLists,
+  calcCedhDistribution,
+  calcExampleCardCost,
+  calcTournament,
+  calcVoucherDistribution,
+  formatMoney,
+  getMarketPrice,
+  getPlaceMultiplier,
+  isOldOrReservedCard,
+} from './calc.mjs';
+import {
+  renderBreakEvenChart,
+  renderFormatRanking,
+  renderPayoutChart,
+  renderPrizeMixChart,
+  renderTimelineChart,
+} from './charts.js';
+import {
+  checkBackendHealth,
+  deleteHistoryItem,
+  exportHistoryJson,
+  fetchInsightsData,
+  listHistory,
+  saveTournament,
+  seedSampleHistory,
+} from './storage.js';
+
+import {
+  ensureCardCached,
+  getCachedObjectUrl,
+  getImageUrl,
+  listSavedCards,
+  removeSavedCard,
+  saveCard,
+  updateSavedCardMeta,
+} from './card-cache.js';
+
+const STORAGE_KEY = 'mtg-commander-calc:v2';
+const SCRYFALL_CACHE_TTL_MS = 10 * 60 * 1000;
+const scryfallCache = new Map();
+
+// Deterministic fallback staples when offline so Commander example lists always render.
+const OFFLINE_COMMANDER_STAPLES = [
+  { id: 'off-sol', name: 'Sol Ring', setCode: 'CMM', setName: 'Commander Masters', collectorNumber: '410', releasedAt: '2023-08-04', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '1.50', usd: '1.80' } },
+  { id: 'off-swan', name: 'Swan Song', setCode: 'CMM', setName: 'Commander Masters', collectorNumber: '123', releasedAt: '2023-08-04', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '9.50', usd: '11.00' } },
+  { id: 'off-remora', name: 'Mystic Remora', setCode: 'DMR', setName: 'Dominaria Remastered', collectorNumber: '59', releasedAt: '2023-01-13', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '7.00', usd: '8.50' } },
+  { id: 'off-esper', name: 'Esper Sentinel', setCode: 'MH2', setName: 'Modern Horizons 2', collectorNumber: '12', releasedAt: '2021-06-18', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '18.00', usd: '21.00' } },
+  { id: 'off-boseiju', name: 'Boseiju, Who Endures', setCode: 'NEO', setName: 'Kamigawa: Neon Dynasty', collectorNumber: '266', releasedAt: '2022-02-18', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '28.00', usd: '32.00' } },
+  { id: 'off-fierce', name: 'Fierce Guardianship', setCode: 'CMM', setName: 'Commander Masters', collectorNumber: '94', releasedAt: '2023-08-04', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '34.00', usd: '39.00' } },
+  { id: 'off-rhystic', name: 'Rhystic Study', setCode: 'WOT', setName: 'Enchanting Tales', collectorNumber: '25', releasedAt: '2023-09-08', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '38.00', usd: '43.00' } },
+  { id: 'off-tithe', name: 'Smothering Tithe', setCode: 'WOT', setName: 'Enchanting Tales', collectorNumber: '13', releasedAt: '2023-09-08', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '35.00', usd: '40.00' } },
+  { id: 'off-tutor', name: 'Demonic Tutor', setCode: 'CMM', setName: 'Commander Masters', collectorNumber: '150', releasedAt: '2023-08-04', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '42.00', usd: '46.00' } },
+  { id: 'off-swat', name: 'Deflecting Swat', setCode: 'CMM', setName: 'Commander Masters', collectorNumber: '214', releasedAt: '2023-08-04', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '60.00', usd: '66.00' } },
+  { id: 'off-rift', name: 'Cyclonic Rift', setCode: 'RVR', setName: 'Ravnica Remastered', collectorNumber: '40', releasedAt: '2024-01-12', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '30.00', usd: '34.00' } },
+  { id: 'off-tomb', name: 'Ancient Tomb', setCode: 'TMP', setName: 'Tempest', collectorNumber: '315', releasedAt: '1997-10-14', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '95.00', usd: '105.00' } },
+  { id: 'off-fetch1', name: 'Misty Rainforest', setCode: 'MH2', setName: 'Modern Horizons 2', collectorNumber: '250', releasedAt: '2021-06-18', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '24.00', usd: '27.00' } },
+  { id: 'off-fetch2', name: 'Scalding Tarn', setCode: 'MH2', setName: 'Modern Horizons 2', collectorNumber: '254', releasedAt: '2021-06-18', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '26.00', usd: '29.00' } },
+  { id: 'off-survival', name: 'Survival of the Fittest', setCode: 'EXO', setName: 'Exodus', collectorNumber: '129', releasedAt: '1998-06-15', reserved: true, imageSmall: '', imageNormal: '', prices: { eur: '180.00', usd: '210.00' } },
+  { id: 'off-intuition', name: 'Intuition', setCode: 'TMP', setName: 'Tempest', collectorNumber: '70', releasedAt: '1997-10-14', reserved: true, imageSmall: '', imageNormal: '', prices: { eur: '140.00', usd: '160.00' } },
+  { id: 'off-serra', name: "Serra's Sanctum", setCode: 'USG', setName: "Urza's Saga", collectorNumber: '325', releasedAt: '1998-10-12', reserved: true, imageSmall: '', imageNormal: '', prices: { eur: '165.00', usd: '190.00' } },
+  { id: 'off-yawg', name: "Yawgmoth's Will", setCode: 'USG', setName: "Urza's Saga", collectorNumber: '171', releasedAt: '1998-10-12', reserved: true, imageSmall: '', imageNormal: '', prices: { eur: '150.00', usd: '175.00' } },
+  { id: 'off-earthcraft', name: 'Earthcraft', setCode: 'TMP', setName: 'Tempest', collectorNumber: '222', releasedAt: '1997-10-14', reserved: true, imageSmall: '', imageNormal: '', prices: { eur: '95.00', usd: '110.00' } },
+  { id: 'off-aluren', name: 'Aluren', setCode: 'TMP', setName: 'Tempest', collectorNumber: '213', releasedAt: '1997-10-14', reserved: true, imageSmall: '', imageNormal: '', prices: { eur: '48.00', usd: '56.00' } },
+  { id: 'off-treachery', name: 'Treachery', setCode: 'UDS', setName: "Urza's Destiny", collectorNumber: '50', releasedAt: '1999-06-07', reserved: true, imageSmall: '', imageNormal: '', prices: { eur: '38.00', usd: '45.00' } },
+  { id: 'off-palin', name: 'Palinchron', setCode: 'ULG', setName: "Urza's Legacy", collectorNumber: '38', releasedAt: '1999-02-15', reserved: true, imageSmall: '', imageNormal: '', prices: { eur: '28.00', usd: '34.00' } },
+];
+
+const defaultState = () => ({
+  players: 16,
+  currency: 'eur',
+  profitMode: 'entry',
+  targetProfit: 25,
+  targetProfitPct: 25,
+  fixedEntryFee: 15,
+  extraCosts: 0,
+  prizeBudget: 0,
+  roundingStep: 1,
+  format: 'commander',
+  stapleMin: 2,
+  stapleMax: 0,
+  tierTargets: [],
+  prizes: [],
+});
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return defaultState();
+    const parsed = JSON.parse(raw);
+    return {
+      ...defaultState(),
+      ...parsed,
+      format: 'commander',
+      // Prizes and empty conditional panels are not restored between sessions.
+      tierTargets: [],
+      prizes: [],
+    };
+  } catch {
+    return defaultState();
+  }
+}
+
+let state = loadState();
+let simulatedPlayers = null;
+let searchResults = [];
+let activeResultIdx = -1;
+let selectedCard = null;
+let currentCardPrints = [];
+let searchTimer = null;
+let searchAbort = null;
+let activeAddTab = 'card';
+let activeVsKind = 'voucher';
+let activeView = 'designer';
+let staplesTimer = null;
+let staplesAbort = null;
+let staplesPage = 1;
+let staplesHasMore = false;
+let staplesTotalCards = 0;
+let staplesLoadedCards = [];
+let staplesObserver = null;
+let exampleBudgetPct = 85;
+let exampleIncludeRl = false;
+let exampleVariantSeed = 0;
+let exampleNormalPool = [];
+let exampleRlPool = [];
+let examplePoolsLoadedFor = '';
+let examplePoolsLoading = false;
+let exampleCardOverrides = new Map();
+let lastExampleLists = null;
+let versionModalCtx = null;
+let versionModalPrints = [];
+let cachedHistoryItems = [];
+let toastTimer = null;
+let lastProfitAdvice = null;
+let lastVoucherSim = null;
+let activeTierTarget = 0;
+let vsimCustomShares = [
+  { place: '1º', recipients: 1, sharePct: 45 },
+  { place: '2º', recipients: 1, sharePct: 25 },
+  { place: '3º-4º', recipients: 2, sharePct: 30 },
+];
+
+const $ = (id) => document.getElementById(id);
+
+const els = {
+  players: $('input-players'),
+  podsHint: $('pods-hint'),
+  simActiveBanner: $('sim-active-banner'),
+  simBannerLabel: $('sim-banner-label'),
+  btnExitSim: $('btn-exit-sim'),
+  profitFixed: $('input-profit-fixed'),
+  profitPct: $('input-profit-pct'),
+  fixedEntry: $('input-fixed-entry'),
+  extraCosts: $('input-extra-costs'),
+  prizeBudget: $('input-prize-budget'),
+  rounding: $('select-rounding'),
+  groupFixed: $('group-fixed'),
+  groupPercent: $('group-percent'),
+  groupEntry: $('group-entry'),
+  groupRounding: $('group-rounding'),
+  btnReset: $('btn-reset'),
+
+  budgetMeter: $('budget-meter'),
+  budgetMeterLabel: $('budget-meter-label'),
+  budgetBar: $('budget-bar'),
+  budgetMeterDetail: $('budget-meter-detail'),
+
+  kpiEntryLabel: $('kpi-entry-label'),
+  kpiEntry: $('kpi-entry'),
+  kpiEntryMeta: $('kpi-entry-meta'),
+  kpiPrizes: $('kpi-prizes'),
+  kpiPrizesMeta: $('kpi-prizes-meta'),
+  kpiLeverage: $('kpi-leverage'),
+  kpiProfit: $('kpi-profit'),
+  kpiProfitMeta: $('kpi-profit-meta'),
+  kpiRevenue: $('kpi-revenue'),
+  kpiBreakeven: $('kpi-breakeven'),
+
+  breakevenChart: $('breakeven-chart'),
+  payoutChart: $('payout-chart'),
+
+  breakdownCostLabel: $('breakdown-cost-label'),
+  barPrizes: $('bar-prizes'),
+  barExtra: $('bar-extra'),
+  barProfit: $('bar-profit'),
+  legPrizes: $('leg-prizes'),
+  legExtra: $('leg-extra'),
+  legProfit: $('leg-profit'),
+
+  tabCard: $('tab-card'),
+  tabStaples: $('tab-staples'),
+  tabVoucher: $('tab-voucher'),
+  tabRaffle: $('tab-raffle'),
+  vsPanelVoucher: $('vs-panel-voucher'),
+  vsPanelSealed: $('vs-panel-sealed'),
+  vsPanelCustom: $('vs-panel-custom'),
+  cardSearch: $('card-search'),
+  togglePrints: $('toggle-prints'),
+  searchStatus: $('search-status'),
+  searchError: $('search-error'),
+  cardResults: $('card-results'),
+
+  selectedCardBox: $('selected-card-box'),
+  previewImg: $('preview-img'),
+  previewName: $('preview-name'),
+  previewMeta: $('preview-meta'),
+  previewVersion: $('preview-version'),
+  previewFinish: $('preview-finish'),
+  previewCondition: $('preview-condition'),
+  previewConditionHint: $('preview-condition-hint'),
+  previewPlace: $('preview-place'),
+  previewQty: $('preview-qty'),
+  previewPrice: $('preview-price'),
+  previewMarketNote: $('preview-market-note'),
+  btnClearCard: $('btn-clear-card'),
+  btnAddCard: $('btn-add-card'),
+  savedCards: $('saved-cards'),
+  savedCardsList: $('saved-cards-list'),
+  savedCardsCount: $('saved-cards-count'),
+
+  staplesQuery: $('staples-query'),
+  staplesMin: $('staples-min'),
+  staplesMax: $('staples-max'),
+  staplesRlFilter: $('staples-rl-filter'),
+  staplesPlace: $('staples-place'),
+  staplesCountLabel: $('staples-count-label'),
+  staplesError: $('staples-error'),
+  staplesStatus: $('staples-status'),
+  staplesGrid: $('staples-grid'),
+  staplesPager: $('staples-pager'),
+  btnStaplesMore: $('btn-staples-more'),
+  staplesSentinel: $('staples-sentinel'),
+
+  stapleListsCard: $('staple-lists-card'),
+  toggleExampleRl: $('toggle-example-rl'),
+  btnRerollExamples: $('btn-reroll-examples'),
+  exampleBudgetLabel: $('example-budget-label'),
+  exampleDestLabel: $('example-dest-label'),
+  examplePoolStatus: $('example-pool-status'),
+  exampleListsGrid: $('example-lists-grid'),
+
+  customName: $('custom-name'),
+  customPlace: $('custom-place'),
+  customQty: $('custom-qty'),
+  customPrice: $('custom-price'),
+  btnAddCustom: $('btn-add-custom'),
+
+  voucherFace: $('voucher-face'),
+  voucherMargin: $('voucher-margin'),
+  voucherPlace: $('voucher-place'),
+  voucherQty: $('voucher-qty'),
+  voucherLiveHint: $('voucher-live-hint'),
+  btnAddVoucher: $('btn-add-voucher'),
+
+  sealedName: $('sealed-name'),
+  sealedCost: $('sealed-cost'),
+  sealedMarket: $('sealed-market'),
+  sealedPlace: $('sealed-place'),
+  sealedQty: $('sealed-qty'),
+  btnAddSealed: $('btn-add-sealed'),
+
+  raffleName: $('raffle-name'),
+  raffleCost: $('raffle-cost'),
+  raffleMarket: $('raffle-market'),
+  raffleQty: $('raffle-qty'),
+  rafflePlace: $('raffle-place'),
+  raffleLiveHint: $('raffle-live-hint'),
+  btnAddRaffle: $('btn-add-raffle'),
+
+  composerCard: $('composer-card'),
+  profitAdviceBanner: $('profit-advice-banner'),
+  profitAdviceMsg: $('profit-advice-msg'),
+  profitAdviceSlots: $('profit-advice-slots'),
+  btnAdviceStaples: $('btn-advice-staples'),
+  tierTargetChips: $('tier-target-chips'),
+  composerNewTier: $('composer-new-tier'),
+  btnComposerAddTier: $('btn-composer-add-tier'),
+  inputNewTier: $('input-new-tier'),
+  btnAddTier: $('btn-add-tier'),
+
+  vsimPct: $('vsim-pct'),
+  voucherSimCard: $('voucher-sim-card'),
+  vsimMargin: $('vsim-margin'),
+  vsimPreset: $('vsim-preset'),
+  vsimRounding: $('vsim-rounding'),
+  vsimSummary: $('vsim-summary'),
+  vsimTbody: $('vsim-tbody'),
+  vsimRemainder: $('vsim-remainder'),
+  btnApplyVouchers: $('btn-apply-vouchers'),
+
+  dbStatusPill: $('db-status-pill'),
+  historyCount: $('history-count'),
+  viewDesigner: $('view-designer'),
+  viewCedh: $('view-cedh'),
+  viewHistory: $('view-history'),
+  viewInsights: $('view-insights'),
+
+  cedhPlayers: $('cedh-players'),
+  cedhEntry: $('cedh-entry'),
+  cedhRounds: $('cedh-rounds'),
+  cedhPodPrize: $('cedh-pod-prize'),
+  btnCedhMatchEntry: $('btn-cedh-match-entry'),
+  btnCedhImport: $('btn-cedh-import'),
+  cedhDrawPct: $('cedh-draw-pct'),
+  cedhDistPct: $('cedh-dist-pct'),
+  cedhMarginPct: $('cedh-margin-pct'),
+  cedhExtra: $('cedh-extra'),
+  cedhPreset: $('cedh-preset'),
+  cedhRounding: $('cedh-rounding'),
+  cedhOverflowAlert: $('cedh-overflow-alert'),
+  cedhKpiRev: $('cedh-kpi-rev'),
+  cedhKpiRevMeta: $('cedh-kpi-rev-meta'),
+  cedhKpiBounty: $('cedh-kpi-bounty'),
+  cedhKpiBountyMeta: $('cedh-kpi-bounty-meta'),
+  cedhKpiPos: $('cedh-kpi-pos'),
+  cedhKpiPosMeta: $('cedh-kpi-pos-meta'),
+  cedhKpiProfit: $('cedh-kpi-profit'),
+  cedhKpiProfitMeta: $('cedh-kpi-profit-meta'),
+  cedhStandingsTbody: $('cedh-standings-tbody'),
+  cedhMatrixTbody: $('cedh-matrix-tbody'),
+
+  btnOpenSave: $('btn-open-save'),
+  saveDialog: $('save-tournament-dialog'),
+  saveForm: $('save-tournament-form'),
+  saveDialogClose: $('save-dialog-close'),
+  saveName: $('save-name'),
+  saveDate: $('save-date'),
+  saveEventType: $('save-event-type'),
+  savePlanned: $('save-planned'),
+  saveActual: $('save-actual'),
+  saveTags: $('save-tags'),
+  saveNotes: $('save-notes'),
+  savePreviewBox: $('save-preview-box'),
+
+  histEventType: $('hist-event-type'),
+  histFrom: $('hist-from'),
+  histTo: $('hist-to'),
+  histQ: $('hist-q'),
+  btnSeedHistory: $('btn-seed-history'),
+  btnExportHistory: $('btn-export-history'),
+  historyEmpty: $('history-empty'),
+  btnSeedEmptyHistory: $('btn-seed-empty-history'),
+  historyTableWrap: $('history-table-wrap'),
+  historyTbody: $('history-tbody'),
+
+  insEventType: $('ins-event-type'),
+  insFrom: $('ins-from'),
+  insTo: $('ins-to'),
+  insightsSourcePill: $('insights-source-pill'),
+  insightsCurrencyWarn: $('insights-currency-warn'),
+  insightsEmpty: $('insights-empty'),
+  btnSeedEmptyInsights: $('btn-seed-empty-insights'),
+  insightsBody: $('insights-body'),
+  insKpiProfit: $('ins-kpi-profit'),
+  insKpiProfitMeta: $('ins-kpi-profit-meta'),
+  insKpiPlayers: $('ins-kpi-players'),
+  insKpiPlayersMeta: $('ins-kpi-players-meta'),
+  insKpiPerPlayer: $('ins-kpi-per-player'),
+  insKpiPerPlayerMeta: $('ins-kpi-per-player-meta'),
+  insKpiSavings: $('ins-kpi-savings'),
+  insKpiSavingsMeta: $('ins-kpi-savings-meta'),
+  insKpiStock: $('ins-kpi-stock'),
+  insKpiStockMeta: $('ins-kpi-stock-meta'),
+  insKpiFeelgood: $('ins-kpi-feelgood'),
+  insKpiFeelgoodMeta: $('ins-kpi-feelgood-meta'),
+  insightsTimelineChart: $('insights-timeline-chart'),
+  insightsFormatRanking: $('insights-format-ranking'),
+  insightsPrizeMix: $('insights-prize-mix'),
+  insightsRecommendations: $('insights-recommendations'),
+  toast: $('toast'),
+
+  prizeCount: $('prize-count'),
+  missingPriceWarning: $('missing-price-warning'),
+  prizePanels: $('prize-panels'),
+  prizeGrandTotals: $('prize-grand-totals'),
+  grandPlayersLabel: $('grand-players-label'),
+  tfootMarket: $('tfoot-market'),
+  tfootSavings: $('tfoot-savings'),
+  tfootCost: $('tfoot-cost'),
+
+  imageDialog: $('image-dialog'),
+  dialogTitle: $('dialog-title'),
+  dialogImg: $('dialog-img'),
+  dialogClose: $('dialog-close'),
+
+  versionDialog: $('card-version-dialog'),
+  verCardName: $('ver-card-name'),
+  verCardMeta: $('ver-card-meta'),
+  verImg: $('ver-img'),
+  verSelect: $('ver-select'),
+  verFinish: $('ver-finish'),
+  verCondition: $('ver-condition'),
+  verPlace: $('ver-place'),
+  verQty: $('ver-qty'),
+  verTier: $('ver-tier'),
+  verPrice: $('ver-price'),
+  verSurchargeNote: $('ver-surcharge-note'),
+  verMarketNote: $('ver-market-note'),
+  verDialogClose: $('ver-dialog-close'),
+  btnConfirmVersion: $('btn-confirm-version'),
+};
+
+function getCalcInput(overrides = {}) {
+  return {
+    ...state,
+    format: 'commander',
+    basePlayers: state.players,
+    players: simulatedPlayers !== null ? simulatedPlayers : state.players,
+    ...overrides,
+  };
+}
+
+function saveState() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, prizes: [] }));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function currencySymbol(cur = state.currency) {
+  return cur === 'usd' ? '$' : '€';
+}
+
+function makeId() {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function normalizeScryfallCard(card) {
+  const face = Array.isArray(card.card_faces) && card.card_faces[0] ? card.card_faces[0] : null;
+  const imgs = card.image_uris || face?.image_uris || {};
+  const prices = card.prices || {};
+  return {
+    id: card.id,
+    name: card.name,
+    setName: card.set_name || '',
+    setCode: (card.set || '').toUpperCase(),
+    collectorNumber: card.collector_number || '',
+    releasedAt: card.released_at || '',
+    reserved: !!card.reserved,
+    printsSearchUri: card.prints_search_uri || '',
+    digital: !!card.digital,
+    finishes: Array.isArray(card.finishes) ? card.finishes : [],
+    lang: card.lang || 'en',
+    rarity: card.rarity || '',
+    typeLine: card.type_line || '',
+    imageSmall: imgs.small || imgs.normal || '',
+    imageNormal: imgs.normal || imgs.large || imgs.small || '',
+    scryfallUri: card.scryfall_uri || '',
+    prices: {
+      eur: prices.eur ?? null,
+      eur_foil: prices.eur_foil ?? null,
+      usd: prices.usd ?? null,
+      usd_foil: prices.usd_foil ?? null,
+    },
+  };
+}
+
+async function scryfallSearchPage(params, page = 1, signal) {
+  const searchParams = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== '') searchParams.set(k, String(v));
+  }
+  searchParams.set('page', String(page));
+  const cacheKey = `page:${searchParams.toString()}`;
+  const cached = scryfallCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < SCRYFALL_CACHE_TTL_MS) {
+    return cached.payload;
+  }
+
+  const url = `https://api.scryfall.com/cards/search?${searchParams.toString()}`;
+  const res = await fetch(url, {
+    signal,
+    headers: { Accept: 'application/json' },
+  });
+
+  if (res.status === 404) {
+    const empty = { cards: [], totalCards: 0, hasMore: false, nextPage: page };
+    scryfallCache.set(cacheKey, { ts: Date.now(), payload: empty });
+    return empty;
+  }
+  if (!res.ok) {
+    const err = new Error(`Scryfall devolvió error ${res.status}. Inténtalo en unos segundos.`);
+    err.status = res.status;
+    throw err;
+  }
+
+  const body = await res.json();
+  const cards = (Array.isArray(body.data) ? body.data : []).map(normalizeScryfallCard);
+  const payload = {
+    cards,
+    totalCards: Number(body.total_cards) || cards.length,
+    hasMore: !!body.has_more,
+    nextPage: page + 1,
+  };
+  scryfallCache.set(cacheKey, { ts: Date.now(), payload });
+  return payload;
+}
+
+async function scryfallSearch(params, limit = 20, signal) {
+  const page = await scryfallSearchPage(params, 1, signal);
+  return limit > 0 ? page.cards.slice(0, limit) : page.cards;
+}
+
+async function fetchScryfallCards(query, unique, signal) {
+  const params = { q: query, unique };
+  if (unique === 'prints') {
+    params.order = 'released';
+    params.dir = 'desc';
+  }
+  return scryfallSearch(params, 20, signal);
+}
+
+async function fetchPrints(card) {
+  if (!card) return [];
+  if (card.printsSearchUri) {
+    const cacheKey = `prints:${card.printsSearchUri}`;
+    const cached = scryfallCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < SCRYFALL_CACHE_TTL_MS) return cached.cards;
+    try {
+      const res = await fetch(card.printsSearchUri, { headers: { Accept: 'application/json' } });
+      if (res.ok) {
+        const body = await res.json();
+        const cards = (Array.isArray(body.data) ? body.data : [])
+          .map(normalizeScryfallCard)
+          .filter((c) => !c.digital)
+          .slice(0, 120);
+        scryfallCache.set(cacheKey, { ts: Date.now(), cards });
+        return cards;
+      }
+    } catch {
+      // Fall back to exact-name search below
+    }
+  }
+  try {
+    const cards = await scryfallSearch(
+      { q: `!"${card.name}"`, unique: 'prints', order: 'released', dir: 'desc' },
+      120
+    );
+    return cards.filter((c) => !c.digital).slice(0, 120);
+  } catch {
+    return [];
+  }
+}
+
+function printOptionLabel(card) {
+  const year = card.releasedAt ? card.releasedAt.slice(0, 4) : '';
+  const market = getMarketPrice(card.prices, state.currency, 'nonfoil');
+  const price = market.price !== null ? formatMoney(market.price, state.currency) : '—';
+  return `${card.setCode} · ${card.setName}${card.collectorNumber ? ` #${card.collectorNumber}` : ''}${
+    year ? ` (${year})` : ''
+  } — ${price}`;
+}
+
+const CONDITIONS = [
+  ['MT', 'MT · Mint'],
+  ['NM', 'NM · Near Mint'],
+  ['EX', 'EX · Excellent'],
+  ['GD', 'GD · Good'],
+  ['LP', 'LP · Light Played'],
+  ['PL', 'PL · Played'],
+  ['PO', 'PO · Poor'],
+];
+
+function parseNumInput(el) {
+  const raw = String(el?.value ?? '').trim();
+  if (raw === '') return null;
+  const n = Number(raw.replace(',', '.'));
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+function parseQtyInput(el) {
+  const n = parseNumInput(el);
+  return n !== null && n >= 1 ? Math.floor(n) : 1;
+}
+
+const SF_ICON_PATHS = {
+  voucher:
+    '<rect x="1.5" y="3.5" width="13" height="9" rx="1.6"/><path d="M5.5 3.5v9M1.5 8h1.5M13 8h1.5" stroke-linecap="round"/>',
+  sealed:
+    '<path d="M8 1.8 13.5 4.8v6.4L8 14.2l-5.5-3V4.8L8 1.8Z" stroke-linejoin="round"/><path d="M2.5 4.8 8 7.8l5.5-3M8 7.8v6.4" stroke-linejoin="round"/>',
+  raffle:
+    '<rect x="2.5" y="2.5" width="11" height="11" rx="2"/><circle cx="5.5" cy="5.5" r="0.8" fill="currentColor" stroke="none"/><circle cx="10.5" cy="5.5" r="0.8" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="0.8" fill="currentColor" stroke="none"/><circle cx="5.5" cy="10.5" r="0.8" fill="currentColor" stroke="none"/><circle cx="10.5" cy="10.5" r="0.8" fill="currentColor" stroke="none"/>',
+  star:
+    '<path d="M8 2l1.8 3.7 4 .6-2.9 2.8.7 4L8 11.2 4.4 13.1l.7-4-2.9-2.8 4-.6L8 2Z" stroke-linejoin="round"/>',
+  alert:
+    '<path d="M8 2.2 14.2 13H1.8L8 2.2Z" stroke-linejoin="round"/><path d="M8 6.4v3.2M8 11.4h.01" stroke-linecap="round"/>',
+  bulb:
+    '<path d="M6 12.2h4M6.6 14h2.8M8 2a4.2 4.2 0 0 0-2.5 7.6c.5.4.8 1 .8 1.6v.3h3.4v-.3c0-.6.3-1.2.8-1.6A4.2 4.2 0 0 0 8 2Z" stroke-linecap="round" stroke-linejoin="round"/>',
+};
+
+function sfIcon(name) {
+  const path = SF_ICON_PATHS[name] || SF_ICON_PATHS.star;
+  return `<svg class="sf-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">${path}</svg>`;
+}
+
+function addTierTarget(n) {
+  const val = Math.floor(Number(n) || 0);
+  if (val < 2) return;
+  if (!Array.isArray(state.tierTargets)) state.tierTargets = [];
+  if (!state.tierTargets.includes(val)) {
+    state.tierTargets = [...state.tierTargets, val].sort((a, b) => a - b);
+  }
+  activeTierTarget = val;
+  render();
+}
+
+function syncTierTargets(result) {
+  const cutoffs = Array.isArray(result?.tierCutoffs) ? result.tierCutoffs : [];
+  if (activeTierTarget > 0 && !cutoffs.includes(activeTierTarget)) activeTierTarget = 0;
+  els.tierTargetChips.textContent = '';
+
+  const baseBtn = document.createElement('button');
+  baseBtn.type = 'button';
+  baseBtn.className = `chip${activeTierTarget === 0 ? ' active' : ''}`;
+  baseBtn.textContent = 'Base';
+  baseBtn.addEventListener('click', () => {
+    activeTierTarget = 0;
+    render();
+  });
+  els.tierTargetChips.appendChild(baseBtn);
+
+  for (const n of cutoffs) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `chip${activeTierTarget === n ? ' active' : ''}`;
+    btn.textContent = `≥${n} jug.`;
+    btn.addEventListener('click', () => {
+      activeTierTarget = n;
+      render();
+    });
+    els.tierTargetChips.appendChild(btn);
+  }
+}
+
+function buildStaplesQuery(includePrefer = true, rlOverride = null) {
+  const cur = state.currency === 'usd' ? 'usd' : 'eur';
+  const parts = ['f:commander', 'game:paper', '-t:basic', '-st:memorabilia'];
+  const qText = String(els.staplesQuery?.value ?? '').trim();
+  if (qText) parts.push(qText);
+  const rlMode = rlOverride || els.staplesRlFilter?.value || 'all';
+  if (rlMode === 'no_rl') parts.push('-is:reserved');
+  if (rlMode === 'only_rl') parts.push('is:reserved');
+  if (includePrefer) parts.push(`prefer:${cur}-low`);
+  if (state.stapleMin > 0) parts.push(`${cur}>=${state.stapleMin}`);
+  if (state.stapleMax > 0) parts.push(`${cur}<=${state.stapleMax}`);
+  return parts.join(' ');
+}
+
+function tierDestLabel(mp = activeTierTarget) {
+  return mp > 0 ? `≥${mp} jug.` : 'Base';
+}
+
+function syncAddButtonLabels() {
+  const label = `Añadir a ${tierDestLabel()}`;
+  [els.btnAddCard, els.btnAddVoucher, els.btnAddSealed, els.btnAddCustom, els.btnAddRaffle].forEach(
+    (btn) => {
+      if (btn) btn.textContent = label;
+    }
+  );
+  if (els.exampleDestLabel) {
+    els.exampleDestLabel.innerHTML = `Se aplicarán al tramo: <strong>${tierDestLabel()}</strong>`;
+  }
+}
+
+function pushCardPrize(
+  card,
+  {
+    finish = 'nonfoil',
+    place = '1º',
+    qty = 1,
+    manualPrice = null,
+    condition = 'NM',
+    minPlayers = 0,
+    fromExampleList = false,
+  } = {}
+) {
+  state.prizes.push({
+    id: makeId(),
+    kind: 'card',
+    fromExampleList: !!fromExampleList,
+    scryfallId: card.id,
+    name: card.name,
+    setName: card.setName || '',
+    setCode: card.setCode || '',
+    collectorNumber: card.collectorNumber || '',
+    releasedAt: card.releasedAt || '',
+    reserved: !!card.reserved,
+    printsSearchUri: card.printsSearchUri || '',
+    imageSmall: card.imageSmall || '',
+    imageUrl: card.imageNormal || card.imageSmall || '',
+    finish,
+    condition,
+    place,
+    qty,
+    minPlayers,
+    prices: card.prices || { eur: null, eur_foil: null, usd: null, usd_foil: null },
+    manualPrice,
+  });
+  ensureCardCached(card).then(() => renderSavedCards());
+}
+
+function syncControlsFromState() {
+  els.players.value = state.players;
+  const fullPods = Math.floor(state.players / 4);
+  const rem = state.players % 4;
+  els.podsHint.textContent =
+    state.players <= 0
+      ? '0 mesas'
+      : rem === 0
+        ? `${fullPods} ${fullPods === 1 ? 'mesa' : 'mesas'} de 4 jugadores`
+        : `${Math.ceil(state.players / 4)} mesas (${fullPods} de 4 + ${rem} en espera)`;
+
+  const isSim = simulatedPlayers !== null && simulatedPlayers !== state.players;
+  els.simActiveBanner.classList.toggle('hidden', !isSim);
+  if (isSim) {
+    els.simBannerLabel.textContent = `Simulando ${simulatedPlayers} jug. (base: ${state.players})`;
+  }
+
+  els.profitFixed.value = state.targetProfit;
+  els.profitPct.value = state.targetProfitPct;
+  els.fixedEntry.value = state.fixedEntryFee;
+  els.extraCosts.value = state.extraCosts;
+  els.prizeBudget.value = state.prizeBudget;
+  els.rounding.value = String(state.roundingStep);
+  els.staplesMin.value = state.stapleMin;
+  els.staplesMax.value = state.stapleMax;
+  syncAddButtonLabels();
+
+  document.querySelectorAll('[data-currency]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.currency === state.currency);
+  });
+  document.querySelectorAll('.cur-symbol').forEach((el) => {
+    el.textContent = currencySymbol();
+  });
+  document.querySelectorAll('[data-mode]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.mode === state.profitMode);
+  });
+  document.querySelectorAll('[data-players]').forEach((btn) => {
+    btn.classList.toggle('active', Number(btn.dataset.players) === Number(state.players));
+  });
+
+  els.groupFixed.classList.toggle('hidden', state.profitMode !== 'fixed');
+  els.groupPercent.classList.toggle('hidden', state.profitMode !== 'percent');
+  els.groupEntry.classList.toggle('hidden', state.profitMode !== 'entry');
+  els.groupRounding.classList.toggle('hidden', state.profitMode === 'entry');
+}
+
+function renderSummary(result) {
+  const cur = result.currency;
+  els.kpiEntryLabel.textContent =
+    state.profitMode === 'entry' ? 'Entrada fija / jug.' : 'Entrada recomendada / jug.';
+  els.kpiEntry.textContent = formatMoney(result.entryFee, cur);
+  els.kpiEntryMeta.textContent =
+    state.profitMode === 'entry'
+      ? `Premios / ingreso: ${result.revenueSharePct.toFixed(1)}%`
+      : `Exacta: ${formatMoney(result.rawEntryFee, cur)}`;
+
+  els.kpiPrizes.textContent = formatMoney(result.prizeTotal, cur);
+  const showLeverage = result.prizeLeverageRatio > 1.01;
+  els.kpiLeverage.classList.toggle('hidden', !showLeverage);
+  if (showLeverage) {
+    els.kpiLeverage.textContent = `${result.prizeLeverageRatio.toFixed(2).replace('.', ',')}x PVP/coste`;
+  }
+  const savingsText =
+    Math.abs(result.acquisitionSavings) >= 0.01
+      ? result.acquisitionSavings > 0
+        ? ` · ahorro ${formatMoney(result.acquisitionSavings, cur)}`
+        : ` · sobrecoste ${formatMoney(Math.abs(result.acquisitionSavings), cur)}`
+      : '';
+  els.kpiPrizesMeta.textContent = `Valor mercado: ${formatMoney(
+    result.prizeMarketTotal,
+    cur
+  )}${savingsText}`;
+
+  els.kpiProfit.textContent = formatMoney(result.actualProfit, cur);
+  els.kpiProfit.classList.toggle('positive', result.actualProfit > 0);
+  els.kpiProfit.classList.toggle('negative', result.actualProfit < 0);
+  els.kpiProfitMeta.textContent = `Margen: ${result.profitMarginPct.toFixed(1)}% · ${formatMoney(
+    result.profitPerPlayer,
+    cur
+  )} / jug.`;
+
+  els.kpiBreakeven.textContent =
+    result.breakEvenPlayers === null
+      ? '—'
+      : `${result.breakEvenPlayers} ${result.breakEvenPlayers === 1 ? 'jug.' : 'jug.'}`;
+  els.kpiRevenue.textContent = `Recaudación: ${formatMoney(result.actualRevenue, cur)}`;
+
+  // Budget meter in sidebar
+  const hasBudget = result.budgetUsedPct !== null;
+  els.budgetMeter.classList.toggle('hidden', !hasBudget);
+  if (hasBudget) {
+    const pct = result.budgetUsedPct;
+    els.budgetMeterLabel.textContent = `${pct.toFixed(0)}%`;
+    els.budgetBar.style.width = `${Math.min(100, Math.max(0, pct))}%`;
+    els.budgetBar.classList.toggle('is-warn', pct > 90 && pct <= 100);
+    els.budgetBar.classList.toggle('is-over', pct > 100);
+    const diff = result.prizeBudget - result.prizeTotal;
+    els.budgetMeterDetail.textContent =
+      diff >= 0
+        ? `Disponible: ${formatMoney(diff, cur)}`
+        : `Excedido en ${formatMoney(Math.abs(diff), cur)}`;
+  }
+
+  // Cost breakdown bar
+  els.breakdownCostLabel.textContent = formatMoney(result.totalCost, cur);
+  const denom = Math.max(result.actualRevenue, result.totalCost, 0.01);
+  const prizesPct = Math.max(0, Math.min(100, (result.prizeTotal / denom) * 100));
+  const extraPct = Math.max(0, Math.min(100 - prizesPct, (result.extraCosts / denom) * 100));
+  const profitPct =
+    result.actualProfit > 0
+      ? Math.max(0, Math.min(100 - prizesPct - extraPct, (result.actualProfit / denom) * 100))
+      : 0;
+
+  els.barPrizes.style.width = `${prizesPct}%`;
+  els.barExtra.style.width = `${extraPct}%`;
+  els.barProfit.style.width = `${profitPct}%`;
+  els.legPrizes.textContent = `${Math.round(prizesPct)}%`;
+  els.legExtra.textContent = `${Math.round(extraPct)}%`;
+  els.legProfit.textContent = `${Math.round(profitPct)}%`;
+
+  els.prizeCount.textContent = String(result.totalItems);
+  els.missingPriceWarning.textContent =
+    result.missingPrices > 0
+      ? `${result.missingPrices} ${result.missingPrices === 1 ? 'artículo sin precio' : 'artículos sin precio'}`
+      : '';
+}
+
+function openImageDialog(title, src, cardId = null) {
+  if (!src) return;
+  els.dialogTitle.textContent = title;
+  els.dialogImg.src = getCachedObjectUrl(cardId) || src;
+  els.dialogImg.alt = title;
+  if (cardId) {
+    getImageUrl(cardId, src).then((url) => {
+      if (url && url !== src) els.dialogImg.src = url;
+    });
+  }
+  if (typeof els.imageDialog.showModal === 'function') {
+    els.imageDialog.showModal();
+  }
+}
+
+function buildPrizeRow(item, result, tiers) {
+  const tr = document.createElement('tr');
+
+  // Prize cell
+  const tdPrize = document.createElement('td');
+  const wrap = document.createElement('div');
+  wrap.className = 'prize-cell';
+
+  if (item.imageUrl) {
+    const thumbBtn = document.createElement('button');
+    thumbBtn.type = 'button';
+    thumbBtn.className = 'thumb-btn';
+    thumbBtn.title = `Ver imagen de ${item.name}`;
+    const img = document.createElement('img');
+    img.className = 'row-thumb';
+    const remoteThumb = item.imageSmall || item.imageUrl;
+    img.src = getCachedObjectUrl(item.scryfallId) || remoteThumb;
+    img.alt = item.name;
+    img.loading = 'lazy';
+    if (item.scryfallId) {
+      getImageUrl(item.scryfallId, remoteThumb).then((url) => {
+        if (url && url !== img.src) img.src = url;
+      });
+    }
+    thumbBtn.appendChild(img);
+    thumbBtn.addEventListener('click', () =>
+      openImageDialog(item.name, item.imageUrl, item.scryfallId)
+    );
+    wrap.appendChild(thumbBtn);
+  } else {
+    const icon = document.createElement('div');
+    icon.className = 'kind-icon';
+    icon.innerHTML = sfIcon(item.kind);
+    wrap.appendChild(icon);
+  }
+
+  const info = document.createElement('div');
+  const nameEl = document.createElement('div');
+  nameEl.className = 'prize-name';
+  nameEl.textContent = item.name;
+  info.appendChild(nameEl);
+
+  const sub = document.createElement('div');
+  sub.className = 'prize-sub';
+  if (item.setCode) {
+    const setSpan = document.createElement('span');
+    setSpan.textContent = `${item.setCode}${item.collectorNumber ? ` #${item.collectorNumber}` : ''} · ${
+      item.setName
+    }`;
+    sub.appendChild(setSpan);
+  }
+  if (item.kind === 'card' && item.condition && item.condition !== 'NM') {
+    const condBadge = document.createElement('span');
+    condBadge.className = `badge badge-condition${
+      ['LP', 'PL', 'PO'].includes(item.condition) ? ' is-worn' : ''
+    }`;
+    condBadge.textContent = item.condition;
+    sub.appendChild(condBadge);
+  }
+  if (item.kind === 'card' && item.reserved) {
+    const rlBadge = document.createElement('span');
+    rlBadge.className = 'badge badge-rl';
+    rlBadge.textContent = 'RL';
+    sub.appendChild(rlBadge);
+  }
+  const badge = document.createElement('span');
+  if (item.priceSource === 'voucher') {
+    badge.className = 'badge badge-voucher';
+    badge.textContent = 'Vale tienda';
+  } else if (item.priceSource === 'sealed') {
+    badge.className = 'badge badge-sealed';
+    badge.textContent = 'Sellado';
+  } else if (item.priceSource === 'raffle') {
+    badge.className = 'badge badge-raffle';
+    badge.textContent = 'Stock / Sorteo';
+  } else if (item.priceSource === 'manual') {
+    badge.className = 'badge badge-manual';
+    badge.textContent = 'Manual';
+  } else if (item.priceSource === 'scryfall') {
+    badge.className = 'badge badge-scryfall';
+    badge.textContent = 'Scryfall';
+  } else {
+    badge.className = 'badge badge-missing';
+    badge.textContent = 'Sin precio';
+  }
+  sub.appendChild(badge);
+
+  if (item.kind === 'card') {
+    const verBtn = document.createElement('button');
+    verBtn.type = 'button';
+    verBtn.className = 'btn-mini-link';
+    verBtn.textContent = 'Edición';
+    verBtn.title = `Cambiar versión de ${item.name}`;
+    verBtn.addEventListener('click', () => {
+      openVersionDialog(
+        {
+          id: item.scryfallId || '',
+          name: item.name,
+          setCode: item.setCode || '',
+          setName: item.setName || '',
+          collectorNumber: item.collectorNumber || '',
+          releasedAt: item.releasedAt || '',
+          reserved: !!item.reserved,
+          printsSearchUri: item.printsSearchUri || '',
+          imageSmall: item.imageSmall || '',
+          imageNormal: item.imageUrl || item.imageSmall || '',
+          prices: item.prices || { eur: null, eur_foil: null, usd: null, usd_foil: null },
+        },
+        {
+          mode: 'edit-prize',
+          prizeId: item.id,
+          finish: item.finish || 'nonfoil',
+          condition: item.condition || 'NM',
+          place: item.place || '1º',
+          qty: item.qty || 1,
+          minPlayers: item.minPlayers || 0,
+          manualPrice: item.priceSource === 'manual' ? item.unitPrice : null,
+        }
+      );
+    });
+    sub.appendChild(verBtn);
+  }
+
+  if (tiers.length > 1) {
+    const moveSel = document.createElement('select');
+    moveSel.className = 'tier-move-sel';
+    moveSel.setAttribute('aria-label', `Mover ${item.name} de tramo`);
+    for (const t of tiers) {
+      moveSel.appendChild(
+        new Option(t.minPlayers === 0 ? 'Base' : `≥${t.minPlayers}`, String(t.minPlayers))
+      );
+    }
+    moveSel.value = String(item.minPlayers || 0);
+    moveSel.addEventListener('change', () => {
+      updatePrize(item.id, { minPlayers: Number(moveSel.value) || 0 });
+    });
+    sub.appendChild(moveSel);
+  }
+
+  info.appendChild(sub);
+  wrap.appendChild(info);
+  tdPrize.appendChild(wrap);
+  tr.appendChild(tdPrize);
+
+  // Place
+  const tdPlace = document.createElement('td');
+  const placeInput = document.createElement('input');
+  placeInput.type = 'text';
+  placeInput.className = 'row-input row-place';
+  placeInput.setAttribute('list', 'place-options');
+  placeInput.value = item.place || '';
+  placeInput.setAttribute('aria-label', `Puesto para ${item.name}`);
+  placeInput.addEventListener('change', () => updatePrize(item.id, { place: placeInput.value.trim() }));
+  tdPlace.appendChild(placeInput);
+  tr.appendChild(tdPlace);
+
+  // Finish / Condition
+  const tdFinish = document.createElement('td');
+  if (item.kind === 'card') {
+    const finishSel = document.createElement('select');
+    finishSel.className = 'row-input row-finish-sel';
+    finishSel.setAttribute('aria-label', `Acabado para ${item.name}`);
+    finishSel.append(new Option('Normal', 'nonfoil'), new Option('Foil', 'foil'));
+    finishSel.value = item.finish || 'nonfoil';
+    finishSel.addEventListener('change', () =>
+      updatePrize(item.id, { finish: finishSel.value, manualPrice: null })
+    );
+    tdFinish.appendChild(finishSel);
+
+    const condSel = document.createElement('select');
+    condSel.className = 'row-input row-condition';
+    condSel.setAttribute('aria-label', `Estado de ${item.name}`);
+    for (const [code] of CONDITIONS) condSel.append(new Option(code, code));
+    condSel.value = item.condition || 'NM';
+    condSel.addEventListener('change', () => updatePrize(item.id, { condition: condSel.value }));
+    tdFinish.appendChild(condSel);
+  } else {
+    tdFinish.textContent = '—';
+  }
+  tr.appendChild(tdFinish);
+
+  // Quantity
+  const tdQty = document.createElement('td');
+  const qtyWrap = document.createElement('div');
+  qtyWrap.className = 'qty-control';
+  const btnDec = document.createElement('button');
+  btnDec.type = 'button';
+  btnDec.textContent = '−';
+  btnDec.setAttribute('aria-label', `Reducir cantidad de ${item.name}`);
+  btnDec.addEventListener('click', () => updatePrize(item.id, { qty: Math.max(1, item.qty - 1) }));
+  const qtySpan = document.createElement('span');
+  qtySpan.textContent = String(item.qty);
+  const btnInc = document.createElement('button');
+  btnInc.type = 'button';
+  btnInc.textContent = '+';
+  btnInc.setAttribute('aria-label', `Aumentar cantidad de ${item.name}`);
+  btnInc.addEventListener('click', () => updatePrize(item.id, { qty: item.qty + 1 }));
+  qtyWrap.append(btnDec, qtySpan, btnInc);
+  tdQty.appendChild(qtyWrap);
+  if (item.placeMultiplier > 1) {
+    const multNote = document.createElement('div');
+    multNote.className = 'qty-mult-note';
+    multNote.textContent = `×${item.placeMultiplier} (${item.totalQty} uds.)`;
+    tdQty.appendChild(multNote);
+  }
+  tr.appendChild(tdQty);
+
+  // Market unit price (read-only)
+  const tdMarket = document.createElement('td');
+  tdMarket.className = 'num market-cell';
+  tdMarket.textContent =
+    item.marketUnit > 0 ? formatMoney(item.marketUnit, result.currency) : '—';
+  tr.appendChild(tdMarket);
+
+  // Acquisition cost (editable) + reset button & diff % if manual
+  const tdUnit = document.createElement('td');
+  const priceWrap = document.createElement('div');
+  priceWrap.className = 'price-edit-wrap';
+
+  const priceInput = document.createElement('input');
+  priceInput.type = 'number';
+  priceInput.min = '0';
+  priceInput.step = '0.01';
+  priceInput.className = 'row-input row-price';
+  priceInput.value = item.unitPrice.toFixed(2);
+  if (item.kind === 'card' && item.marketUnit > 0) {
+    priceInput.placeholder = item.marketUnit.toFixed(2);
+  }
+  priceInput.setAttribute('aria-label', `Coste de adquisición de ${item.name}`);
+  priceInput.addEventListener('change', () => {
+    const val = priceInput.value.trim();
+    if (val === '' && item.kind === 'card') {
+      updatePrize(item.id, { manualPrice: null });
+    } else if (val === '' && item.kind === 'voucher') {
+      updatePrize(item.id, { manualCost: null });
+    } else {
+      const parsed = Number(val.replace(',', '.'));
+      const clean = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+      if (item.kind === 'voucher' || item.kind === 'sealed' || item.kind === 'raffle') {
+        updatePrize(item.id, { manualCost: clean });
+      } else {
+        updatePrize(item.id, { manualPrice: clean });
+      }
+    }
+  });
+  priceWrap.appendChild(priceInput);
+
+  if (item.kind === 'card' && item.priceSource === 'manual') {
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'btn-reset-price';
+    resetBtn.title = 'Usar precio de mercado';
+    resetBtn.setAttribute('aria-label', `Usar precio de mercado para ${item.name}`);
+    resetBtn.textContent = '↺';
+    resetBtn.addEventListener('click', () => updatePrize(item.id, { manualPrice: null }));
+    priceWrap.appendChild(resetBtn);
+  }
+  tdUnit.appendChild(priceWrap);
+
+  if (item.kind === 'card' && item.priceSource === 'manual' && item.marketUnit > 0) {
+    const diffPct = ((item.unitPrice - item.marketUnit) / item.marketUnit) * 100;
+    const diffSpan = document.createElement('div');
+    diffSpan.className = `price-diff ${diffPct <= 0 ? 'is-save' : 'is-over'}`;
+    diffSpan.textContent = `${diffPct > 0 ? '+' : ''}${diffPct.toFixed(0)}% vs mercado`;
+    tdUnit.appendChild(diffSpan);
+  }
+  tr.appendChild(tdUnit);
+
+  // Cost subtotal
+  const tdSub = document.createElement('td');
+  tdSub.className = 'num subtotal-cell';
+  tdSub.textContent = formatMoney(item.lineTotal, result.currency);
+  tr.appendChild(tdSub);
+
+  // Delete
+  const tdDel = document.createElement('td');
+  const delBtn = document.createElement('button');
+  delBtn.type = 'button';
+  delBtn.className = 'btn-icon';
+  delBtn.textContent = '×';
+  delBtn.title = `Eliminar ${item.name}`;
+  delBtn.setAttribute('aria-label', `Eliminar ${item.name}`);
+  delBtn.addEventListener('click', () => {
+    state.prizes = state.prizes.filter((p) => p.id !== item.id);
+    render();
+  });
+  tdDel.appendChild(delBtn);
+  tr.appendChild(tdDel);
+
+  return tr;
+}
+
+function renderPrizePanels(result) {
+  const cur = result.currency;
+  const scenarios = Array.isArray(result.tierScenarios) ? result.tierScenarios : [];
+  const tiers = [
+    { minPlayers: 0, scenario: null },
+    ...scenarios.map((s) => ({ minPlayers: s.minPlayers, scenario: s })),
+  ];
+
+  els.prizePanels.textContent = '';
+
+  for (const tier of tiers) {
+    const mp = tier.minPlayers;
+    const isConditional = mp > 0;
+    const isActive = !isConditional || result.players >= mp;
+    const items = result.prizeItems.filter((i) => (i.minPlayers || 0) === mp);
+    const tierMarket = items.reduce((s, i) => s + (i.marketLineTotal || 0), 0);
+    const tierCost = items.reduce((s, i) => s + (i.lineTotal || 0), 0);
+
+    const panel = document.createElement('article');
+    panel.className = 'tier-panel';
+    panel.dataset.tier = String(mp);
+    if (isConditional && !isActive) panel.classList.add('is-inactive');
+    if (activeTierTarget === mp) panel.classList.add('is-target');
+
+    const head = document.createElement('div');
+    head.className = 'tier-panel-head';
+
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'tier-panel-title-wrap';
+    const dot = document.createElement('span');
+    dot.className = 'status-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    const titleBox = document.createElement('div');
+    const titleEl = document.createElement('h3');
+    titleEl.className = 'tier-panel-title';
+    titleEl.textContent = isConditional ? `A partir de ${mp} jugadores` : 'Premios base';
+    const subEl = document.createElement('span');
+    subEl.className = 'tier-panel-sub';
+    subEl.textContent = isConditional
+      ? isActive
+        ? `Activo · ${Math.ceil(mp / 4)} mesas`
+        : `Faltan ${mp - result.players} jug. (${Math.ceil(mp / 4)} mesas)`
+      : `Siempre incluidos · base ${result.basePlayers} jug. (${Math.ceil(result.basePlayers / 4)} mesas)`;
+    titleBox.append(titleEl, subEl);
+
+    if (isConditional && tier.scenario) {
+      const s = tier.scenario;
+      const cov = document.createElement('div');
+      cov.className = 'tier-panel-coverage';
+      const covBadge = document.createElement('span');
+      if (s.isCovered) {
+        covBadge.className = 'badge badge-covered';
+        covBadge.textContent = `Cubierto con ${formatMoney(result.entryFee, cur)}`;
+      } else if (s.coversTotalCost) {
+        covBadge.className = 'badge badge-surcharge';
+        covBadge.textContent = 'Reduce margen';
+      } else {
+        covBadge.className = 'badge badge-uncovered';
+        covBadge.textContent = 'No cubierto';
+      }
+      const covText = document.createElement('span');
+      covText.textContent = `${s.prevPlayers}→${s.minPlayers} jug. (+${s.deltaPlayers}): +${formatMoney(
+        s.incrementalRevenue,
+        cur
+      )} disp. · beneficio en ${s.minPlayers}: ${formatMoney(s.netProfit, cur)}`;
+      cov.append(covBadge, covText);
+      titleBox.appendChild(cov);
+    }
+    titleWrap.append(dot, titleBox);
+
+    const actions = document.createElement('div');
+    actions.className = 'tier-panel-actions';
+
+    const stats = document.createElement('span');
+    stats.className = 'tier-panel-stats';
+    if (isConditional && tier.scenario) {
+      const bal = tier.scenario.incrementalBalance;
+      stats.innerHTML = `+<strong>${formatMoney(
+        tier.scenario.addedCost ?? tierCost,
+        cur
+      )}</strong> · saldo tramo <strong class="${bal >= 0 ? 'is-save' : 'is-over'}">${
+        bal >= 0 ? '+' : ''
+      }${formatMoney(bal, cur)}</strong>`;
+    } else if (items.length > 0) {
+      stats.innerHTML = `Coste <strong>${formatMoney(tierCost, cur)}</strong> · PVP <strong>${formatMoney(
+        tierMarket,
+        cur
+      )}</strong>`;
+    }
+    if (stats.textContent) actions.appendChild(stats);
+
+    if (isConditional) {
+      const isSimHere = simulatedPlayers === mp;
+      const simBtn = document.createElement('button');
+      simBtn.type = 'button';
+      simBtn.className = `mac-btn ${isSimHere ? 'mac-btn-primary' : 'mac-btn-secondary'} mac-btn-sm`;
+      simBtn.textContent = isSimHere ? 'Volver a Base' : `Simular ${mp}`;
+      simBtn.addEventListener('click', () => {
+        simulatedPlayers = simulatedPlayers === mp ? null : mp;
+        render();
+      });
+      actions.appendChild(simBtn);
+    }
+
+    const addHereBtn = document.createElement('button');
+    addHereBtn.type = 'button';
+    addHereBtn.className = `mac-btn ${
+      activeTierTarget === mp ? 'mac-btn-primary' : 'mac-btn-secondary'
+    } mac-btn-sm`;
+    addHereBtn.textContent = '+ Añadir aquí';
+    addHereBtn.addEventListener('click', () => {
+      activeTierTarget = mp;
+      render();
+      els.composerCard?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+    actions.appendChild(addHereBtn);
+
+    if (isConditional) {
+      const delTierBtn = document.createElement('button');
+      delTierBtn.type = 'button';
+      delTierBtn.className = 'btn-icon';
+      delTierBtn.textContent = '×';
+      delTierBtn.title = `Eliminar tramo ≥${mp} (mueve premios a Base)`;
+      delTierBtn.setAttribute('aria-label', `Eliminar tramo de ${mp} jugadores`);
+      delTierBtn.addEventListener('click', () => {
+        const moved = state.prizes.filter((p) => Number(p.minPlayers) === mp).length;
+        state.prizes = state.prizes.map((p) =>
+          Number(p.minPlayers) === mp ? { ...p, minPlayers: 0 } : p
+        );
+        state.tierTargets = (state.tierTargets || []).filter((t) => t !== mp);
+        if (activeTierTarget === mp) activeTierTarget = 0;
+        render();
+        showToast(
+          moved > 0
+            ? `Tramo ≥${mp} eliminado (${moved} premio${moved === 1 ? '' : 's'} movido${moved === 1 ? '' : 's'} a Base).`
+            : `Tramo ≥${mp} eliminado.`
+        );
+      });
+      actions.appendChild(delTierBtn);
+    }
+
+    head.append(titleWrap, actions);
+    panel.appendChild(head);
+
+    if (items.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'tier-panel-empty';
+      empty.textContent = 'Sin premios en este tramo';
+      panel.appendChild(empty);
+    } else {
+      const wrap = document.createElement('div');
+      wrap.className = 'table-wrap';
+      const table = document.createElement('table');
+      table.className = 'prize-table';
+      const thead = document.createElement('thead');
+      thead.innerHTML =
+        '<tr><th>Premio</th><th>Puesto</th><th>Estado</th><th>Cant.</th><th class="num">Mercado</th><th class="num">Coste</th><th class="num">Subtotal</th><th></th></tr>';
+      const tbody = document.createElement('tbody');
+      for (const item of items) tbody.appendChild(buildPrizeRow(item, result, tiers));
+      table.append(thead, tbody);
+      wrap.appendChild(table);
+      panel.appendChild(wrap);
+
+      const foot = document.createElement('div');
+      foot.className = 'tier-panel-foot';
+      foot.innerHTML = `<span>Subtotal mercado <strong>${formatMoney(
+        tierMarket,
+        cur
+      )}</strong></span><span>Subtotal coste <strong>${formatMoney(tierCost, cur)}</strong></span>`;
+      panel.appendChild(foot);
+    }
+
+    els.prizePanels.appendChild(panel);
+  }
+
+  // Grand totals bar
+  const hasItems = result.prizeItems.length > 0;
+  els.prizeGrandTotals.classList.toggle('hidden', !hasItems);
+  els.grandPlayersLabel.textContent = String(result.players);
+  els.tfootMarket.textContent = formatMoney(result.prizeMarketTotal, cur);
+  els.tfootCost.textContent = formatMoney(result.prizeTotal, cur);
+  if (Math.abs(result.acquisitionSavings) < 0.01) {
+    els.tfootSavings.textContent = '—';
+    els.tfootSavings.className = '';
+  } else if (result.acquisitionSavings > 0) {
+    els.tfootSavings.textContent = `Ahorro ${formatMoney(result.acquisitionSavings, cur)}`;
+    els.tfootSavings.className = 'is-save';
+  } else {
+    els.tfootSavings.textContent = `Sobrecoste ${formatMoney(Math.abs(result.acquisitionSavings), cur)}`;
+    els.tfootSavings.className = 'is-over';
+  }
+}
+
+function updatePrize(id, patch) {
+  state.prizes = state.prizes.map((p) => (p.id === id ? { ...p, ...patch } : p));
+  render();
+}
+
+function renderProfitAdvice(result) {
+  const adv = result.profitAdvice;
+  lastProfitAdvice = adv;
+  const show = !!adv && adv.severity !== 'ok';
+  els.profitAdviceBanner.classList.toggle('hidden', !show);
+  if (!show) return;
+  els.profitAdviceBanner.classList.toggle('is-unrealistic', adv.severity === 'unrealistic');
+  els.profitAdviceMsg.textContent = adv.message;
+  els.profitAdviceSlots.textContent = '';
+  for (const s of adv.suggestedSlots) {
+    const chip = document.createElement('span');
+    chip.className = 'sens-chip';
+    chip.textContent = `${s.place} (${s.count}× ~${formatMoney(s.unitMarket, result.currency)})`;
+    els.profitAdviceSlots.appendChild(chip);
+  }
+}
+
+function renderVoucherSimulator(result) {
+  const show = state.profitMode === 'entry';
+  els.voucherSimCard.classList.toggle('hidden', !show);
+  if (!show) return;
+
+  const distributePct = parseNumInput(els.vsimPct) ?? 100;
+  const storeMarginPct = Math.min(95, Math.max(0, parseNumInput(els.vsimMargin) ?? 40));
+  const preset = els.vsimPreset.value || 'top4';
+  const roundingStep = parseNumInput(els.vsimRounding) ?? 1;
+
+  document.querySelectorAll('[data-vsim-pct]').forEach((b) => {
+    b.classList.toggle('active', Number(b.dataset.vsimPct) === distributePct);
+  });
+
+  const sim = calcVoucherDistribution({
+    revenue: state.players * result.entryFee,
+    players: state.players,
+    entryFee: result.entryFee,
+    distributePct,
+    storeMarginPct,
+    extraCosts: result.extraCosts,
+    roundingStep,
+    preset,
+    customShares: preset === 'custom' ? vsimCustomShares : null,
+  });
+  lastVoucherSim = { sim, storeMarginPct };
+
+  els.vsimSummary.textContent = '';
+  const makeChip = (label, val, cls = '') => {
+    const d = document.createElement('div');
+    d.className = `payout-chip${cls ? ` tone-${cls}` : ''}`;
+    const s = document.createElement('span');
+    s.textContent = label;
+    const st = document.createElement('strong');
+    st.textContent = val;
+    d.append(s, st);
+    return d;
+  };
+  els.vsimSummary.append(
+    makeChip('Bote vales (PVP)', formatMoney(sim.allocatedFace, result.currency)),
+    makeChip('Coste real tienda', formatMoney(sim.storeRealCost, result.currency)),
+    makeChip(
+      'Beneficio neto real',
+      `${formatMoney(sim.storeNetProfit, result.currency)} (${sim.storeMarginOnRevenuePct.toFixed(0)}%)`,
+      sim.storeNetProfit >= 0 ? 'pos' : 'neg'
+    ),
+    makeChip('RTP percibido', `${sim.playerReturnPct.toFixed(1)}%`)
+  );
+
+  els.vsimTbody.textContent = '';
+  sim.rows.forEach((row, idx) => {
+    const tr = document.createElement('tr');
+    const tdPlace = document.createElement('td');
+    tdPlace.textContent = row.place;
+    const tdRec = document.createElement('td');
+    tdRec.className = 'num';
+    tdRec.textContent = String(row.recipients);
+    const tdPct = document.createElement('td');
+    tdPct.className = 'num';
+    if (preset === 'custom' && vsimCustomShares[idx]) {
+      const inp = document.createElement('input');
+      inp.type = 'number';
+      inp.min = '0';
+      inp.step = '1';
+      inp.className = 'row-input vsim-pct-inp';
+      inp.value = String(vsimCustomShares[idx].sharePct);
+      inp.addEventListener('change', () => {
+        vsimCustomShares[idx].sharePct = Math.max(0, Number(inp.value) || 0);
+        renderVoucherSimulator(calcTournament(getCalcInput()));
+      });
+      tdPct.appendChild(inp);
+    } else {
+      tdPct.textContent = `${row.sharePct.toFixed(0)}%`;
+    }
+    const tdPer = document.createElement('td');
+    tdPer.className = 'num';
+    tdPer.textContent = formatMoney(row.perPlayerFace, result.currency);
+    const tdTot = document.createElement('td');
+    tdTot.className = 'num';
+    tdTot.textContent = formatMoney(row.totalFace, result.currency);
+    const tdCost = document.createElement('td');
+    tdCost.className = 'num';
+    tdCost.textContent = formatMoney(row.totalCost, result.currency);
+    const tdNet = document.createElement('td');
+    tdNet.className = `num ${row.netVsEntry >= 0 ? 'is-save' : 'is-over'}`;
+    tdNet.textContent = `${row.netVsEntry >= 0 ? '+' : ''}${formatMoney(row.netVsEntry, result.currency)}`;
+    tr.append(tdPlace, tdRec, tdPct, tdPer, tdTot, tdCost, tdNet);
+    els.vsimTbody.appendChild(tr);
+  });
+
+  els.vsimRemainder.textContent =
+    sim.remainderFace > 0.005
+      ? `Sobrante por redondeo: ${formatMoney(sim.remainderFace, result.currency)}`
+      : `Sin sobrante (recaudación base: ${formatMoney(result.actualRevenue, result.currency)})`;
+  els.btnApplyVouchers.disabled = sim.rows.every((r) => r.perPlayerFace <= 0);
+}
+
+function applySlopeToState(entryFee, revenueAtPlayers, cost) {
+  if (state.profitMode === 'fixed') {
+    state.targetProfit = Math.max(0, Math.round(revenueAtPlayers - cost));
+  } else if (state.profitMode === 'percent') {
+    if (cost > 0) state.targetProfitPct = Math.max(0, Math.round((revenueAtPlayers / cost - 1) * 100));
+  } else {
+    state.fixedEntryFee = Math.max(0, Math.round(entryFee * 2) / 2);
+  }
+}
+
+// --- Commander Example Prize Lists (100% / 85% / 75%, +20% old/RL) ---
+
+function getExamplePoolCards() {
+  const baseNormal = exampleNormalPool.length ? exampleNormalPool : OFFLINE_COMMANDER_STAPLES.filter((c) => !c.reserved);
+  const baseRl = exampleRlPool.length ? exampleRlPool : OFFLINE_COMMANDER_STAPLES.filter((c) => c.reserved);
+  const combined = exampleIncludeRl ? [...baseNormal, ...baseRl] : [...baseNormal];
+  return combined.map((c) => {
+    const ov = exampleCardOverrides.get(c.name.toLowerCase());
+    return ov || c;
+  });
+}
+
+async function ensureExamplePoolsLoaded() {
+  const cur = state.currency === 'usd' ? 'usd' : 'eur';
+  if (examplePoolsLoading || examplePoolsLoadedFor === cur) return;
+  examplePoolsLoading = true;
+  if (els.examplePoolStatus) {
+    els.examplePoolStatus.textContent = 'Actualizando staples de Commander…';
+  }
+  try {
+    const fetchOne = async (qBase) => {
+      try {
+        const res = await scryfallSearchPage(
+          { q: `${qBase} prefer:${cur}-low`, order: 'edhrec', unique: 'cards' },
+          1
+        );
+        return res.cards;
+      } catch (err) {
+        if (err.status === 400) {
+          const res = await scryfallSearchPage({ q: qBase, order: 'edhrec', unique: 'cards' }, 1);
+          return res.cards;
+        }
+        throw err;
+      }
+    };
+    const [normalCards, rlCards] = await Promise.all([
+      fetchOne(`f:commander game:paper -t:basic -st:memorabilia -is:reserved ${cur}>=2`),
+      fetchOne(`f:commander game:paper -st:memorabilia is:reserved ${cur}>=5`),
+    ]);
+    exampleNormalPool = normalCards;
+    exampleRlPool = rlCards;
+    examplePoolsLoadedFor = cur;
+    if (els.examplePoolStatus) {
+      els.examplePoolStatus.textContent = `Pool Scryfall: ${normalCards.length} staples + ${rlCards.length} RL`;
+    }
+    renderExampleStapleLists(calcTournament(getCalcInput()));
+  } catch {
+    if (els.examplePoolStatus) {
+      els.examplePoolStatus.textContent = 'Catálogo offline de respaldo activo';
+    }
+  } finally {
+    examplePoolsLoading = false;
+  }
+}
+
+function renderExampleStapleLists(result) {
+  const show = state.profitMode === 'entry';
+  els.stapleListsCard.classList.toggle('hidden', !show);
+  if (!show) return;
+
+  const cur = result.currency;
+  const baseRevenue = state.players * result.entryFee;
+
+  document.querySelectorAll('[data-example-pct]').forEach((btn) => {
+    btn.classList.toggle('active', Number(btn.dataset.examplePct) === exampleBudgetPct);
+  });
+  els.toggleExampleRl.checked = exampleIncludeRl;
+  els.exampleDestLabel.innerHTML = `Se aplicarán al tramo: <strong>${tierDestLabel()}</strong>`;
+
+  const built = buildCommanderExampleLists({
+    cards: getExamplePoolCards(),
+    revenue: baseRevenue,
+    players: state.players,
+    entryFee: result.entryFee,
+    budgetPct: exampleBudgetPct,
+    includeReserved: exampleIncludeRl,
+    extraCosts: result.extraCosts,
+    currency: cur,
+    variantSeed: exampleVariantSeed,
+  });
+  lastExampleLists = built;
+
+  els.exampleBudgetLabel.textContent = `Bote ejemplo (${exampleBudgetPct}%): ${formatMoney(
+    built.targetBudget,
+    cur
+  )} sobre ${formatMoney(baseRevenue, cur)} (${state.players} jug.)`;
+
+  els.exampleListsGrid.textContent = '';
+  for (const list of built.lists) {
+    const cardEl = document.createElement('article');
+    cardEl.className = 'example-list-card';
+    cardEl.dataset.listId = list.id;
+
+    const head = document.createElement('div');
+    head.className = 'example-list-head';
+    const h3 = document.createElement('h3');
+    h3.textContent = list.name;
+    const sub = document.createElement('span');
+    sub.textContent = list.subtitle;
+    head.append(h3, sub);
+    cardEl.appendChild(head);
+
+    if (!list.items.length) {
+      const emp = document.createElement('div');
+      emp.className = 'example-empty-msg';
+      emp.textContent = 'Presupuesto insuficiente para cubrir cartas de este reparto.';
+      cardEl.appendChild(emp);
+    } else {
+      const ul = document.createElement('ul');
+      ul.className = 'example-items';
+      for (const item of list.items) {
+        const li = document.createElement('li');
+        li.className = 'example-item-row';
+
+        if (item.card.imageSmall || item.card.imageNormal) {
+          const img = document.createElement('img');
+          img.className = 'example-thumb';
+          img.src = getCachedObjectUrl(item.card.id) || item.card.imageSmall || item.card.imageNormal;
+          img.alt = item.card.name;
+          img.loading = 'lazy';
+          img.addEventListener('click', () =>
+            openImageDialog(item.card.name, item.card.imageNormal || item.card.imageSmall, item.card.id)
+          );
+          li.appendChild(img);
+        } else {
+          const ph = document.createElement('div');
+          ph.className = 'kind-icon';
+          ph.innerHTML = sfIcon('star');
+          li.appendChild(ph);
+        }
+
+        const main = document.createElement('div');
+        main.className = 'example-item-main';
+        const title = document.createElement('div');
+        title.className = 'example-item-title';
+        title.textContent = item.card.name;
+        title.title = item.card.name;
+
+        const meta = document.createElement('div');
+        meta.className = 'example-item-sub';
+        const placeTag = document.createElement('span');
+        placeTag.textContent = `${item.place}${item.totalQty > 1 ? ` (×${item.totalQty})` : ''}`;
+        meta.appendChild(placeTag);
+
+        const setTag = document.createElement('span');
+        setTag.textContent = item.card.setCode || '—';
+        meta.appendChild(setTag);
+
+        if (item.hasSurcharge) {
+          const sBadge = document.createElement('span');
+          sBadge.className = `badge ${item.isReserved ? 'badge-rl' : 'badge-surcharge'}`;
+          sBadge.textContent = item.isReserved ? 'RL +20%' : '≤2003 +20%';
+          meta.appendChild(sBadge);
+        }
+
+        const edBtn = document.createElement('button');
+        edBtn.type = 'button';
+        edBtn.className = 'btn-mini-link';
+        edBtn.textContent = 'Edición';
+        edBtn.addEventListener('click', () => {
+          openVersionDialog(item.card, {
+            mode: 'edit-example',
+            place: item.place,
+            qty: item.qty,
+            minPlayers: activeTierTarget,
+          });
+        });
+        meta.appendChild(edBtn);
+
+        main.append(title, meta);
+        li.appendChild(main);
+
+        const right = document.createElement('div');
+        right.className = 'example-item-right';
+        if (item.hasSurcharge) {
+          const strike = document.createElement('span');
+          strike.className = 'strike-price';
+          strike.textContent = formatMoney(item.marketLineTotal, cur);
+          right.appendChild(strike);
+        }
+        const eff = document.createElement('strong');
+        eff.textContent = formatMoney(item.effectiveLineTotal, cur);
+        right.appendChild(eff);
+        li.appendChild(right);
+
+        ul.appendChild(li);
+      }
+      cardEl.appendChild(ul);
+    }
+
+    const foot = document.createElement('div');
+    foot.className = 'example-list-foot';
+    const totals = document.createElement('div');
+    totals.className = 'example-totals-grid';
+    totals.innerHTML = `
+      <span>PVP pub.: <strong>${formatMoney(list.totalMarket, cur)}</strong></span>
+      <span>Coste c/+20%: <strong>${formatMoney(list.totalEffectiveCost, cur)}</strong></span>
+      <span>Recargo: <strong>${formatMoney(list.surchargeTotal, cur)}</strong></span>
+      <span>Neto tienda: <strong class="${list.storeNetProfit >= 0 ? 'is-save' : 'is-over'}">${formatMoney(
+        list.storeNetProfit,
+        cur
+      )}</strong></span>
+    `;
+    const applyBtn = document.createElement('button');
+    applyBtn.type = 'button';
+    applyBtn.className = 'mac-btn mac-btn-primary mac-btn-sm';
+    applyBtn.disabled = !list.items.length;
+    applyBtn.textContent = `Aplicar lista a ${tierDestLabel()}`;
+    applyBtn.addEventListener('click', () => applyExampleList(list));
+    foot.append(totals, applyBtn);
+    cardEl.appendChild(foot);
+
+    els.exampleListsGrid.appendChild(cardEl);
+  }
+}
+
+function applyExampleList(list) {
+  if (!list || !list.items.length) return;
+  const target = activeTierTarget;
+  // Replace only previous example-list items inside the active destination panel.
+  state.prizes = state.prizes.filter((p) => !(p.fromExampleList && (Number(p.minPlayers) || 0) === target));
+  for (const item of list.items) {
+    pushCardPrize(item.card, {
+      finish: 'nonfoil',
+      condition: 'NM',
+      place: item.place,
+      qty: item.qty,
+      minPlayers: target,
+      fromExampleList: true,
+      manualPrice: item.hasSurcharge ? item.effectiveUnit : null,
+    });
+  }
+  render();
+  showToast(`Lista «${list.name}» aplicada a ${tierDestLabel(target)}.`);
+}
+
+function render() {
+  saveState();
+  syncControlsFromState();
+  const result = calcTournament(getCalcInput());
+  syncTierTargets(result);
+  renderSummary(result);
+  renderProfitAdvice(result);
+  renderExampleStapleLists(result);
+  renderPrizePanels(result);
+  renderBreakEvenChart(els.breakevenChart, {
+    totalCost: result.totalCost,
+    prizeTotal: result.prizeTotal,
+    extraCosts: result.extraCosts,
+    entryFee: result.entryFee,
+    players: result.players,
+    breakEvenPlayers: result.breakEvenPlayers,
+    currency: result.currency,
+    prizeItems: result.prizeItems,
+    tierCutoffs: result.tierCutoffs,
+    onPreviewSlope: ({ entryFee, revenueAtPlayers }) => {
+      applySlopeToState(entryFee, revenueAtPlayers, result.baseTotalCost);
+      syncControlsFromState();
+      renderSummary(calcTournament(getCalcInput()));
+    },
+    onCommitSlope: ({ entryFee, revenueAtPlayers }) => {
+      applySlopeToState(entryFee, revenueAtPlayers, result.baseTotalCost);
+      render();
+      showToast(
+        `Pendiente fijada: entrada ~${formatMoney(entryFee, state.currency)} · beneficio ${formatMoney(
+          revenueAtPlayers - result.baseTotalCost,
+          state.currency
+        )}`
+      );
+    },
+    onSelectPoint: ({ players: n, revenue }) => {
+      const cost = result.baseTotalCost;
+      const np = Math.max(1, Math.round(n));
+      simulatedPlayers = null;
+      state.players = np;
+      if (state.profitMode === 'fixed') {
+        state.targetProfit = Math.max(0, Math.round(revenue - cost));
+      } else if (state.profitMode === 'percent') {
+        if (cost > 0) state.targetProfitPct = Math.max(0, Math.round((revenue / cost - 1) * 100));
+      } else {
+        state.fixedEntryFee = Math.max(0, Math.round((revenue / np) * 2) / 2);
+      }
+      render();
+      showToast(
+        `Fijado: ${np} jugadores base · beneficio objetivo ${formatMoney(revenue - cost, state.currency)}`
+      );
+    },
+  });
+  renderPayoutChart(
+    els.payoutChart,
+    result.payouts,
+    result.entryFee,
+    result.currency,
+    result.playerReturnPct
+  );
+  renderVoucherSimulator(result);
+  if (selectedCard) updatePreviewMarketInfo();
+}
+
+// --- Scryfall Search Combobox ---
+
+function hideDropdown() {
+  els.cardResults.classList.add('hidden');
+  els.cardSearch.setAttribute('aria-expanded', 'false');
+  els.cardSearch.removeAttribute('aria-activedescendant');
+  activeResultIdx = -1;
+}
+
+function renderDropdown(cards) {
+  els.cardResults.textContent = '';
+  if (!cards.length) {
+    const li = document.createElement('li');
+    li.className = 'result-item';
+    li.textContent = 'No se encontraron cartas con ese nombre.';
+    els.cardResults.appendChild(li);
+    els.cardResults.classList.remove('hidden');
+    els.cardSearch.setAttribute('aria-expanded', 'true');
+    return;
+  }
+
+  cards.forEach((card, idx) => {
+    const li = document.createElement('li');
+    li.id = `card-opt-${idx}`;
+    li.className = 'result-item';
+    li.setAttribute('role', 'option');
+    li.setAttribute('aria-selected', idx === activeResultIdx ? 'true' : 'false');
+
+    if (card.imageSmall) {
+      const img = document.createElement('img');
+      img.className = 'result-thumb';
+      img.src = card.imageSmall;
+      img.alt = '';
+      img.loading = 'lazy';
+      li.appendChild(img);
+    }
+
+    const main = document.createElement('div');
+    main.className = 'result-main';
+    const name = document.createElement('div');
+    name.className = 'result-name';
+    name.textContent = card.name;
+    const meta = document.createElement('div');
+    meta.className = 'result-meta';
+    meta.textContent = `${card.setCode} · ${card.setName}${
+      card.collectorNumber ? ` #${card.collectorNumber}` : ''
+    }`;
+    main.append(name, meta);
+    li.appendChild(main);
+
+    const priceBox = document.createElement('div');
+    priceBox.className = 'result-price';
+    const market = getMarketPrice(card.prices, state.currency, 'nonfoil');
+    const mainPrice = document.createElement('strong');
+    mainPrice.textContent = market.price !== null ? formatMoney(market.price, state.currency) : '—';
+    const foilKey = `${state.currency}_foil`;
+    const foilText = document.createElement('span');
+    foilText.textContent = card.prices[foilKey]
+      ? `Foil: ${formatMoney(Number(card.prices[foilKey]), state.currency)}`
+      : 'Sin foil';
+    priceBox.append(mainPrice, foilText);
+    li.appendChild(priceBox);
+
+    li.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      selectCard(card);
+    });
+    els.cardResults.appendChild(li);
+  });
+
+  els.cardResults.classList.remove('hidden');
+  els.cardSearch.setAttribute('aria-expanded', 'true');
+}
+
+function updateActiveOption(nextIdx) {
+  if (!searchResults.length) return;
+  activeResultIdx = (nextIdx + searchResults.length) % searchResults.length;
+  els.cardResults.querySelectorAll('[role="option"]').forEach((el, idx) => {
+    const selected = idx === activeResultIdx;
+    el.setAttribute('aria-selected', selected ? 'true' : 'false');
+    if (selected) {
+      els.cardSearch.setAttribute('aria-activedescendant', el.id);
+      el.scrollIntoView({ block: 'nearest' });
+    }
+  });
+}
+
+async function runCardSearch() {
+  const q = els.cardSearch.value.trim();
+  els.searchError.classList.add('hidden');
+  if (q.length < 2) {
+    els.searchStatus.textContent = '';
+    searchResults = [];
+    hideDropdown();
+    return;
+  }
+
+  if (searchAbort) searchAbort.abort();
+  searchAbort = new AbortController();
+  els.searchStatus.textContent = 'Buscando…';
+
+  const unique = els.togglePrints.checked ? 'prints' : 'cards';
+  try {
+    searchResults = await fetchScryfallCards(q, unique, searchAbort.signal);
+    activeResultIdx = -1;
+    els.searchStatus.textContent = searchResults.length ? `${searchResults.length} res.` : '';
+    renderDropdown(searchResults);
+  } catch (err) {
+    if (err.name === 'AbortError') return;
+    els.searchStatus.textContent = '';
+    els.searchError.textContent =
+      err.message ||
+      'No se pudo conectar con Scryfall. Comprueba tu conexión o introduce el precio manualmente.';
+    els.searchError.classList.remove('hidden');
+    hideDropdown();
+  }
+}
+
+function populateVersionSelect(prints, selectedId) {
+  els.previewVersion.textContent = '';
+  for (const p of prints) {
+    els.previewVersion.appendChild(new Option(printOptionLabel(p), p.id));
+  }
+  if (selectedId) els.previewVersion.value = selectedId;
+}
+
+function updatePreviewMarketInfo() {
+  if (!selectedCard) return;
+  const finish = els.previewFinish.value;
+  const market = getMarketPrice(selectedCard.prices, state.currency, finish);
+  els.previewPrice.placeholder = market.price !== null ? market.price.toFixed(2) : '0.00';
+  const norm = selectedCard.prices[state.currency];
+  const foil = selectedCard.prices[`${state.currency}_foil`];
+  els.previewMarketNote.textContent =
+    market.price !== null
+      ? `Mercado Scryfall (Normal: ${norm ? formatMoney(Number(norm), state.currency) : '—'} · Foil: ${
+          foil ? formatMoney(Number(foil), state.currency) : '—'
+        })`
+      : 'Sin precio en Scryfall: puedes introducirlo manualmente.';
+
+  const year = selectedCard.releasedAt ? Number(selectedCard.releasedAt.slice(0, 4)) : NaN;
+  const isOld = Number.isFinite(year) && year <= 2003;
+  const isExpensive = market.price !== null && market.price >= 100;
+  if (isOld || isExpensive) {
+    els.previewConditionHint.textContent =
+      'Carta antigua o de alto valor: verifica el estado (EX/GD/LP/PL) y ajusta el coste de adquisición.';
+    els.previewConditionHint.classList.remove('hidden');
+  } else {
+    els.previewConditionHint.classList.add('hidden');
+  }
+}
+
+async function renderSavedCards() {
+  const items = await listSavedCards(24);
+  const has = items.length > 0;
+  els.savedCards.classList.toggle('hidden', !has);
+  els.savedCardsCount.textContent = String(items.length);
+  els.savedCardsList.textContent = '';
+  if (!has) return;
+
+  for (const { card, imageUrl } of items) {
+    const tile = document.createElement('div');
+    tile.className = 'saved-card-tile';
+    tile.setAttribute('role', 'button');
+    tile.tabIndex = 0;
+    tile.title = `Seleccionar ${card.name} (${card.setCode}${card.collectorNumber ? ` #${card.collectorNumber}` : ''})`;
+
+    const img = document.createElement('img');
+    img.src = imageUrl;
+    img.alt = card.name;
+    img.loading = 'lazy';
+
+    const meta = document.createElement('div');
+    meta.className = 'saved-card-meta';
+    const nameEl = document.createElement('div');
+    nameEl.className = 'saved-card-name';
+    nameEl.textContent = card.name;
+    const setEl = document.createElement('div');
+    setEl.className = 'saved-card-set';
+    setEl.textContent = `${card.setCode}${card.collectorNumber ? ` #${card.collectorNumber}` : ''}`;
+    meta.append(nameEl, setEl);
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'saved-card-del';
+    delBtn.textContent = '×';
+    delBtn.title = `Quitar ${card.name} de guardadas`;
+    delBtn.setAttribute('aria-label', `Quitar ${card.name} de guardadas`);
+    delBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      await removeSavedCard(card.id);
+      renderSavedCards();
+    });
+
+    const onPick = () => selectCard(card);
+    tile.addEventListener('click', onPick);
+    tile.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        onPick();
+      }
+    });
+
+    tile.append(img, meta, delBtn);
+    els.savedCardsList.appendChild(tile);
+  }
+}
+
+function selectCard(card, { keepPrints = false } = {}) {
+  selectedCard = card;
+  hideDropdown();
+  els.cardSearch.value = card.name;
+  const remoteImg = card.imageNormal || card.imageSmall || '';
+  els.previewImg.src = getCachedObjectUrl(card.id) || remoteImg;
+  els.previewImg.alt = card.name;
+  els.previewName.textContent = card.name;
+  els.previewMeta.textContent = `${card.setName} (${card.setCode}${
+    card.collectorNumber ? ` #${card.collectorNumber}` : ''
+  })${card.releasedAt ? ` · ${card.releasedAt.slice(0, 4)}` : ''}${
+    card.rarity ? ` · ${card.rarity}` : ''
+  }${card.typeLine ? ` · ${card.typeLine}` : ''}`;
+  if (!keepPrints) {
+    els.previewFinish.value = 'nonfoil';
+    els.previewCondition.value = 'NM';
+    els.previewPlace.value = '';
+    els.previewQty.value = '';
+    currentCardPrints = [card];
+    populateVersionSelect(currentCardPrints, card.id);
+    const targetName = card.name;
+    fetchPrints(card).then((prints) => {
+      if (!selectedCard || selectedCard.name !== targetName || !prints.length) return;
+      const list = prints.some((p) => p.id === selectedCard.id)
+        ? prints
+        : [selectedCard, ...prints];
+      currentCardPrints = list;
+      populateVersionSelect(list, selectedCard.id);
+    });
+  }
+  els.previewPrice.value = '';
+  updatePreviewMarketInfo();
+  els.selectedCardBox.classList.remove('hidden');
+
+  const cardId = card.id;
+  saveCard(card).then((cachedUrl) => {
+    if (selectedCard && selectedCard.id === cardId && cachedUrl) {
+      els.previewImg.src = cachedUrl;
+    }
+    renderSavedCards();
+  });
+
+  // Background price refresh when online
+  if (card.id) {
+    fetch(`https://api.scryfall.com/cards/${encodeURIComponent(card.id)}`, {
+      headers: { Accept: 'application/json' },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((raw) => {
+        if (!raw) return;
+        const fresh = normalizeScryfallCard(raw);
+        updateSavedCardMeta(fresh.id, fresh);
+        if (selectedCard && selectedCard.id === fresh.id) {
+          selectedCard = fresh;
+          updatePreviewMarketInfo();
+        }
+      })
+      .catch(() => {
+        // Offline or network error: keep cached data
+      });
+  }
+}
+
+// --- Reusable Card Version Picker Dialog (Staples, Prizes, Example Lists) ---
+
+function populateVersionDialogTiers(selectedTier = 0) {
+  const result = calcTournament(getCalcInput());
+  const cutoffs = Array.isArray(result.tierCutoffs) ? result.tierCutoffs : [];
+  els.verTier.textContent = '';
+  els.verTier.appendChild(new Option('Base (siempre)', '0'));
+  for (const n of cutoffs) {
+    els.verTier.appendChild(new Option(`≥${n} jug.`, String(n)));
+  }
+  els.verTier.value = String(selectedTier);
+}
+
+function updateVersionDialogPreview() {
+  if (!versionModalCtx?.card) return;
+  const card = versionModalCtx.card;
+  const finish = els.verFinish.value || 'nonfoil';
+  const market = getMarketPrice(card.prices, state.currency, finish);
+  const costInfo = calcExampleCardCost(card, state.currency);
+  const remoteImg = card.imageNormal || card.imageSmall || '';
+  if (remoteImg) {
+    els.verImg.src = getCachedObjectUrl(card.id) || remoteImg;
+  }
+  els.verCardName.textContent = card.name;
+  els.verCardMeta.textContent = `${card.setName || ''}${card.setCode ? ` (${card.setCode}` : ''}${
+    card.collectorNumber ? ` #${card.collectorNumber}` : ''
+  }${card.setCode ? ')' : ''}${card.releasedAt ? ` · ${card.releasedAt.slice(0, 4)}` : ''}`;
+  els.verPrice.placeholder = market.price !== null ? market.price.toFixed(2) : '0.00';
+
+  const norm = card.prices?.[state.currency];
+  const foil = card.prices?.[`${state.currency}_foil`];
+  els.verMarketNote.textContent =
+    market.price !== null
+      ? `Mercado Scryfall (Normal: ${norm ? formatMoney(Number(norm), state.currency) : '—'} · Foil: ${
+          foil ? formatMoney(Number(foil), state.currency) : '—'
+        })`
+      : 'Sin precio publicado en Scryfall: puedes fijarlo manualmente.';
+
+  if (costInfo.hasSurcharge) {
+    const why = costInfo.isReserved && costInfo.isOld
+      ? 'Reserved List y antigua (≤2003)'
+      : costInfo.isReserved
+        ? 'Reserved List'
+        : 'Edición antigua (≤2003)';
+    els.verSurchargeNote.textContent = `${why}: en listas de ejemplo aplica sobrecoste +20% (${formatMoney(
+      costInfo.effectiveCost,
+      state.currency
+    )}). Verifica estado y coste de adquisición.`;
+    els.verSurchargeNote.classList.remove('hidden');
+  } else {
+    els.verSurchargeNote.classList.add('hidden');
+  }
+}
+
+function openVersionDialog(card, options = {}) {
+  const mode = options.mode || 'add';
+  versionModalCtx = {
+    mode,
+    prizeId: options.prizeId || null,
+    origName: card.name,
+    card,
+  };
+  versionModalPrints = [card];
+  els.verSelect.textContent = '';
+  els.verSelect.appendChild(new Option(printOptionLabel(card), card.id || 'current'));
+  els.verFinish.value = options.finish || 'nonfoil';
+  els.verCondition.value = options.condition || 'NM';
+  els.verPlace.value = options.place || els.staplesPlace.value.trim() || '1º';
+  els.verQty.value = String(options.qty || 1);
+  els.verPrice.value =
+    options.manualPrice !== null && options.manualPrice !== undefined
+      ? String(options.manualPrice)
+      : '';
+  populateVersionDialogTiers(options.minPlayers ?? activeTierTarget);
+  els.btnConfirmVersion.textContent =
+    mode === 'edit-prize'
+      ? 'Guardar edición'
+      : mode === 'edit-example'
+        ? 'Usar en propuesta'
+        : 'Confirmar y añadir';
+  updateVersionDialogPreview();
+
+  if (typeof els.versionDialog.showModal === 'function') {
+    els.versionDialog.showModal();
+  }
+
+  const targetName = card.name;
+  fetchPrints(card).then((prints) => {
+    if (!versionModalCtx || versionModalCtx.origName !== targetName || !prints.length) return;
+    const list = card.id && prints.some((p) => p.id === card.id) ? prints : [card, ...prints];
+    versionModalPrints = list;
+    els.verSelect.textContent = '';
+    for (const p of list) {
+      els.verSelect.appendChild(new Option(printOptionLabel(p), p.id));
+    }
+    if (card.id) els.verSelect.value = card.id;
+  });
+}
+
+// --- Commander Staples (Full paginated 175/page, EDHREC order via Scryfall) ---
+
+function updateStaplesCountLabel() {
+  if (!els.staplesCountLabel) return;
+  if (!staplesLoadedCards.length) {
+    els.staplesCountLabel.textContent =
+      'Catálogo completo de staples de Commander ordenado por EDHREC (175 por página).';
+    return;
+  }
+  const total = Math.max(staplesTotalCards, staplesLoadedCards.length);
+  els.staplesCountLabel.textContent = `Mostrando ${staplesLoadedCards.length} de ${total} staples de Commander`;
+}
+
+function renderStaples(cards, { append = false } = {}) {
+  if (!append) els.staplesGrid.textContent = '';
+  if (!staplesLoadedCards.length) {
+    els.staplesStatus.textContent = 'No se encontraron cartas de Commander con estos filtros.';
+    els.staplesStatus.classList.remove('hidden');
+    els.staplesPager.classList.add('hidden');
+    updateStaplesCountLabel();
+    return;
+  }
+  els.staplesStatus.classList.add('hidden');
+
+  const frag = document.createDocumentFragment();
+  for (const card of cards) {
+    const tile = document.createElement('article');
+    tile.className = 'staple-tile';
+
+    const imgBtn = document.createElement('button');
+    imgBtn.type = 'button';
+    imgBtn.className = 'staple-img-btn';
+    imgBtn.title = `Ver ${card.name}`;
+    const img = document.createElement('img');
+    img.src = card.imageNormal || card.imageSmall || '';
+    img.alt = card.name;
+    img.loading = 'lazy';
+    imgBtn.appendChild(img);
+    imgBtn.addEventListener('click', () =>
+      openImageDialog(card.name, card.imageNormal || card.imageSmall, card.id)
+    );
+
+    const name = document.createElement('div');
+    name.className = 'staple-name';
+    name.textContent = card.name;
+    name.title = card.name;
+
+    const meta = document.createElement('div');
+    meta.className = 'staple-meta';
+    const costInfo = calcExampleCardCost(card, state.currency);
+    const priceStrong = document.createElement('strong');
+    priceStrong.textContent =
+      costInfo.marketPrice > 0 ? formatMoney(costInfo.marketPrice, state.currency) : '—';
+    const setSpan = document.createElement('span');
+    setSpan.textContent = card.setCode;
+    meta.append(priceStrong, setSpan);
+
+    if (costInfo.hasSurcharge) {
+      const b = document.createElement('span');
+      b.className = `badge ${costInfo.isReserved ? 'badge-rl' : 'badge-surcharge'}`;
+      b.textContent = costInfo.isReserved ? 'RL +20%' : '≤2003 +20%';
+      tile.append(imgBtn, name, meta, b);
+    } else {
+      tile.append(imgBtn, name, meta);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'staple-actions';
+
+    const verBtn = document.createElement('button');
+    verBtn.type = 'button';
+    verBtn.className = 'mac-btn mac-btn-primary mac-btn-sm';
+    verBtn.textContent = 'Elegir versión…';
+    verBtn.addEventListener('click', () => {
+      openVersionDialog(card, {
+        mode: 'add',
+        place: els.staplesPlace.value.trim() || '1º',
+        minPlayers: activeTierTarget,
+      });
+    });
+
+    actions.appendChild(verBtn);
+    tile.appendChild(actions);
+    frag.appendChild(tile);
+  }
+  els.staplesGrid.appendChild(frag);
+  els.staplesPager.classList.toggle('hidden', !staplesHasMore);
+  els.btnStaplesMore.disabled = false;
+  els.btnStaplesMore.textContent = `Cargar más staples (${Math.max(
+    0,
+    staplesTotalCards - staplesLoadedCards.length
+  )} restantes)`;
+  updateStaplesCountLabel();
+}
+
+function setupStaplesObserver() {
+  if (staplesObserver || typeof IntersectionObserver === 'undefined' || !els.staplesSentinel) return;
+  staplesObserver = new IntersectionObserver(
+    (entries) => {
+      if (
+        activeAddTab === 'staples' &&
+        staplesHasMore &&
+        !els.btnStaplesMore.disabled &&
+        entries.some((e) => e.isIntersecting)
+      ) {
+        loadStaples({ append: true });
+      }
+    },
+    { rootMargin: '200px' }
+  );
+  staplesObserver.observe(els.staplesSentinel);
+}
+
+async function loadStaples({ append = false } = {}) {
+  if (activeAddTab !== 'staples') return;
+  els.staplesError.classList.add('hidden');
+  if (!append) {
+    staplesPage = 1;
+    staplesHasMore = false;
+    staplesTotalCards = 0;
+    staplesLoadedCards = [];
+    els.staplesStatus.textContent = 'Cargando catálogo de staples de Commander…';
+    els.staplesStatus.classList.remove('hidden');
+    els.staplesGrid.textContent = '';
+    els.staplesPager.classList.add('hidden');
+  } else {
+    els.btnStaplesMore.disabled = true;
+    els.btnStaplesMore.textContent = 'Cargando página…';
+  }
+
+  if (staplesAbort) staplesAbort.abort();
+  staplesAbort = new AbortController();
+
+  try {
+    let pageRes;
+    const reqPage = append ? staplesPage : 1;
+    try {
+      pageRes = await scryfallSearchPage(
+        { q: buildStaplesQuery(true), order: 'edhrec', unique: 'cards' },
+        reqPage,
+        staplesAbort.signal
+      );
+    } catch (err) {
+      if (err.status === 400) {
+        pageRes = await scryfallSearchPage(
+          { q: buildStaplesQuery(false), order: 'edhrec', unique: 'cards' },
+          reqPage,
+          staplesAbort.signal
+        );
+      } else {
+        throw err;
+      }
+    }
+    staplesTotalCards = pageRes.totalCards;
+    staplesHasMore = pageRes.hasMore;
+    staplesPage = pageRes.nextPage;
+    staplesLoadedCards = append ? [...staplesLoadedCards, ...pageRes.cards] : [...pageRes.cards];
+    renderStaples(pageRes.cards, { append });
+    setupStaplesObserver();
+  } catch (err) {
+    if (err.name === 'AbortError') return;
+    els.staplesStatus.classList.add('hidden');
+    els.staplesError.textContent =
+      err.message || 'No se pudieron cargar los staples desde Scryfall.';
+    els.staplesError.classList.remove('hidden');
+    els.btnStaplesMore.disabled = false;
+  }
+}
+
+function scheduleStaplesLoad() {
+  clearTimeout(staplesTimer);
+  staplesTimer = setTimeout(() => loadStaples({ append: false }), 350);
+}
+
+// --- Event Wiring ---
+
+els.players.addEventListener('input', () => {
+  simulatedPlayers = null;
+  state.players = Math.max(0, Math.floor(Number(els.players.value) || 0));
+  render();
+});
+
+els.btnExitSim.addEventListener('click', () => {
+  simulatedPlayers = null;
+  render();
+});
+
+document.querySelectorAll('[data-players]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    simulatedPlayers = null;
+    state.players = Number(btn.dataset.players);
+    render();
+  });
+});
+
+document.querySelectorAll('[data-currency]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    state.currency = btn.dataset.currency;
+    examplePoolsLoadedFor = '';
+    render();
+    ensureExamplePoolsLoaded();
+    if (activeAddTab === 'staples') scheduleStaplesLoad();
+    if (activeView === 'insights') refreshInsightsView();
+  });
+});
+
+document.querySelectorAll('[data-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    state.profitMode = btn.dataset.mode;
+    render();
+  });
+});
+
+els.profitFixed.addEventListener('input', () => {
+  state.targetProfit = Math.max(0, Number(els.profitFixed.value) || 0);
+  render();
+});
+els.profitPct.addEventListener('input', () => {
+  state.targetProfitPct = Math.max(0, Number(els.profitPct.value) || 0);
+  render();
+});
+els.fixedEntry.addEventListener('input', () => {
+  state.fixedEntryFee = Math.max(0, Number(els.fixedEntry.value) || 0);
+  render();
+});
+els.extraCosts.addEventListener('input', () => {
+  state.extraCosts = Math.max(0, Number(els.extraCosts.value) || 0);
+  render();
+});
+els.prizeBudget.addEventListener('input', () => {
+  state.prizeBudget = Math.max(0, Number(els.prizeBudget.value) || 0);
+  render();
+});
+els.rounding.addEventListener('change', () => {
+  state.roundingStep = Number(els.rounding.value) || 0;
+  render();
+});
+
+els.btnReset.addEventListener('click', () => {
+  state = defaultState();
+  simulatedPlayers = null;
+  activeTierTarget = 0;
+  exampleBudgetPct = 85;
+  exampleIncludeRl = false;
+  exampleVariantSeed = 0;
+  exampleCardOverrides = new Map();
+  selectedCard = null;
+  els.selectedCardBox.classList.add('hidden');
+  els.cardSearch.value = '';
+  hideDropdown();
+  render();
+  if (activeAddTab === 'staples') loadStaples({ append: false });
+});
+
+document.querySelectorAll('[data-add-tab]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    activeAddTab = btn.dataset.addTab;
+    document
+      .querySelectorAll('[data-add-tab]')
+      .forEach((b) => b.classList.toggle('active', b === btn));
+    els.tabCard.classList.toggle('hidden', activeAddTab !== 'card');
+    els.tabStaples.classList.toggle('hidden', activeAddTab !== 'staples');
+    els.tabVoucher.classList.toggle('hidden', activeAddTab !== 'voucher');
+    els.tabRaffle.classList.toggle('hidden', activeAddTab !== 'raffle');
+    if (activeAddTab === 'staples') loadStaples();
+    if (activeAddTab === 'voucher') updateVoucherLiveHint();
+    if (activeAddTab === 'raffle') updateRaffleLiveHint();
+  });
+});
+
+document.querySelectorAll('[data-vs-kind]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    activeVsKind = btn.dataset.vsKind;
+    document
+      .querySelectorAll('[data-vs-kind]')
+      .forEach((b) => b.classList.toggle('active', b === btn));
+    els.vsPanelVoucher.classList.toggle('hidden', activeVsKind !== 'voucher');
+    els.vsPanelSealed.classList.toggle('hidden', activeVsKind !== 'sealed');
+    els.vsPanelCustom.classList.toggle('hidden', activeVsKind !== 'custom');
+  });
+});
+
+els.staplesQuery.addEventListener('input', scheduleStaplesLoad);
+els.staplesRlFilter.addEventListener('change', () => loadStaples({ append: false }));
+els.btnStaplesMore.addEventListener('click', () => loadStaples({ append: true }));
+els.staplesMin.addEventListener('input', () => {
+  state.stapleMin = Math.max(0, Number(els.staplesMin.value) || 0);
+  saveState();
+  scheduleStaplesLoad();
+});
+els.staplesMax.addEventListener('input', () => {
+  state.stapleMax = Math.max(0, Number(els.staplesMax.value) || 0);
+  saveState();
+  scheduleStaplesLoad();
+});
+
+document.querySelectorAll('[data-example-pct]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    exampleBudgetPct = Number(btn.dataset.examplePct) || 85;
+    renderExampleStapleLists(calcTournament(getCalcInput()));
+  });
+});
+
+els.toggleExampleRl.addEventListener('change', () => {
+  exampleIncludeRl = !!els.toggleExampleRl.checked;
+  renderExampleStapleLists(calcTournament(getCalcInput()));
+});
+
+els.btnRerollExamples.addEventListener('click', () => {
+  exampleVariantSeed += 1;
+  renderExampleStapleLists(calcTournament(getCalcInput()));
+});
+
+els.verSelect.addEventListener('change', () => {
+  const chosen = versionModalPrints.find((p) => p.id === els.verSelect.value);
+  if (chosen && versionModalCtx) {
+    versionModalCtx.card = chosen;
+    updateVersionDialogPreview();
+  }
+});
+els.verFinish.addEventListener('change', updateVersionDialogPreview);
+els.verDialogClose.addEventListener('click', () => els.versionDialog.close());
+els.versionDialog.addEventListener('click', (e) => {
+  if (e.target === els.versionDialog) els.versionDialog.close();
+});
+els.btnConfirmVersion.addEventListener('click', () => {
+  if (!versionModalCtx?.card) return;
+  const chosen = versionModalCtx.card;
+  const finish = els.verFinish.value || 'nonfoil';
+  const condition = els.verCondition.value || 'NM';
+  const place = els.verPlace.value.trim() || '1º';
+  const qty = parseQtyInput(els.verQty);
+  const minPlayers = Math.max(0, Math.floor(Number(els.verTier.value) || 0));
+  const market = getMarketPrice(chosen.prices, state.currency, finish);
+  const parsedPrice = parseNumInput(els.verPrice);
+  const manualPrice =
+    parsedPrice !== null &&
+    (market.price === null || Math.abs(parsedPrice - market.price) > 0.005)
+      ? parsedPrice
+      : null;
+
+  if (versionModalCtx.mode === 'edit-prize' && versionModalCtx.prizeId) {
+    updatePrize(versionModalCtx.prizeId, {
+      scryfallId: chosen.id,
+      name: chosen.name,
+      setName: chosen.setName || '',
+      setCode: chosen.setCode || '',
+      collectorNumber: chosen.collectorNumber || '',
+      releasedAt: chosen.releasedAt || '',
+      reserved: !!chosen.reserved,
+      printsSearchUri: chosen.printsSearchUri || '',
+      imageSmall: chosen.imageSmall || '',
+      imageUrl: chosen.imageNormal || chosen.imageSmall || '',
+      prices: chosen.prices,
+      finish,
+      condition,
+      place,
+      qty,
+      minPlayers,
+      manualPrice,
+    });
+    ensureCardCached(chosen).then(() => renderSavedCards());
+    showToast(`Edición actualizada: ${chosen.name} (${chosen.setCode}).`);
+  } else if (versionModalCtx.mode === 'edit-example') {
+    exampleCardOverrides.set(chosen.name.toLowerCase(), chosen);
+    renderExampleStapleLists(calcTournament(getCalcInput()));
+    showToast(`Versión seleccionada: ${chosen.name} (${chosen.setCode}).`);
+  } else {
+    pushCardPrize(chosen, {
+      finish,
+      condition,
+      place,
+      qty,
+      minPlayers,
+      manualPrice,
+    });
+    render();
+    showToast(`${chosen.name} (${chosen.setCode}) añadido a ${tierDestLabel(minPlayers)}.`);
+  }
+  els.versionDialog.close();
+});
+
+els.cardSearch.addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(runCardSearch, 250);
+});
+
+els.togglePrints.addEventListener('change', () => {
+  if (els.cardSearch.value.trim().length >= 2) runCardSearch();
+});
+
+els.cardSearch.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    updateActiveOption(activeResultIdx + 1);
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    updateActiveOption(activeResultIdx - 1);
+  } else if (e.key === 'Enter' && activeResultIdx >= 0 && searchResults[activeResultIdx]) {
+    e.preventDefault();
+    selectCard(searchResults[activeResultIdx]);
+  } else if (e.key === 'Escape') {
+    hideDropdown();
+  }
+});
+
+els.cardSearch.addEventListener('blur', () => {
+  setTimeout(hideDropdown, 150);
+});
+
+els.previewFinish.addEventListener('change', updatePreviewMarketInfo);
+
+els.previewVersion.addEventListener('change', () => {
+  const chosen = currentCardPrints.find((p) => p.id === els.previewVersion.value);
+  if (chosen) selectCard(chosen, { keepPrints: true });
+});
+
+els.btnClearCard.addEventListener('click', () => {
+  selectedCard = null;
+  currentCardPrints = [];
+  els.selectedCardBox.classList.add('hidden');
+  els.cardSearch.value = '';
+  els.cardSearch.focus();
+});
+
+els.btnAddCard.addEventListener('click', () => {
+  if (!selectedCard) return;
+  const finish = els.previewFinish.value;
+  const condition = els.previewCondition.value || 'NM';
+  const market = getMarketPrice(selectedCard.prices, state.currency, finish);
+  const parsedPrice = parseNumInput(els.previewPrice);
+  const manualPrice =
+    parsedPrice !== null &&
+    (market.price === null || Math.abs(parsedPrice - market.price) > 0.005)
+      ? parsedPrice
+      : null;
+
+  pushCardPrize(selectedCard, {
+    finish,
+    condition,
+    place: els.previewPlace.value.trim() || '1º',
+    qty: parseQtyInput(els.previewQty),
+    minPlayers: activeTierTarget,
+    manualPrice,
+  });
+
+  selectedCard = null;
+  currentCardPrints = [];
+  els.selectedCardBox.classList.add('hidden');
+  els.cardSearch.value = '';
+  els.searchStatus.textContent = '';
+  els.previewPlace.value = '';
+  els.previewQty.value = '';
+  els.previewPrice.value = '';
+  render();
+});
+
+els.btnAddCustom.addEventListener('click', () => {
+  const name = els.customName.value.trim();
+  if (!name) {
+    els.customName.focus();
+    showToast('Completa la descripción del premio.');
+    return;
+  }
+  const price = parseNumInput(els.customPrice) ?? 0;
+  state.prizes.push({
+    id: makeId(),
+    kind: 'custom',
+    name,
+    setName: '',
+    setCode: '',
+    imageSmall: '',
+    imageUrl: '',
+    finish: 'nonfoil',
+    place: els.customPlace.value.trim() || '2º',
+    qty: parseQtyInput(els.customQty),
+    minPlayers: activeTierTarget,
+    prices: { eur: null, eur_foil: null, usd: null, usd_foil: null },
+    manualPrice: price,
+  });
+  els.customName.value = '';
+  els.customPlace.value = '';
+  els.customQty.value = '';
+  els.customPrice.value = '';
+  render();
+});
+
+els.dialogClose.addEventListener('click', () => els.imageDialog.close());
+els.imageDialog.addEventListener('click', (e) => {
+  if (e.target === els.imageDialog) els.imageDialog.close();
+});
+
+// --- Vales, Sellado & Raffle Live Hints + Add Actions ---
+
+function showToast(msg) {
+  clearTimeout(toastTimer);
+  els.toast.textContent = msg;
+  els.toast.classList.remove('hidden');
+  toastTimer = setTimeout(() => {
+    els.toast.classList.add('hidden');
+  }, 3000);
+}
+
+function updateVoucherLiveHint() {
+  const face = parseNumInput(els.voucherFace);
+  if (face === null || face <= 0) {
+    els.voucherLiveHint.textContent = 'Introduce el valor facial para ver el coste real';
+    return;
+  }
+  const marginRaw = parseNumInput(els.voucherMargin);
+  const margin = Math.min(95, Math.max(0, marginRaw === null ? 40 : marginRaw));
+  const cost = face * (1 - margin / 100);
+  const save = face - cost;
+  els.voucherLiveHint.textContent = `Coste real de reposición: ${formatMoney(
+    cost,
+    state.currency
+  )} (ahorro ${formatMoney(save, state.currency)} por vale)`;
+}
+
+els.voucherFace.addEventListener('input', updateVoucherLiveHint);
+els.voucherMargin.addEventListener('input', updateVoucherLiveHint);
+
+els.btnAddVoucher.addEventListener('click', () => {
+  const faceValue = parseNumInput(els.voucherFace);
+  if (faceValue === null || faceValue <= 0) {
+    els.voucherFace.focus();
+    showToast('Completa el valor facial del vale.');
+    return;
+  }
+  const marginRaw = parseNumInput(els.voucherMargin);
+  const storeMarginPct = Math.min(95, Math.max(0, marginRaw === null ? 40 : marginRaw));
+  const place = els.voucherPlace.value.trim() || '1º';
+  const qty = parseQtyInput(els.voucherQty);
+  state.prizes.push({
+    id: makeId(),
+    kind: 'voucher',
+    name: `Vale tienda (${formatMoney(faceValue, state.currency)})`,
+    setName: '',
+    setCode: '',
+    imageSmall: '',
+    imageUrl: '',
+    finish: 'nonfoil',
+    place,
+    qty,
+    minPlayers: activeTierTarget,
+    faceValue,
+    storeMarginPct,
+    prices: { eur: null, eur_foil: null, usd: null, usd_foil: null },
+  });
+  els.voucherFace.value = '';
+  els.voucherMargin.value = '';
+  els.voucherPlace.value = '';
+  els.voucherQty.value = '';
+  updateVoucherLiveHint();
+  render();
+});
+
+const SEALED_PRESETS = {
+  play: { name: 'Sobre Play', cost: 3.4, market: 5.5 },
+  collector: { name: 'Sobre Collector', cost: 17.5, market: 26.0 },
+  bundle: { name: 'Bundle', cost: 30.0, market: 45.0 },
+};
+
+document.querySelectorAll('[data-sealed-preset]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const preset = SEALED_PRESETS[btn.dataset.sealedPreset];
+    if (!preset) return;
+    els.sealedName.value = preset.name;
+    els.sealedCost.value = preset.cost.toFixed(2);
+    els.sealedMarket.value = preset.market.toFixed(2);
+  });
+});
+
+els.btnAddSealed.addEventListener('click', () => {
+  const costParsed = parseNumInput(els.sealedCost);
+  const marketParsed = parseNumInput(els.sealedMarket);
+  if ((costParsed === null || costParsed <= 0) && (marketParsed === null || marketParsed <= 0)) {
+    els.sealedCost.focus();
+    showToast('Completa el coste distribuidor o el PVP percibido.');
+    return;
+  }
+  const name = els.sealedName.value.trim() || 'Producto sellado';
+  const manualCost = costParsed ?? 0;
+  const marketValue = marketParsed ?? manualCost;
+  const place = els.sealedPlace.value.trim() || '3º-4º';
+  const qty = parseQtyInput(els.sealedQty);
+  state.prizes.push({
+    id: makeId(),
+    kind: 'sealed',
+    name,
+    setName: '',
+    setCode: '',
+    imageSmall: '',
+    imageUrl: '',
+    finish: 'nonfoil',
+    place,
+    qty,
+    minPlayers: activeTierTarget,
+    manualCost,
+    marketValue,
+    prices: { eur: null, eur_foil: null, usd: null, usd_foil: null },
+  });
+  els.sealedName.value = '';
+  els.sealedCost.value = '';
+  els.sealedMarket.value = '';
+  els.sealedPlace.value = '';
+  els.sealedQty.value = '';
+  render();
+});
+
+function updateRaffleLiveHint() {
+  const cost = parseNumInput(els.raffleCost);
+  const market = parseNumInput(els.raffleMarket);
+  if ((cost === null || cost <= 0) && (market === null || market <= 0)) {
+    els.raffleLiveHint.textContent = 'Introduce coste y PVP para ver el impacto';
+    return;
+  }
+  const cVal = cost ?? 0;
+  const mVal = market ?? 0;
+  const qty = parseQtyInput(els.raffleQty);
+  const players = Math.max(1, state.players || 1);
+  const boostPct = Math.min(100, Math.round((qty / players) * 100));
+  els.raffleLiveHint.textContent = `Capital liberado: ${formatMoney(
+    mVal * qty,
+    state.currency
+  )} PVP vs ${formatMoney(cVal * qty, state.currency)} coste · +${boostPct}% asistentes con premio`;
+}
+
+els.raffleCost.addEventListener('input', updateRaffleLiveHint);
+els.raffleMarket.addEventListener('input', updateRaffleLiveHint);
+els.raffleQty.addEventListener('input', updateRaffleLiveHint);
+
+els.btnAddRaffle.addEventListener('click', () => {
+  const name = els.raffleName.value.trim();
+  if (!name) {
+    els.raffleName.focus();
+    showToast('Completa el nombre del artículo de stock.');
+    return;
+  }
+  const costParsed = parseNumInput(els.raffleCost);
+  const marketParsed = parseNumInput(els.raffleMarket);
+  if ((costParsed === null || costParsed <= 0) && (marketParsed === null || marketParsed <= 0)) {
+    els.raffleCost.focus();
+    showToast('Completa el coste real o el valor PVP.');
+    return;
+  }
+  const manualCost = costParsed ?? 0;
+  const marketValue = marketParsed ?? manualCost;
+  const qty = parseQtyInput(els.raffleQty);
+  const place = els.rafflePlace.value.trim() || 'Sorteo';
+  state.prizes.push({
+    id: makeId(),
+    kind: 'raffle',
+    name,
+    setName: '',
+    setCode: '',
+    imageSmall: '',
+    imageUrl: '',
+    finish: 'nonfoil',
+    place,
+    qty,
+    minPlayers: activeTierTarget,
+    manualCost,
+    marketValue,
+    isDeadStock: true,
+    prices: { eur: null, eur_foil: null, usd: null, usd_foil: null },
+  });
+  els.raffleName.value = '';
+  els.raffleCost.value = '';
+  els.raffleMarket.value = '';
+  els.raffleQty.value = '';
+  els.rafflePlace.value = '';
+  render();
+  updateRaffleLiveHint();
+});
+
+// --- View Navigation & Backend Status ---
+
+function renderCedhSimulator() {
+  const cur = state.currency;
+  const res = calcCedhDistribution({
+    players: parseNumInput(els.cedhPlayers) ?? 0,
+    entryFee: parseNumInput(els.cedhEntry) ?? 0,
+    rounds: parseNumInput(els.cedhRounds) ?? 1,
+    podPrize: parseNumInput(els.cedhPodPrize),
+    drawRatePct: parseNumInput(els.cedhDrawPct) ?? 0,
+    distributePct: parseNumInput(els.cedhDistPct) ?? 100,
+    storeMarginPct: parseNumInput(els.cedhMarginPct) ?? 0,
+    extraCosts: parseNumInput(els.cedhExtra) ?? 0,
+    topPreset: els.cedhPreset.value || 'cedh_top4_55',
+    roundingStep: parseNumInput(els.cedhRounding) ?? 1,
+  });
+
+  if (res.bountyOverflow > 0) {
+    els.cedhOverflowAlert.textContent = `Déficit por mesas: los premios por pod (${formatMoney(
+      res.bountyPool,
+      cur
+    )}) superan el bote disponible (${formatMoney(res.totalPrizePool, cur)}) en ${formatMoney(
+      res.bountyOverflow,
+      cur
+    )}. Reduce el premio por mesa, las rondas o sube el % a repartir.`;
+    els.cedhOverflowAlert.classList.remove('hidden');
+  } else {
+    els.cedhOverflowAlert.classList.add('hidden');
+  }
+
+  els.cedhKpiRev.textContent = formatMoney(res.grossRevenue, cur);
+  els.cedhKpiRevMeta.textContent = `${res.podsPerRound} mesas/ronda · ${res.totalPods} totales`;
+  els.cedhKpiBounty.textContent = formatMoney(res.bountyPool, cur);
+  els.cedhKpiBountyMeta.textContent = `${res.wonPods} mesas decididas × ${formatMoney(res.podPrize, cur)}`;
+  els.cedhKpiPos.textContent = formatMoney(res.allocatedPositionPool, cur);
+  els.cedhKpiPosMeta.textContent = `Sobrante: ${formatMoney(res.remainder, cur)}`;
+  els.cedhKpiProfit.textContent = formatMoney(res.storeNetProfit, cur);
+  els.cedhKpiProfit.classList.toggle('positive', res.storeNetProfit > 0);
+  els.cedhKpiProfit.classList.toggle('negative', res.storeNetProfit < 0);
+  els.cedhKpiProfitMeta.textContent = `Coste real: ${formatMoney(
+    res.storeRealCost,
+    cur
+  )} · ${res.storeMarginOnRevenuePct.toFixed(0)}% s/ingreso`;
+
+  els.cedhStandingsTbody.textContent = '';
+  for (const r of res.standingsRows) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = '';
+    const cells = [
+      [r.place, ''],
+      [String(r.recipients), 'num'],
+      [`${r.sharePct.toFixed(0)}%`, 'num'],
+      [formatMoney(r.perPlayer, cur), 'num'],
+      [formatMoney(r.total, cur), 'num'],
+    ];
+    for (const [txt, cls] of cells) {
+      const td = document.createElement('td');
+      if (cls) td.className = cls;
+      td.textContent = txt;
+      tr.appendChild(td);
+    }
+    els.cedhStandingsTbody.appendChild(tr);
+  }
+
+  els.cedhMatrixTbody.textContent = '';
+  const fmtCell = (obj) => {
+    const td = document.createElement('td');
+    td.className = 'num';
+    if (!obj) {
+      td.textContent = '—';
+      return td;
+    }
+    const strong = document.createElement('strong');
+    strong.textContent = formatMoney(obj.total, cur);
+    const sub = document.createElement('div');
+    sub.className = `price-diff ${obj.net >= 0 ? 'is-save' : 'is-over'}`;
+    sub.textContent = `${obj.net >= 0 ? '+' : ''}${formatMoney(obj.net, cur)}`;
+    td.append(strong, sub);
+    return td;
+  };
+  for (const m of res.winMatrix) {
+    const tr = document.createElement('tr');
+    const tdW = document.createElement('td');
+    tdW.textContent = `${m.wins} ${m.wins === 1 ? 'mesa' : 'mesas'}`;
+    tr.append(tdW, fmtCell(m.noTop), fmtCell(m.finalist), fmtCell(m.champion));
+    els.cedhMatrixTbody.appendChild(tr);
+  }
+}
+
+function switchView(view) {
+  activeView = view;
+  document.querySelectorAll('[data-view]').forEach((btn) => {
+    const isActive = btn.dataset.view === view;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+  });
+  els.viewDesigner.classList.toggle('hidden', view !== 'designer');
+  els.viewCedh.classList.toggle('hidden', view !== 'cedh');
+  els.viewHistory.classList.toggle('hidden', view !== 'history');
+  els.viewInsights.classList.toggle('hidden', view !== 'insights');
+
+  if (view === 'cedh') renderCedhSimulator();
+  if (view === 'history') refreshHistoryView();
+  if (view === 'insights') refreshInsightsView();
+}
+
+document.querySelectorAll('[data-view]').forEach((btn) => {
+  btn.addEventListener('click', () => switchView(btn.dataset.view));
+});
+
+async function refreshHealthStatus() {
+  const health = await checkBackendHealth();
+  if (health.mongo) {
+    els.dbStatusPill.textContent = 'MongoDB';
+    els.dbStatusPill.className = 'db-pill is-mongo';
+    els.dbStatusPill.title = `Conectado a MongoDB${health.dbName ? ` (${health.dbName})` : ''}`;
+  } else {
+    els.dbStatusPill.textContent = 'Local';
+    els.dbStatusPill.className = 'db-pill is-local';
+    els.dbStatusPill.title = 'Modo offline: guardado en localStorage';
+  }
+}
+
+async function refreshHistoryCount() {
+  const res = await listHistory({});
+  els.historyCount.textContent = String(res.items.length);
+}
+
+// --- Save Tournament Dialog ---
+
+function updateSavePreview() {
+  const actual = Math.max(0, Math.floor(Number(els.saveActual.value) || 0));
+  const sim = calcTournament(
+    getCalcInput({
+      format: 'commander',
+      players: actual,
+    })
+  );
+  const cur = sim.currency;
+  els.savePreviewBox.innerHTML = `
+    <div class="save-preview-grid">
+      <div><span>Entrada</span><strong>${formatMoney(sim.entryFee, cur)}</strong></div>
+      <div><span>Recaudación real</span><strong>${formatMoney(sim.actualRevenue, cur)}</strong></div>
+      <div><span>Coste total</span><strong>${formatMoney(sim.totalCost, cur)}</strong></div>
+      <div><span>Beneficio neto</span><strong class="${
+        sim.actualProfit >= 0 ? 'is-pos' : 'is-neg'
+      }">${formatMoney(sim.actualProfit, cur)}</strong></div>
+      <div><span>Apalancamiento</span><strong>${sim.prizeLeverageRatio.toFixed(2)}x</strong></div>
+      <div><span>Feel-Good</span><strong>${sim.feelGoodPct.toFixed(0)}%</strong></div>
+    </div>
+  `;
+}
+
+els.btnOpenSave.addEventListener('click', () => {
+  const today = new Date().toISOString().slice(0, 10);
+  els.saveDate.value = today;
+  if (!els.saveName.value.trim()) {
+    els.saveName.value = 'Torneo Commander';
+  }
+  els.savePlanned.value = String(state.players);
+  els.saveActual.value = String(simulatedPlayers ?? state.players);
+  updateSavePreview();
+  if (typeof els.saveDialog.showModal === 'function') {
+    els.saveDialog.showModal();
+  }
+});
+
+els.saveActual.addEventListener('input', updateSavePreview);
+els.saveDialogClose.addEventListener('click', () => els.saveDialog.close());
+els.saveDialog.addEventListener('click', (e) => {
+  if (e.target === els.saveDialog) els.saveDialog.close();
+});
+
+els.saveForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const actualPlayers = Math.max(0, Math.floor(Number(els.saveActual.value) || 0));
+  const plannedPlayers = Math.max(0, Math.floor(Number(els.savePlanned.value) || 0));
+  const payload = {
+    name: els.saveName.value.trim(),
+    playedAt: els.saveDate.value,
+    format: 'commander',
+    eventType: els.saveEventType.value,
+    plannedPlayers,
+    actualPlayers,
+    tags: els.saveTags.value,
+    notes: els.saveNotes.value,
+    config: {
+      ...state,
+      format: 'commander',
+      players: actualPlayers,
+    },
+  };
+  const saved = await saveTournament(payload);
+  els.saveDialog.close();
+  els.saveName.value = '';
+  els.saveTags.value = '';
+  els.saveNotes.value = '';
+  showToast(saved.source === 'mongo' ? 'Guardado en MongoDB' : 'Guardado en localStorage');
+  await refreshHistoryCount();
+  if (activeView === 'history') refreshHistoryView();
+  if (activeView === 'insights') refreshInsightsView();
+});
+
+// --- History View ---
+
+async function refreshHistoryView() {
+  const filters = {
+    format: 'commander',
+    eventType: els.histEventType.value,
+    from: els.histFrom.value,
+    to: els.histTo.value,
+    q: els.histQ.value.trim(),
+  };
+  const { items } = await listHistory(filters);
+  cachedHistoryItems = items;
+  if (
+    filters.eventType === 'all' &&
+    !filters.from &&
+    !filters.to &&
+    !filters.q
+  ) {
+    els.historyCount.textContent = String(items.length);
+  }
+
+  const hasItems = items.length > 0;
+  els.historyEmpty.classList.toggle('hidden', hasItems);
+  els.historyTableWrap.classList.toggle('hidden', !hasItems);
+  els.historyTbody.textContent = '';
+
+  for (const item of items) {
+    const tr = document.createElement('tr');
+    const cur = item.currency || item.config?.currency || 'eur';
+    const m = item.metrics || calcTournament(item.config || item);
+    const actual = item.actualPlayers ?? item.config?.players ?? 0;
+    const planned = item.plannedPlayers ?? actual;
+    const delta = actual - planned;
+
+    // Date
+    const tdDate = document.createElement('td');
+    tdDate.className = 'hist-date';
+    tdDate.textContent = item.playedAt || '—';
+    tr.appendChild(tdDate);
+
+    // Name + badges
+    const tdName = document.createElement('td');
+    const titleEl = document.createElement('div');
+    titleEl.className = 'prize-name';
+    titleEl.textContent = item.name || 'Torneo';
+    const sub = document.createElement('div');
+    sub.className = 'prize-sub';
+
+    const fmtBadge = document.createElement('span');
+    fmtBadge.className = 'badge badge-scryfall';
+    fmtBadge.textContent = String(item.format || 'modern').toUpperCase();
+    const evtBadge = document.createElement('span');
+    evtBadge.className = 'badge badge-neutral';
+    evtBadge.textContent = String(item.eventType || 'weekly').toUpperCase();
+    sub.append(fmtBadge, evtBadge);
+
+    if (Array.isArray(item.tags)) {
+      for (const t of item.tags.slice(0, 3)) {
+        const tagBadge = document.createElement('span');
+        tagBadge.className = 'badge badge-tag';
+        tagBadge.textContent = `#${t}`;
+        sub.appendChild(tagBadge);
+      }
+    }
+    tdName.append(titleEl, sub);
+    tr.appendChild(tdName);
+
+    // Attendance
+    const tdAtt = document.createElement('td');
+    const attWrap = document.createElement('div');
+    attWrap.className = 'hist-att';
+    attWrap.textContent = `${actual} / ${planned}`;
+    if (delta !== 0) {
+      const dBadge = document.createElement('span');
+      dBadge.className = `badge ${delta > 0 ? 'badge-pos' : 'badge-missing'}`;
+      dBadge.textContent = `${delta > 0 ? '+' : ''}${delta}`;
+      attWrap.appendChild(dBadge);
+    }
+    tdAtt.appendChild(attWrap);
+    tr.appendChild(tdAtt);
+
+    // Entry
+    const tdEntry = document.createElement('td');
+    tdEntry.className = 'num';
+    tdEntry.textContent = formatMoney(m.entryFee || 0, cur);
+    tr.appendChild(tdEntry);
+
+    // Cost vs PVP
+    const tdCost = document.createElement('td');
+    tdCost.className = 'num';
+    const costVal = document.createElement('div');
+    costVal.textContent = formatMoney(m.totalCost || 0, cur);
+    const pvpSub = document.createElement('div');
+    pvpSub.className = 'hist-sub-num';
+    pvpSub.textContent = `PVP ${formatMoney(m.prizeMarket || m.prizeMarketTotal || 0, cur)}`;
+    tdCost.append(costVal, pvpSub);
+    tr.appendChild(tdCost);
+
+    // Net Profit
+    const tdNet = document.createElement('td');
+    tdNet.className = 'num';
+    const net = Number.isFinite(m.netProfit) ? m.netProfit : m.actualProfit || 0;
+    const netVal = document.createElement('div');
+    netVal.className = net >= 0 ? 'is-pos' : 'is-neg';
+    netVal.textContent = formatMoney(net, cur);
+    const marginSub = document.createElement('div');
+    marginSub.className = 'hist-sub-num';
+    marginSub.textContent = `Margen ${(m.profitMarginPct || 0).toFixed(0)}%`;
+    tdNet.append(netVal, marginSub);
+    tr.appendChild(tdNet);
+
+    // Actions
+    const tdAct = document.createElement('td');
+    const actWrap = document.createElement('div');
+    actWrap.className = 'hist-actions';
+
+    const btnLoad = document.createElement('button');
+    btnLoad.type = 'button';
+    btnLoad.className = 'mac-btn mac-btn-secondary mac-btn-sm';
+    btnLoad.textContent = 'Cargar plantilla';
+    btnLoad.addEventListener('click', () => {
+      if (item.config && typeof item.config === 'object') {
+        state = {
+          ...defaultState(),
+          ...item.config,
+          prizes: Array.isArray(item.config.prizes)
+            ? item.config.prizes.map((p) => ({ ...p, id: p.id || makeId() }))
+            : [],
+        };
+        render();
+        switchView('designer');
+        showToast(`Plantilla "${item.name}" cargada`);
+      }
+    });
+
+    const btnDel = document.createElement('button');
+    btnDel.type = 'button';
+    btnDel.className = 'btn-icon';
+    btnDel.textContent = '×';
+    btnDel.title = `Eliminar ${item.name}`;
+    btnDel.setAttribute('aria-label', `Eliminar ${item.name}`);
+    btnDel.addEventListener('click', async () => {
+      const itemId = item.id || item._id;
+      await deleteHistoryItem(itemId);
+      showToast('Torneo eliminado');
+      await refreshHistoryCount();
+      refreshHistoryView();
+    });
+
+    actWrap.append(btnLoad, btnDel);
+    tdAct.appendChild(actWrap);
+    tr.appendChild(tdAct);
+
+    els.historyTbody.appendChild(tr);
+  }
+}
+
+[els.histEventType, els.histFrom, els.histTo].forEach((el) => {
+  el.addEventListener('change', refreshHistoryView);
+});
+els.histQ.addEventListener('input', refreshHistoryView);
+
+async function handleSeedSample() {
+  const count = await seedSampleHistory();
+  showToast(`${count} torneos de ejemplo añadidos`);
+  await refreshHistoryCount();
+  if (activeView === 'history') refreshHistoryView();
+  if (activeView === 'insights') refreshInsightsView();
+}
+
+els.btnSeedHistory.addEventListener('click', handleSeedSample);
+els.btnSeedEmptyHistory.addEventListener('click', handleSeedSample);
+els.btnSeedEmptyInsights.addEventListener('click', handleSeedSample);
+
+els.btnExportHistory.addEventListener('click', () => {
+  exportHistoryJson(cachedHistoryItems);
+  showToast('Historial exportado a JSON');
+});
+
+// --- Insights View ---
+
+async function refreshInsightsView() {
+  const res = await fetchInsightsData({
+    currency: state.currency,
+    format: 'commander',
+    eventType: els.insEventType.value,
+    from: els.insFrom.value,
+    to: els.insTo.value,
+  });
+
+  const { source, insights, mongoAggregation } = res;
+  els.insightsSourcePill.textContent =
+    source === 'mongo' && mongoAggregation ? 'MongoDB $facet' : source === 'mongo' ? 'MongoDB' : 'Local';
+  els.insightsSourcePill.className = `badge ${source === 'mongo' ? 'badge-pos' : 'badge-neutral'}`;
+
+  if (insights.excludedOtherCurrency > 0) {
+    const otherCur = state.currency === 'eur' ? 'USD' : 'EUR';
+    els.insightsCurrencyWarn.textContent = `Se excluyeron ${insights.excludedOtherCurrency} torneo(s) en ${otherCur} al calcular las métricas en ${state.currency.toUpperCase()}.`;
+    els.insightsCurrencyWarn.classList.remove('hidden');
+  } else {
+    els.insightsCurrencyWarn.classList.add('hidden');
+  }
+
+  const t = insights.totals || {};
+  const hasData = (t.tournamentCount || 0) > 0;
+  els.insightsEmpty.classList.toggle('hidden', hasData);
+  els.insightsBody.classList.toggle('hidden', !hasData);
+  if (!hasData) return;
+
+  const cur = insights.currency || state.currency;
+
+  els.insKpiProfit.textContent = formatMoney(t.totalNetProfit || 0, cur);
+  els.insKpiProfit.classList.toggle('positive', (t.totalNetProfit || 0) > 0);
+  els.insKpiProfit.classList.toggle('negative', (t.totalNetProfit || 0) < 0);
+  els.insKpiProfitMeta.textContent = `Media: ${formatMoney(t.avgProfitPerTournament || 0, cur)} / torneo`;
+
+  els.insKpiPlayers.textContent = `${t.totalPlayers || 0} jug.`;
+  const attDelta = Number(t.avgAttendanceDelta || 0);
+  els.insKpiPlayersMeta.textContent = `Media: ${(t.avgPlayers || 0).toFixed(1)} · Δ ${
+    attDelta > 0 ? '+' : ''
+  }${attDelta.toFixed(1)} vs plan`;
+
+  els.insKpiPerPlayer.textContent = formatMoney(t.avgProfitPerPlayer || 0, cur);
+  els.insKpiPerPlayerMeta.textContent = `${t.tournamentCount} ${
+    t.tournamentCount === 1 ? 'torneo analizado' : 'torneos analizados'
+  }`;
+
+  els.insKpiSavings.textContent = formatMoney(t.totalSavings || 0, cur);
+  els.insKpiSavingsMeta.textContent = `Apalancamiento medio: ${(t.overallLeverageRatio || 1).toFixed(2)}x`;
+
+  els.insKpiStock.textContent = `${formatMoney(
+    t.totalDeadStockLiquidatedCost || 0,
+    cur
+  )} / ${formatMoney(t.totalDeadStockLiquidatedMarket || 0, cur)}`;
+  els.insKpiStockMeta.textContent = `Vales reinvertidos: ${formatMoney(
+    t.totalVoucherReinvestedMarket || 0,
+    cur
+  )} PVP`;
+
+  els.insKpiFeelgood.textContent = `${(t.avgFeelGoodPct || 0).toFixed(0)}%`;
+  els.insKpiFeelgoodMeta.textContent = `RTP percibido medio: ${(t.avgPlayerReturnPct || 0).toFixed(1)}%`;
+
+  renderTimelineChart(els.insightsTimelineChart, insights.timeline || [], cur);
+  renderFormatRanking(els.insightsFormatRanking, insights.byFormat || [], cur);
+  renderPrizeMixChart(els.insightsPrizeMix, insights.prizeMix || {}, cur);
+
+  els.insightsRecommendations.textContent = '';
+  const recs = Array.isArray(insights.recommendations) ? insights.recommendations : [];
+  if (recs.length === 0) {
+    const li = document.createElement('li');
+    li.textContent = 'Todo en orden: tus métricas están equilibradas.';
+    els.insightsRecommendations.appendChild(li);
+  } else {
+    for (const rec of recs) {
+      const li = document.createElement('li');
+      const isWarn = rec.includes('Alerta') || rec.includes('debajo');
+      const icon = document.createElement('span');
+      icon.className = `rec-icon${isWarn ? ' is-warn' : ''}`;
+      icon.innerHTML = sfIcon(isWarn ? 'alert' : 'bulb');
+      const txt = document.createElement('span');
+      txt.textContent = rec;
+      li.append(icon, txt);
+      els.insightsRecommendations.appendChild(li);
+    }
+  }
+}
+
+[els.insEventType, els.insFrom, els.insTo].forEach((el) => {
+  el.addEventListener('change', refreshInsightsView);
+});
+
+els.btnAdviceStaples.addEventListener('click', () => {
+  if (!lastProfitAdvice) return;
+  state.stapleMin = lastProfitAdvice.stapleRange.min;
+  state.stapleMax = lastProfitAdvice.stapleRange.max;
+  els.staplesMin.value = String(state.stapleMin);
+  els.staplesMax.value = String(state.stapleMax);
+  saveState();
+  activeAddTab = 'staples';
+  document
+    .querySelectorAll('[data-add-tab]')
+    .forEach((b) => b.classList.toggle('active', b.dataset.addTab === 'staples'));
+  els.tabCard.classList.add('hidden');
+  els.tabStaples.classList.remove('hidden');
+  els.tabVoucher.classList.add('hidden');
+  els.tabRaffle.classList.add('hidden');
+  loadStaples();
+  els.tabStaples.scrollIntoView({ behavior: 'smooth', block: 'center' });
+});
+
+document.querySelectorAll('[data-vsim-pct]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    els.vsimPct.value = btn.dataset.vsimPct;
+    renderVoucherSimulator(calcTournament(getCalcInput()));
+  });
+});
+
+[els.vsimPct, els.vsimMargin, els.vsimPreset, els.vsimRounding].forEach((el) => {
+  el.addEventListener('input', () => renderVoucherSimulator(calcTournament(getCalcInput())));
+  el.addEventListener('change', () => renderVoucherSimulator(calcTournament(getCalcInput())));
+});
+
+els.btnApplyVouchers.addEventListener('click', () => {
+  if (!lastVoucherSim?.sim) return;
+  const { sim, storeMarginPct } = lastVoucherSim;
+  state.prizes = state.prizes.filter((p) => !p.fromSimulator);
+  let added = 0;
+  for (const row of sim.rows) {
+    if (row.perPlayerFace <= 0) continue;
+    const mult = getPlaceMultiplier(row.place);
+    state.prizes.push({
+      id: makeId(),
+      kind: 'voucher',
+      fromSimulator: true,
+      name: `Vale tienda (${formatMoney(row.perPlayerFace, state.currency)})`,
+      setName: '',
+      setCode: '',
+      imageSmall: '',
+      imageUrl: '',
+      finish: 'nonfoil',
+      place: row.place,
+      qty: mult === row.recipients ? 1 : row.recipients,
+      minPlayers: 0,
+      faceValue: row.perPlayerFace,
+      storeMarginPct,
+      prices: { eur: null, eur_foil: null, usd: null, usd_foil: null },
+    });
+    added += 1;
+  }
+  render();
+  showToast(`Aplicados ${added} tramos de vales al torneo.`);
+});
+
+[
+  els.cedhPlayers,
+  els.cedhEntry,
+  els.cedhRounds,
+  els.cedhPodPrize,
+  els.cedhDrawPct,
+  els.cedhDistPct,
+  els.cedhMarginPct,
+  els.cedhExtra,
+  els.cedhPreset,
+  els.cedhRounding,
+].forEach((el) => {
+  el.addEventListener('input', renderCedhSimulator);
+  el.addEventListener('change', renderCedhSimulator);
+});
+
+els.btnCedhMatchEntry.addEventListener('click', () => {
+  els.cedhPodPrize.value = els.cedhEntry.value;
+  renderCedhSimulator();
+});
+
+els.btnCedhImport.addEventListener('click', () => {
+  const cur = calcTournament(getCalcInput());
+  els.cedhPlayers.value = String(Math.max(4, cur.basePlayers || 16));
+  els.cedhEntry.value = cur.entryFee.toFixed(2);
+  els.cedhPodPrize.value = cur.entryFee.toFixed(2);
+  els.cedhExtra.value = String(cur.extraCosts || 0);
+  renderCedhSimulator();
+  showToast('Datos importados de la Mesa.');
+});
+
+document.querySelectorAll('[data-quick-tier]').forEach((btn) => {
+  btn.addEventListener('click', () => addTierTarget(btn.dataset.quickTier));
+});
+
+const handleAddCustomTier = (inputEl) => {
+  const n = Math.floor(Number(inputEl.value) || 0);
+  if (n < 2) {
+    inputEl.focus();
+    showToast('Introduce un mínimo de 2 jugadores.');
+    return;
+  }
+  inputEl.value = '';
+  addTierTarget(n);
+};
+
+els.btnAddTier.addEventListener('click', () => handleAddCustomTier(els.inputNewTier));
+els.btnComposerAddTier.addEventListener('click', () => handleAddCustomTier(els.composerNewTier));
+
+[els.inputNewTier, els.composerNewTier].forEach((inp) => {
+  inp.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleAddCustomTier(inp);
+    }
+  });
+});
+
+// Boot
+render();
+ensureExamplePoolsLoaded();
+updateVoucherLiveHint();
+updateRaffleLiveHint();
+renderSavedCards();
+refreshHealthStatus();
+refreshHistoryCount();
