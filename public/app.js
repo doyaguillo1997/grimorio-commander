@@ -24,9 +24,11 @@ import {
   deleteHistoryItem,
   exportHistoryJson,
   fetchInsightsData,
+  fetchProfile,
   fetchPublicConfig,
   isCloudAuthRequired,
   listHistory,
+  saveProfile,
   saveTournament,
   setAuthTokenProvider,
 } from './storage.js';
@@ -3692,6 +3694,51 @@ function setAuthFormMode(isRegister) {
   showAuthError('');
 }
 
+const VALID_THEMES = new Set(['light', 'space-marines', 'chaos', 'orks', 'necrons', 'eldar']);
+const THEME_LABELS = {
+  light: 'Estándar',
+  'space-marines': 'Marines Espaciales',
+  chaos: 'El Caos',
+  orks: 'Orkos',
+  necrons: 'Necrones',
+  eldar: 'Eldar',
+};
+
+function applyTheme(themeName = 'light') {
+  const safeTheme = VALID_THEMES.has(themeName) ? themeName : 'light';
+  if (safeTheme === 'light') {
+    delete document.documentElement.dataset.theme;
+  } else {
+    document.documentElement.dataset.theme = safeTheme;
+  }
+  document.querySelectorAll('[data-theme-opt]').forEach((btn) => {
+    const active = btn.dataset.themeOpt === safeTheme;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-checked', active ? 'true' : 'false');
+  });
+}
+
+async function loadUserTheme() {
+  if (!getCurrentUser()) {
+    applyTheme('light');
+    return;
+  }
+  const profile = await fetchProfile();
+  const savedTheme = profile?.preferences?.theme || 'light';
+  applyTheme(savedTheme);
+}
+
+document.querySelectorAll('[data-theme-opt]').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const theme = btn.dataset.themeOpt || 'light';
+    applyTheme(theme);
+    if (getCurrentUser()) {
+      await saveProfile({ preferences: { theme } });
+      showToast(`Estilo actualizado: ${THEME_LABELS[theme] || theme}`);
+    }
+  });
+});
+
 async function setupCloudAuth() {
   const config = await fetchPublicConfig();
   if (!config || !config.firebase) {
@@ -3719,8 +3766,10 @@ async function setupCloudAuth() {
       els.historyCount.textContent = '0';
       state = { ...defaultState(), profitMode: 'fixed' };
       activeView = 'landing';
+      applyTheme('light');
     } else if (!prevUid && nextUid) {
       if (activeView === 'landing') activeView = 'designer';
+      loadUserTheme();
     }
     prevUid = nextUid;
 

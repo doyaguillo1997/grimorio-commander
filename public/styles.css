@@ -1837,3 +1837,399 @@ textarea.mac-input {
   .staples-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .toast { left: 12px; right: 12px; bottom: 12px; text-align: center; }
 }
+
+/* ==========================================================================
+   Per-User Theme Selector & Clean Warhammer 40K Faction Editions
+   ========================================================================== */
+.theme-picker-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+}
+
+.theme-picker-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.theme-picker-head strong {
+  font-size: 13px;
+  color: var(--text);
+}
+
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.theme-card {
+  appearance: none;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-alt);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 9px 10px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  text-align: left;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+}
+
+.theme-card:hover {
+  border-color: var(--accent);
+}
+
+.theme-card.active {
+  border-color: var(--accent);
+  background: var(--brass-soft);
+  box-shadow: 0 0 0 2px var(--brass-ring);
+  font-weight: 600;
+}
+
+.theme-card-name {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.theme-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  flex-shrink: 0;
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  display: inline-block;
+}
+
+.theme-swatch i,
+.theme-swatch b {
+  position: absolute;
+  display: block;
+}
+
+.theme-swatch i { inset: 0 0 0 0; }
+.theme-swatch b { width: 12px; height: 24px; right: 0; top: 0; }
+
+.swatch-light i { background: #f5f6f8; }
+.swatch-light b { background: #2563eb; }
+
+.swatch-space-marines i { background: #1d4ed8; }
+.swatch-space-marines b { background: #c59b27; }
+
+.swatch-chaos i { background: #141016; }
+.swatch-chaos b { background: #dc2626; }
+
+.swatch-orks i { background: #2f7d24; }
+.swatch-orks b { background: #ca8a04; }
+
+.swatch-necrons i { background: #0e1312; }
+.swatch-necrons b { background: #10b981; }
+
+.swatch-eldar i { background: #f5f1e6; }
+.swatch-eldar b { background: #5b46e5; }
+
+/* --- 1. Marines Espaciales (Ultramarines: clean cobalt & subtle gold) --- */
+:root[data-theme="space-marines"] {
+  color-scheme: light;
+  --realm-bg: #f1f5fb;
+  --codex-bg: #f1f5fb;
+  --header-bg: rgba(247, 250, 255, 0.9);
+  --surface: #ffffff;
+  --surface-alt: #f3f7fd;
+  --surface-hover: #e8f0fb;
+  --track-bg: #e3ebf7;
+  --primary-ink: #1e3a8a;
+  --primary-hover: #1d4ed8;
+  --accent: #1d4ed8;
+  --accent-hover: #1e40af;
+  --brass: #1d4ed8;
+  --brass-bright: #1e40af;
+  --brass-soft: rgba(29, 78, 216, 0.09);
+  --brass-ring: rgba(29, 78, 216, 0.2);
+  --bar-prizes: #1d4ed8;
+  --bar-extra: #c59b27;
+  --border: rgba(30, 58, 138, 0.12);
+  --border-strong: rgba(30, 58, 138, 0.22);
+}
+
+:root[data-theme="space-marines"] .summary-accent {
+  border-color: rgba(197, 155, 39, 0.48);
+  background: linear-gradient(180deg, #fffcf2 0%, #ffffff 100%);
+}
+
+:root[data-theme="space-marines"] .brand-mark {
+  background: linear-gradient(145deg, #1d4ed8 0%, #1e3a8a 100%);
+  box-shadow: 0 2px 8px rgba(29, 78, 216, 0.28), inset 0 0 0 1px rgba(197, 155, 39, 0.55);
+}
+
+/* --- 2. El Caos (Refined obsidian charcoal, crimson & ember gold) --- */
+:root[data-theme="chaos"] {
+  color-scheme: dark;
+  --realm-bg: #110e13;
+  --codex-bg: #110e13;
+  --header-bg: rgba(22, 17, 24, 0.9);
+  --surface: #1a151d;
+  --surface-alt: #221c26;
+  --surface-hover: #2c2431;
+  --input-bg: #141016;
+  --track-bg: #2a222f;
+  --text: #f3eff2;
+  --text-secondary: #b9adb7;
+  --text-tertiary: #877b85;
+  --primary-ink: #dc2626;
+  --primary-hover: #ef4444;
+  --accent: #ef4444;
+  --accent-hover: #f87171;
+  --brass: #ef4444;
+  --brass-bright: #f87171;
+  --brass-dim: rgba(239, 68, 68, 0.25);
+  --brass-soft: rgba(239, 68, 68, 0.14);
+  --brass-ring: rgba(239, 68, 68, 0.26);
+  --hairline: rgba(255, 255, 255, 0.07);
+  --border: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --positive: #34d399;
+  --positive-soft: rgba(52, 211, 153, 0.14);
+  --warning: #f59e0b;
+  --warning-soft: rgba(245, 158, 11, 0.14);
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.16);
+  --arcane: #fb923c;
+  --arcane-soft: rgba(251, 146, 60, 0.14);
+  --bar-prizes: #ef4444;
+  --bar-extra: #f59e0b;
+  --bar-profit: #10b981;
+  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.32);
+}
+
+/* --- 3. Orkos (Clean tactical stone, Ork green & hazard yellow) --- */
+:root[data-theme="orks"] {
+  color-scheme: light;
+  --realm-bg: #f3f5ef;
+  --codex-bg: #f3f5ef;
+  --header-bg: rgba(247, 249, 243, 0.92);
+  --surface: #ffffff;
+  --surface-alt: #f4f7f0;
+  --surface-hover: #e9efe1;
+  --track-bg: #e5eadc;
+  --primary-ink: #255a1c;
+  --primary-hover: #2f7d24;
+  --accent: #2f7d24;
+  --accent-hover: #25631c;
+  --brass: #2f7d24;
+  --brass-bright: #25631c;
+  --brass-soft: rgba(47, 125, 36, 0.1);
+  --brass-ring: rgba(47, 125, 36, 0.22);
+  --bar-prizes: #2f7d24;
+  --bar-extra: #ca8a04;
+  --bar-profit: #0d9488;
+  --border: rgba(37, 90, 28, 0.12);
+  --border-strong: rgba(37, 90, 28, 0.22);
+}
+
+:root[data-theme="orks"] .summary-accent {
+  border-color: rgba(202, 138, 4, 0.42);
+  background: linear-gradient(180deg, #fefce8 0%, #ffffff 100%);
+}
+
+:root[data-theme="orks"] .brand-mark {
+  background: linear-gradient(145deg, #2f7d24 0%, #1f4d18 100%);
+  box-shadow: 0 2px 8px rgba(47, 125, 36, 0.28), inset 0 0 0 1px rgba(202, 138, 4, 0.45);
+}
+
+/* --- 4. Necrones (Sleek dark tomb-metal & luminous gauss emerald) --- */
+:root[data-theme="necrons"] {
+  color-scheme: dark;
+  --realm-bg: #0c1110;
+  --codex-bg: #0c1110;
+  --header-bg: rgba(16, 22, 20, 0.9);
+  --surface: #141c1a;
+  --surface-alt: #1b2522;
+  --surface-hover: #23302c;
+  --input-bg: #101715;
+  --track-bg: #202c28;
+  --text: #e8f1ee;
+  --text-secondary: #9fb4ad;
+  --text-tertiary: #6e857d;
+  --primary-ink: #10b981;
+  --primary-hover: #34d399;
+  --accent: #10b981;
+  --accent-hover: #34d399;
+  --brass: #10b981;
+  --brass-bright: #34d399;
+  --brass-dim: rgba(16, 185, 129, 0.25);
+  --brass-soft: rgba(16, 185, 129, 0.14);
+  --brass-ring: rgba(16, 185, 129, 0.26);
+  --hairline: rgba(232, 241, 238, 0.07);
+  --border: rgba(232, 241, 238, 0.1);
+  --border-strong: rgba(232, 241, 238, 0.18);
+  --positive: #34d399;
+  --positive-soft: rgba(52, 211, 153, 0.14);
+  --warning: #fbbf24;
+  --warning-soft: rgba(251, 191, 36, 0.14);
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.14);
+  --arcane: #2dd4bf;
+  --arcane-soft: rgba(45, 212, 191, 0.14);
+  --bar-prizes: #10b981;
+  --bar-extra: #94a3b8;
+  --bar-profit: #2dd4bf;
+  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.36);
+}
+
+:root[data-theme="necrons"] .mac-btn-primary {
+  color: #052e22;
+}
+
+/* --- 5. Eldar (Elegant wraithbone ivory, spirit-stone violet & antique gold) --- */
+:root[data-theme="eldar"] {
+  color-scheme: light;
+  --realm-bg: #f6f3ed;
+  --codex-bg: #f6f3ed;
+  --header-bg: rgba(250, 248, 243, 0.92);
+  --surface: #fffdf9;
+  --surface-alt: #f3efe6;
+  --surface-hover: #e9e3d6;
+  --track-bg: #ebe6db;
+  --primary-ink: #3730a3;
+  --primary-hover: #4f46e5;
+  --accent: #5b46e5;
+  --accent-hover: #4338ca;
+  --brass: #5b46e5;
+  --brass-bright: #4338ca;
+  --brass-soft: rgba(91, 70, 229, 0.09);
+  --brass-ring: rgba(91, 70, 229, 0.2);
+  --bar-prizes: #5b46e5;
+  --bar-extra: #b45309;
+  --bar-profit: #0d9488;
+  --border: rgba(91, 70, 229, 0.12);
+  --border-strong: rgba(91, 70, 229, 0.22);
+}
+
+:root[data-theme="eldar"] .summary-accent {
+  border-color: rgba(91, 70, 229, 0.28);
+  background: linear-gradient(180deg, #f8f6ff 0%, #fffdf9 100%);
+}
+
+:root[data-theme="eldar"] .brand-mark {
+  background: linear-gradient(145deg, #5b46e5 0%, #3730a3 100%);
+  box-shadow: 0 2px 8px rgba(91, 70, 229, 0.26);
+}
+
+/* Dark-theme surface polish for Chaos & Necrons (overrides static white tokens) */
+:root[data-theme="chaos"] .workspace-subnav,
+:root[data-theme="chaos"] .summary-cell,
+:root[data-theme="chaos"] .surface-card,
+:root[data-theme="chaos"] .tier-panel,
+:root[data-theme="chaos"] .example-list-card,
+:root[data-theme="chaos"] .staple-tile,
+:root[data-theme="chaos"] .results-dropdown,
+:root[data-theme="chaos"] .image-dialog,
+:root[data-theme="chaos"] .save-dialog,
+:root[data-theme="chaos"] .version-dialog,
+:root[data-theme="chaos"] .mac-btn-secondary,
+:root[data-theme="chaos"] .tier-move-sel,
+:root[data-theme="chaos"] .qty-control,
+:root[data-theme="chaos"] .btn-reset-price,
+:root[data-theme="chaos"] .btn-mini-link,
+:root[data-theme="necrons"] .workspace-subnav,
+:root[data-theme="necrons"] .summary-cell,
+:root[data-theme="necrons"] .surface-card,
+:root[data-theme="necrons"] .tier-panel,
+:root[data-theme="necrons"] .example-list-card,
+:root[data-theme="necrons"] .staple-tile,
+:root[data-theme="necrons"] .results-dropdown,
+:root[data-theme="necrons"] .image-dialog,
+:root[data-theme="necrons"] .save-dialog,
+:root[data-theme="necrons"] .version-dialog,
+:root[data-theme="necrons"] .mac-btn-secondary,
+:root[data-theme="necrons"] .tier-move-sel,
+:root[data-theme="necrons"] .qty-control,
+:root[data-theme="necrons"] .btn-reset-price,
+:root[data-theme="necrons"] .btn-mini-link {
+  background: var(--surface);
+  color: var(--text);
+}
+
+:root[data-theme="chaos"] .seg-btn.active,
+:root[data-theme="necrons"] .seg-btn.active {
+  background: var(--surface);
+  color: var(--text);
+}
+
+:root[data-theme="chaos"] .landing-hero,
+:root[data-theme="chaos"] .landing-tier-featured,
+:root[data-theme="chaos"] .upgrade-cta-card,
+:root[data-theme="chaos"] .beta-hero,
+:root[data-theme="chaos"] .summary-accent {
+  background: linear-gradient(180deg, rgba(239, 68, 68, 0.1) 0%, var(--surface) 70%);
+}
+
+:root[data-theme="necrons"] .landing-hero,
+:root[data-theme="necrons"] .landing-tier-featured,
+:root[data-theme="necrons"] .upgrade-cta-card,
+:root[data-theme="necrons"] .beta-hero,
+:root[data-theme="necrons"] .summary-accent {
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.1) 0%, var(--surface) 70%);
+}
+
+:root[data-theme="chaos"] .chip,
+:root[data-theme="necrons"] .chip {
+  background: var(--track-bg);
+  color: var(--text-secondary);
+}
+
+:root[data-theme="chaos"] .chip.active,
+:root[data-theme="necrons"] .chip.active {
+  background: var(--brass-soft);
+  color: var(--accent);
+}
+
+:root[data-theme="chaos"] .alert,
+:root[data-theme="necrons"] .alert {
+  color: #fecaca;
+}
+
+:root[data-theme="chaos"] .condition-hint,
+:root[data-theme="necrons"] .condition-hint {
+  color: #fde68a;
+}
+
+:root[data-theme="chaos"] .chart-line-rev-current,
+:root[data-theme="chaos"] .chart-slope-handle,
+:root[data-theme="chaos"] .chart-dot-current {
+  stroke: #ef4444;
+  fill: #ef4444;
+}
+
+:root[data-theme="chaos"] .chart-line-rev-current { fill: none; }
+:root[data-theme="chaos"] .chart-be-label { fill: #f87171; }
+:root[data-theme="chaos"] .chart-grid-line { stroke: rgba(255, 255, 255, 0.08); }
+:root[data-theme="chaos"] .chart-tick,
+:root[data-theme="chaos"] .chart-axis-title { fill: #a195a0; }
+
+:root[data-theme="necrons"] .chart-line-rev-current,
+:root[data-theme="necrons"] .chart-slope-handle,
+:root[data-theme="necrons"] .chart-dot-current {
+  stroke: #10b981;
+  fill: #10b981;
+}
+
+:root[data-theme="necrons"] .chart-line-rev-current { fill: none; }
+:root[data-theme="necrons"] .chart-be-label { fill: #34d399; }
+:root[data-theme="necrons"] .chart-grid-line { stroke: rgba(232, 241, 238, 0.08); }
+:root[data-theme="necrons"] .chart-tick,
+:root[data-theme="necrons"] .chart-axis-title { fill: #8da69e; }

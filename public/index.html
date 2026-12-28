@@ -1366,6 +1366,40 @@
         <div id="auth-signed-in-panel" class="auth-panel hidden">
           <p class="auth-user-line">Sesión iniciada como <strong id="auth-user-label"></strong></p>
           <p class="field-hint">Tus torneos, plantillas y preferencias están sincronizados de forma privada en tu cuenta.</p>
+
+          <div class="theme-picker-section">
+            <div class="theme-picker-head">
+              <strong>Estilo de la interfaz</strong>
+              <span class="field-hint">Se guarda en tu cuenta</span>
+            </div>
+            <div class="theme-grid" role="radiogroup" aria-label="Estilo visual">
+              <button type="button" class="theme-card active" data-theme-opt="light" role="radio" aria-checked="true">
+                <span class="theme-swatch swatch-light" aria-hidden="true"><i></i><b></b></span>
+                <span class="theme-card-name">Estándar</span>
+              </button>
+              <button type="button" class="theme-card" data-theme-opt="space-marines" role="radio" aria-checked="false">
+                <span class="theme-swatch swatch-space-marines" aria-hidden="true"><i></i><b></b></span>
+                <span class="theme-card-name">Marines Espaciales</span>
+              </button>
+              <button type="button" class="theme-card" data-theme-opt="chaos" role="radio" aria-checked="false">
+                <span class="theme-swatch swatch-chaos" aria-hidden="true"><i></i><b></b></span>
+                <span class="theme-card-name">El Caos</span>
+              </button>
+              <button type="button" class="theme-card" data-theme-opt="orks" role="radio" aria-checked="false">
+                <span class="theme-swatch swatch-orks" aria-hidden="true"><i></i><b></b></span>
+                <span class="theme-card-name">Orkos</span>
+              </button>
+              <button type="button" class="theme-card" data-theme-opt="necrons" role="radio" aria-checked="false">
+                <span class="theme-swatch swatch-necrons" aria-hidden="true"><i></i><b></b></span>
+                <span class="theme-card-name">Necrones</span>
+              </button>
+              <button type="button" class="theme-card" data-theme-opt="eldar" role="radio" aria-checked="false">
+                <span class="theme-swatch swatch-eldar" aria-hidden="true"><i></i><b></b></span>
+                <span class="theme-card-name">Eldar</span>
+              </button>
+            </div>
+          </div>
+
           <div class="dialog-foot">
             <button type="button" id="btn-auth-logout" class="mac-btn mac-btn-secondary">Cerrar sesión</button>
           </div>
