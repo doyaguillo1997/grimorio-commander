@@ -446,7 +446,7 @@ export async function createAppServer({
               backend: useFirestore ? 'firestore' : 'mongo',
               authRequired,
               mode: connected ? (useFirestore ? 'firestore' : 'mongo') : 'static-fallback',
-              dbName: store.getDbName(),
+              ...(!useFirestore ? { dbName: store.getDbName() } : {}),
             },
             { corsHeaders }
           );

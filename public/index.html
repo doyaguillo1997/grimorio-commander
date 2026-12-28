@@ -41,7 +41,6 @@
           </div>
 
           <div class="titlebar-right">
-            <span id="db-status-pill" class="db-pill is-local hidden" title="Cuenta privada">Local</span>
             <div class="segmented" role="group" aria-label="Moneda">
               <button type="button" class="seg-btn active" data-currency="eur">€</button>
               <button type="button" class="seg-btn" data-currency="usd">$</button>
@@ -310,9 +309,9 @@
               </div>
 
               <div class="example-meta-bar">
-                <span id="example-budget-label" class="example-budget-label">Bote ejemplo (85%): 204,00 € sobre 240,00 €</span>
+                <span id="example-budget-label" class="example-budget-label">Presupuesto de premios (85%): 204,00 € sobre 240,00 €</span>
                 <span id="example-dest-label" class="example-dest-label">Se aplicarán al tramo: <strong>Base</strong></span>
-                <span id="example-pool-status" class="field-hint">Cargando staples de Commander…</span>
+                <span id="example-pool-status" class="field-hint hidden"></span>
               </div>
 
               <div id="example-lists-grid" class="example-lists-grid"></div>
@@ -500,10 +499,10 @@
 
                 <div id="search-error" class="alert hidden" role="alert"></div>
 
-                <!-- Saved Cards Strip (IndexedDB offline image cache) -->
-                <section id="saved-cards" class="saved-cards hidden" aria-label="Cartas guardadas">
+                <!-- Saved Cards Strip -->
+                <section id="saved-cards" class="saved-cards hidden" aria-label="Cartas recientes">
                   <div class="saved-cards-head">
-                    <span>Archivo arcano · imágenes guardadas sin conexión</span>
+                    <span>Cartas recientes</span>
                     <span class="count-pill" id="saved-cards-count">0</span>
                   </div>
                   <div id="saved-cards-list" class="saved-cards-list"></div>
@@ -980,9 +979,6 @@
                 <input id="ins-from" class="mac-input" type="date" aria-label="Desde fecha" />
                 <input id="ins-to" class="mac-input" type="date" aria-label="Hasta fecha" />
               </div>
-              <div class="filter-actions">
-                <span id="insights-source-pill" class="badge badge-neutral">Local</span>
-              </div>
             </div>
             <div id="insights-currency-warn" class="alert hidden" role="status"></div>
           </div>
@@ -1200,7 +1196,7 @@
               <article class="surface-card tutorial-step">
                 <span class="tutorial-num">9</span>
                 <h3>Crónica privada y Oráculo</h3>
-                <p>Pulsa <strong>Registrar torneo</strong> para guardar resultados reales en tu cuenta privada de Firestore (solo visibles para ti). Desde <strong>Crónica</strong> puedes recargar plantillas y en <strong>Oráculo</strong> consultar evolución temporal, mix PVP vs coste y consejos automáticos.</p>
+                <p>Pulsa <strong>Registrar torneo</strong> para guardar resultados reales en tu cuenta privada (solo visibles para ti). Desde <strong>Crónica</strong> puedes recargar plantillas y en <strong>Oráculo</strong> consultar evolución temporal, mix PVP vs coste y consejos automáticos.</p>
               </article>
             </div>
           </div>
@@ -1363,7 +1359,7 @@
 
         <div id="auth-signed-in-panel" class="auth-panel hidden">
           <p class="auth-user-line">Sesión iniciada como <strong id="auth-user-label"></strong></p>
-          <p class="field-hint">Tus torneos y futuras preferencias de estilo se guardan en tu cuenta de Firestore.</p>
+          <p class="field-hint">Tus torneos, plantillas y preferencias están sincronizados de forma privada en tu cuenta.</p>
           <div class="dialog-foot">
             <button type="button" id="btn-auth-logout" class="mac-btn mac-btn-secondary">Cerrar sesión</button>
           </div>

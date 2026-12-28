@@ -120,7 +120,7 @@ export function formatAuthError(err) {
     return 'El formato del email no es válido.';
   }
   if (code === 'auth/unauthorized-domain') {
-    return 'Dominio no autorizado en Firebase Auth. Añádelo en Authorized domains.';
+    return 'No se pudo completar el acceso desde este dominio.';
   }
   if (code === 'auth/popup-closed-by-user') {
     return 'Inicio de sesión cancelado.';

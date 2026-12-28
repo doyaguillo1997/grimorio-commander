@@ -1,5 +1,6 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { createAppServer } from '../server.mjs';
 import {
   buildCreditPrizeItems,
@@ -227,6 +228,8 @@ describe('Security, Auth & Strict Per-User Isolation', () => {
       headers: { Origin: 'https://evil.example' },
     });
     assert.equal(res.status, 200);
+    const healthBody = await res.json();
+    assert.equal('dbName' in healthBody, false);
     assert.ok(res.headers.get('content-security-policy')?.includes("object-src 'none'"));
     assert.equal(res.headers.get('x-frame-options'), 'DENY');
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
@@ -315,5 +318,31 @@ describe('Security, Auth & Strict Per-User Isolation', () => {
     });
     assert.equal(pctRes.prizeTotal, 72);
     assert.ok(pctRes.actualRevenue >= 108);
+  });
+
+  it('7) Strips dev/connection UI strings from frontend files', () => {
+    const files = ['public/index.html', 'public/app.js', 'public/auth.js'];
+    const banned = [
+      'db-status-pill',
+      'insights-source-pill',
+      'Guardado en Firestore',
+      'Guardado en MongoDB',
+      'Guardado en localStorage',
+      'MongoDB $facet',
+      'Pool Scryfall:',
+      'Catálogo offline de respaldo',
+      'Bote ejemplo',
+      'Authorized domains',
+    ];
+    for (const file of files) {
+      const content = fs.readFileSync(file, 'utf8');
+      for (const needle of banned) {
+        assert.equal(
+          content.includes(needle),
+          false,
+          `Found banned non-production UI string "${needle}" in ${file}`
+        );
+      }
+    }
   });
 });

@@ -335,9 +335,8 @@ const els = {
   tutorialGuestCta: $('tutorial-guest-cta'),
   tutorialAuthSection: $('tutorial-auth-section'),
 
-  dbStatusPill: $('db-status-pill'),
-  historyCount: $('history-count'),
   viewLanding: $('view-landing'),
+  historyCount: $('history-count'),
   viewDesigner: $('view-designer'),
   viewCedh: $('view-cedh'),
   viewHistory: $('view-history'),
@@ -395,7 +394,6 @@ const els = {
   insEventType: $('ins-event-type'),
   insFrom: $('ins-from'),
   insTo: $('ins-to'),
-  insightsSourcePill: $('insights-source-pill'),
   insightsCurrencyWarn: $('insights-currency-warn'),
   insightsEmpty: $('insights-empty'),
   insightsBody: $('insights-body'),
@@ -740,7 +738,6 @@ function applyAuthModeUI() {
   const authed = isUserAuthenticated();
   els.navGuest?.classList.toggle('hidden', authed);
   els.navWorkspace?.classList.toggle('hidden', !authed);
-  els.dbStatusPill?.classList.toggle('hidden', !authed);
   els.btnOpenSave?.classList.toggle('hidden', !authed);
   els.btnApplyVouchers?.classList.toggle('hidden', !authed);
   els.guestUpgradeCard?.classList.toggle('hidden', authed);
@@ -765,7 +762,7 @@ function applyAuthModeUI() {
     els.profitAdviceBanner?.classList.add('hidden');
     if (els.vsimSubtitle) {
       els.vsimSubtitle.textContent =
-        'Modo sin registro: define el bote en crédito PVP y tu margen de tienda (sin selección de cartas ni tramos)';
+        'Calcula el reparto óptimo en crédito de tienda según tu objetivo de margen';
     }
     syncGuestCreditPrizes();
   } else {
@@ -1624,7 +1621,8 @@ async function ensureExamplePoolsLoaded() {
   if (examplePoolsLoading || examplePoolsLoadedFor === cur) return;
   examplePoolsLoading = true;
   if (els.examplePoolStatus) {
-    els.examplePoolStatus.textContent = 'Actualizando staples de Commander y cEDH…';
+    els.examplePoolStatus.textContent = 'Actualizando precios de mercado…';
+    els.examplePoolStatus.classList.remove('hidden');
   }
   try {
     const fetchOne = async (qBase) => {
@@ -1659,12 +1657,14 @@ async function ensureExamplePoolsLoaded() {
     exampleCedhPool = cedhCards;
     examplePoolsLoadedFor = cur;
     if (els.examplePoolStatus) {
-      els.examplePoolStatus.textContent = `Pool Scryfall: ${normalCards.length} Commander · ${cedhCards.length} cEDH · ${rlCards.length} RL`;
+      els.examplePoolStatus.textContent = '';
+      els.examplePoolStatus.classList.add('hidden');
     }
     renderExampleStapleLists(calcTournament(getCalcInput()));
   } catch {
     if (els.examplePoolStatus) {
-      els.examplePoolStatus.textContent = 'Catálogo offline de respaldo activo';
+      els.examplePoolStatus.textContent = '';
+      els.examplePoolStatus.classList.add('hidden');
     }
   } finally {
     examplePoolsLoading = false;
@@ -1700,7 +1700,7 @@ function renderExampleStapleLists(result) {
   });
   lastExampleLists = built;
 
-  els.exampleBudgetLabel.textContent = `Bote ejemplo (${exampleBudgetPct}%): ${formatMoney(
+  els.exampleBudgetLabel.textContent = `Presupuesto de premios (${exampleBudgetPct}%): ${formatMoney(
     built.targetBudget,
     cur
   )} sobre ${formatMoney(baseRevenue, cur)} (${state.players} jug.)`;
@@ -2249,7 +2249,7 @@ function updateVersionDialogPreview() {
       : costInfo.isReserved
         ? 'Reserved List'
         : 'Edición antigua (≤2003)';
-    els.verSurchargeNote.textContent = `${why}: en listas de ejemplo aplica sobrecoste +20% (${formatMoney(
+    els.verSurchargeNote.textContent = `${why}: en propuestas automáticas aplica sobrecoste +20% (${formatMoney(
       costInfo.effectiveCost,
       state.currency
     )}). Verifica estado y coste de adquisición.`;
@@ -3128,27 +3128,8 @@ document.querySelectorAll('[data-landing-auth]').forEach((btn) => {
 });
 
 async function refreshHealthStatus() {
-  const health = await checkBackendHealth();
-  if (health.firestore) {
-    const user = getCurrentUser();
-    if (user) {
-      els.dbStatusPill.textContent = 'Firestore · Privado';
-      els.dbStatusPill.className = 'db-pill is-mongo';
-      els.dbStatusPill.title = `Cuenta privada conectada a Firestore (${health.dbName || 'cloud'}) · ${user.email || user.uid}`;
-    } else {
-      els.dbStatusPill.textContent = 'Sin sesión';
-      els.dbStatusPill.className = 'db-pill is-local';
-      els.dbStatusPill.title = 'Inicia sesión para guardar tus torneos de forma privada en Firestore';
-    }
-  } else if (health.mongo) {
-    els.dbStatusPill.textContent = 'MongoDB';
-    els.dbStatusPill.className = 'db-pill is-mongo';
-    els.dbStatusPill.title = `Conectado a MongoDB${health.dbName ? ` (${health.dbName})` : ''}`;
-  } else {
-    els.dbStatusPill.textContent = 'Sin conexión';
-    els.dbStatusPill.className = 'db-pill is-local';
-    els.dbStatusPill.title = 'Inicia sesión o conecta el servidor para guardar torneos';
-  }
+  // Keep client auth mode synced with server without showing internal backend indicators.
+  await checkBackendHealth();
 }
 
 async function refreshHistoryCount() {
@@ -3221,18 +3202,12 @@ els.saveForm.addEventListener('submit', async (e) => {
     },
   };
   try {
-    const saved = await saveTournament(payload);
+    await saveTournament(payload);
     els.saveDialog.close();
     els.saveName.value = '';
     els.saveTags.value = '';
     els.saveNotes.value = '';
-    const whereLabel =
-      saved.source === 'firestore'
-        ? 'Guardado en Firestore (privado)'
-        : saved.source === 'mongo'
-          ? 'Guardado en MongoDB'
-          : 'Guardado en localStorage';
-    showToast(whereLabel);
+    showToast('Torneo registrado en tu Crónica.');
     await refreshHistoryCount();
     if (activeView === 'history') refreshHistoryView();
     if (activeView === 'insights') refreshInsightsView();
@@ -3419,20 +3394,7 @@ async function refreshInsightsView() {
     to: els.insTo.value,
   });
 
-  const { source, insights, mongoAggregation } = res;
-  els.insightsSourcePill.textContent =
-    source === 'firestore'
-      ? 'Firestore · Privado'
-      : source === 'mongo' && mongoAggregation
-        ? 'MongoDB $facet'
-        : source === 'mongo'
-          ? 'MongoDB'
-          : source === 'none'
-            ? 'Sin sesión'
-            : 'Local';
-  els.insightsSourcePill.className = `badge ${
-    source === 'firestore' || source === 'mongo' ? 'badge-pos' : 'badge-neutral'
-  }`;
+  const { insights } = res;
 
   if (insights.excludedOtherCurrency > 0) {
     const otherCur = state.currency === 'eur' ? 'USD' : 'EUR';
@@ -3686,7 +3648,7 @@ function showAuthError(msg = '') {
 
 function openAuthDialog(registerMode = false) {
   if (!firebaseAuthEnabled) {
-    showToast('El inicio de sesión no está configurado en este entorno.');
+    showToast('El servicio de cuentas no está disponible temporalmente.');
     return;
   }
   showAuthError('');
