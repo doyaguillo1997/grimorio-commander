@@ -22,10 +22,23 @@ import {
   deleteHistoryItem,
   exportHistoryJson,
   fetchInsightsData,
+  fetchPublicConfig,
   listHistory,
   saveTournament,
   seedSampleHistory,
+  setAuthTokenProvider,
 } from './storage.js';
+import {
+  formatAuthError,
+  getCurrentUser,
+  getIdToken,
+  initFirebaseAuth,
+  onAuthUserChanged,
+  registerWithEmail,
+  signInWithEmail,
+  signInWithGoogle,
+  signOutUser,
+} from './auth.js';
 
 import {
   ensureCardCached,
@@ -2958,7 +2971,18 @@ document.querySelectorAll('[data-view]').forEach((btn) => {
 
 async function refreshHealthStatus() {
   const health = await checkBackendHealth();
-  if (health.mongo) {
+  if (health.firestore) {
+    const user = getCurrentUser();
+    if (user) {
+      els.dbStatusPill.textContent = 'Firestore';
+      els.dbStatusPill.className = 'db-pill is-mongo';
+      els.dbStatusPill.title = `Conectado a Firestore (${health.dbName || 'cloud'}) · ${user.email || user.uid}`;
+    } else {
+      els.dbStatusPill.textContent = 'Acceder';
+      els.dbStatusPill.className = 'db-pill is-local';
+      els.dbStatusPill.title = 'Inicia sesión para guardar tus torneos en Firestore';
+    }
+  } else if (health.mongo) {
     els.dbStatusPill.textContent = 'MongoDB';
     els.dbStatusPill.className = 'db-pill is-mongo';
     els.dbStatusPill.title = `Conectado a MongoDB${health.dbName ? ` (${health.dbName})` : ''}`;
@@ -3440,6 +3464,140 @@ els.btnComposerAddTier.addEventListener('click', () => handleAddCustomTier(els.c
   });
 });
 
+// --- Firebase Auth Dialog ---
+const authEls = {
+  openBtn: $('btn-auth-open'),
+  dialog: $('auth-dialog'),
+  title: $('auth-dialog-title'),
+  closeBtn: $('auth-dialog-close'),
+  signedInPanel: $('auth-signed-in-panel'),
+  signedOutPanel: $('auth-signed-out-panel'),
+  userLabel: $('auth-user-label'),
+  logoutBtn: $('btn-auth-logout'),
+  googleBtn: $('btn-auth-google'),
+  form: $('auth-email-form'),
+  nameGroup: $('auth-name-group'),
+  nameInput: $('auth-name'),
+  emailInput: $('auth-email'),
+  passwordInput: $('auth-password'),
+  errorEl: $('auth-error'),
+  submitBtn: $('btn-auth-submit'),
+  toggleModeBtn: $('btn-auth-toggle-mode'),
+};
+
+let authRegisterMode = false;
+
+function showAuthError(msg = '') {
+  if (!authEls.errorEl) return;
+  if (!msg) {
+    authEls.errorEl.textContent = '';
+    authEls.errorEl.classList.add('hidden');
+  } else {
+    authEls.errorEl.textContent = msg;
+    authEls.errorEl.classList.remove('hidden');
+  }
+}
+
+function updateAuthUI(user) {
+  if (!authEls.openBtn) return;
+  if (user) {
+    const label = user.displayName || user.email || 'Cuenta';
+    const shortLabel = label.length > 18 ? `${label.slice(0, 16)}…` : label;
+    authEls.openBtn.textContent = shortLabel;
+    authEls.openBtn.title = `Sesión iniciada: ${user.email || label}`;
+    if (authEls.userLabel) authEls.userLabel.textContent = user.email || label;
+    if (authEls.title) authEls.title.textContent = 'Tu cuenta';
+    authEls.signedInPanel?.classList.remove('hidden');
+    authEls.signedOutPanel?.classList.add('hidden');
+  } else {
+    authEls.openBtn.textContent = 'Acceder';
+    authEls.openBtn.title = 'Inicia sesión para guardar tus torneos en Firestore';
+    if (authEls.title) authEls.title.textContent = authRegisterMode ? 'Crear cuenta' : 'Iniciar sesión';
+    authEls.signedInPanel?.classList.add('hidden');
+    authEls.signedOutPanel?.classList.remove('hidden');
+  }
+}
+
+function setAuthFormMode(isRegister) {
+  authRegisterMode = Boolean(isRegister);
+  authEls.nameGroup?.classList.toggle('hidden', !authRegisterMode);
+  if (authEls.submitBtn) authEls.submitBtn.textContent = authRegisterMode ? 'Crear cuenta' : 'Entrar';
+  if (authEls.toggleModeBtn) {
+    authEls.toggleModeBtn.textContent = authRegisterMode ? 'Ya tengo cuenta' : 'Crear cuenta';
+  }
+  if (authEls.title && !getCurrentUser()) {
+    authEls.title.textContent = authRegisterMode ? 'Crear cuenta' : 'Iniciar sesión';
+  }
+  showAuthError('');
+}
+
+async function setupCloudAuth() {
+  const config = await fetchPublicConfig();
+  if (!config || !config.firebase) return;
+
+  authEls.openBtn?.classList.remove('hidden');
+  setAuthTokenProvider(getIdToken);
+
+  onAuthUserChanged((user) => {
+    updateAuthUI(user);
+    refreshHealthStatus();
+    refreshHistoryCount();
+    if (activeView === 'history') refreshHistoryView();
+    if (activeView === 'insights') refreshInsightsView();
+  });
+
+  await initFirebaseAuth(config.firebase);
+
+  authEls.openBtn?.addEventListener('click', () => {
+    showAuthError('');
+    updateAuthUI(getCurrentUser());
+    authEls.dialog?.showModal();
+  });
+
+  authEls.closeBtn?.addEventListener('click', () => authEls.dialog?.close());
+
+  authEls.toggleModeBtn?.addEventListener('click', () => {
+    setAuthFormMode(!authRegisterMode);
+  });
+
+  authEls.googleBtn?.addEventListener('click', async () => {
+    showAuthError('');
+    try {
+      await signInWithGoogle();
+      authEls.dialog?.close();
+      showToast('Sesión iniciada con Google.');
+    } catch (err) {
+      showAuthError(formatAuthError(err));
+    }
+  });
+
+  authEls.form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    showAuthError('');
+    const email = authEls.emailInput?.value.trim() || '';
+    const password = authEls.passwordInput?.value || '';
+    const displayName = authEls.nameInput?.value.trim() || '';
+    try {
+      if (authRegisterMode) {
+        await registerWithEmail(email, password, displayName);
+        showToast('Cuenta creada correctamente.');
+      } else {
+        await signInWithEmail(email, password);
+        showToast('Sesión iniciada.');
+      }
+      authEls.dialog?.close();
+    } catch (err) {
+      showAuthError(formatAuthError(err));
+    }
+  });
+
+  authEls.logoutBtn?.addEventListener('click', async () => {
+    await signOutUser();
+    authEls.dialog?.close();
+    showToast('Sesión cerrada.');
+  });
+}
+
 // Boot
 render();
 ensureExamplePoolsLoaded();
@@ -3448,3 +3606,4 @@ updateRaffleLiveHint();
 renderSavedCards();
 refreshHealthStatus();
 refreshHistoryCount();
+setupCloudAuth();

@@ -25,9 +25,31 @@ const MIME = {
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Accept',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Accept, Authorization',
 };
+
+function getPublicFirebaseConfig() {
+  const apiKey = process.env.FIREBASE_API_KEY || '';
+  const projectId = process.env.FIREBASE_PROJECT_ID || process.env.GOOGLE_CLOUD_PROJECT || '';
+  const authDomain =
+    process.env.FIREBASE_AUTH_DOMAIN || (projectId ? `${projectId}.firebaseapp.com` : '');
+  const appId = process.env.FIREBASE_APP_ID || '';
+
+  if (!apiKey || !projectId) return null;
+  return {
+    apiKey,
+    authDomain,
+    projectId,
+    ...(appId ? { appId } : {}),
+  };
+}
+
+function extractBearerToken(req) {
+  const header = String(req.headers.authorization || '').trim();
+  const m = header.match(/^Bearer\s+(.+)$/i);
+  return m ? m[1].trim() : '';
+}
 
 function sendJson(res, status, payload) {
   res.writeHead(status, {
@@ -124,10 +146,45 @@ function serveStatic(reqPath, res) {
   });
 }
 
-export async function createAppServer({ mongoUri, dbName, connectOnCreate = true } = {}) {
-  const store = createMongoStore({ uri: mongoUri, dbName });
+export async function createAppServer({
+  mongoUri,
+  dbName,
+  backend = process.env.STORE_BACKEND || 'mongo',
+  connectOnCreate = true,
+} = {}) {
+  const useFirestore = String(backend).toLowerCase() === 'firestore';
+  let store;
+  if (useFirestore) {
+    const { createFirestoreStore } = await import('./db/firestore.mjs');
+    store = createFirestoreStore({
+      projectId: process.env.GOOGLE_CLOUD_PROJECT || process.env.FIREBASE_PROJECT_ID,
+    });
+  } else {
+    store = createMongoStore({ uri: mongoUri, dbName });
+  }
+  const authRequired = useFirestore;
   if (connectOnCreate) {
     await store.connectMongo();
+  }
+
+  async function requireUser(req, res) {
+    if (!authRequired) return { uid: 'local' };
+    const token = extractBearerToken(req);
+    if (!token) {
+      sendJson(res, 401, { ok: false, error: 'Inicia sesión para continuar' });
+      return null;
+    }
+    try {
+      const decoded = await store.verifyIdToken(token);
+      return {
+        uid: decoded.uid,
+        email: decoded.email || '',
+        displayName: decoded.name || '',
+      };
+    } catch {
+      sendJson(res, 401, { ok: false, error: 'Sesión inválida o caducada' });
+      return null;
+    }
   }
 
   const server = http.createServer(async (req, res) => {
@@ -143,39 +200,95 @@ export async function createAppServer({ mongoUri, dbName, connectOnCreate = true
         }
 
         if (req.method === 'GET' && pathname === '/api/health') {
-          const mongo = store.isConnected();
+          const connected = store.isConnected();
           sendJson(res, 200, {
             ok: true,
-            mongo,
-            mode: mongo ? 'mongo' : 'static-fallback',
+            mongo: !useFirestore && connected,
+            firestore: useFirestore && connected,
+            backend: useFirestore ? 'firestore' : 'mongo',
+            authRequired,
+            mode: connected ? (useFirestore ? 'firestore' : 'mongo') : 'static-fallback',
             dbName: store.getDbName(),
           });
           return;
         }
 
-        if (req.method === 'GET' && pathname === '/api/tournaments') {
-          if (!store.isConnected()) {
-            sendJson(res, 503, { ok: false, error: 'MongoDB no disponible' });
+        if (req.method === 'GET' && pathname === '/api/config') {
+          sendJson(res, 200, {
+            ok: true,
+            backend: useFirestore ? 'firestore' : 'mongo',
+            authRequired,
+            firebase: getPublicFirebaseConfig(),
+          });
+          return;
+        }
+
+        if (pathname === '/api/profile') {
+          if (!useFirestore) {
+            sendJson(res, 404, { ok: false, error: 'Perfil solo disponible con Firestore' });
             return;
           }
-          const items = await store.listTournaments({
-            format: url.searchParams.get('format') || undefined,
-            eventType: url.searchParams.get('eventType') || undefined,
-            currency: url.searchParams.get('currency') || undefined,
-            from: url.searchParams.get('from') || undefined,
-            to: url.searchParams.get('to') || undefined,
-            q: url.searchParams.get('q') || undefined,
-            limit: url.searchParams.get('limit') || 200,
-          });
-          sendJson(res, 200, { ok: true, source: 'mongo', items });
+          if (!store.isConnected()) {
+            sendJson(res, 503, { ok: false, error: 'Firestore no disponible' });
+            return;
+          }
+          const user = await requireUser(req, res);
+          if (!user) return;
+          if (req.method === 'GET') {
+            const profile = await store.getUserProfile(user.uid);
+            sendJson(res, 200, { ok: true, profile });
+            return;
+          }
+          if (req.method === 'PUT') {
+            let body;
+            try {
+              body = await readJsonBody(req);
+            } catch (err) {
+              sendJson(res, err.statusCode || 400, { ok: false, error: err.message });
+              return;
+            }
+            const profile = await store.upsertUserProfile(user.uid, {
+              displayName: user.displayName || body.displayName,
+              email: user.email || body.email,
+              preferences: body.preferences,
+            });
+            sendJson(res, 200, { ok: true, profile });
+            return;
+          }
+        }
+
+        const unavailableMsg = useFirestore ? 'Firestore no disponible' : 'MongoDB no disponible';
+
+        if (req.method === 'GET' && pathname === '/api/tournaments') {
+          if (!store.isConnected()) {
+            sendJson(res, 503, { ok: false, error: unavailableMsg });
+            return;
+          }
+          const user = await requireUser(req, res);
+          if (!user) return;
+          const items = await store.listTournaments(
+            {
+              format: url.searchParams.get('format') || undefined,
+              eventType: url.searchParams.get('eventType') || undefined,
+              currency: url.searchParams.get('currency') || undefined,
+              from: url.searchParams.get('from') || undefined,
+              to: url.searchParams.get('to') || undefined,
+              q: url.searchParams.get('q') || undefined,
+              limit: url.searchParams.get('limit') || 200,
+            },
+            { uid: user.uid }
+          );
+          sendJson(res, 200, { ok: true, source: useFirestore ? 'firestore' : 'mongo', items });
           return;
         }
 
         if (req.method === 'POST' && pathname === '/api/tournaments') {
           if (!store.isConnected()) {
-            sendJson(res, 503, { ok: false, error: 'MongoDB no disponible' });
+            sendJson(res, 503, { ok: false, error: unavailableMsg });
             return;
           }
+          const user = await requireUser(req, res);
+          if (!user) return;
           let body;
           try {
             body = await readJsonBody(req);
@@ -187,7 +300,7 @@ export async function createAppServer({ mongoUri, dbName, connectOnCreate = true
             typeof calc.buildTournamentRecord === 'function'
               ? calc.buildTournamentRecord(body)
               : fallbackNormalizeTournament(body);
-          const item = await store.insertTournament(record);
+          const item = await store.insertTournament(record, { uid: user.uid });
           sendJson(res, 201, { ok: true, item });
           return;
         }
@@ -195,11 +308,13 @@ export async function createAppServer({ mongoUri, dbName, connectOnCreate = true
         const deleteMatch = pathname.match(/^\/api\/tournaments\/([^/]+)$/);
         if (req.method === 'DELETE' && deleteMatch) {
           if (!store.isConnected()) {
-            sendJson(res, 503, { ok: false, error: 'MongoDB no disponible' });
+            sendJson(res, 503, { ok: false, error: unavailableMsg });
             return;
           }
+          const user = await requireUser(req, res);
+          if (!user) return;
           const id = decodeURIComponent(deleteMatch[1]);
-          const deleted = await store.deleteTournament(id);
+          const deleted = await store.deleteTournament(id, { uid: user.uid });
           if (!deleted) {
             sendJson(res, 404, { ok: false, error: 'Torneo no encontrado' });
             return;
@@ -210,17 +325,19 @@ export async function createAppServer({ mongoUri, dbName, connectOnCreate = true
 
         if (req.method === 'GET' && pathname === '/api/insights') {
           if (!store.isConnected()) {
-            sendJson(res, 503, { ok: false, error: 'MongoDB no disponible' });
+            sendJson(res, 503, { ok: false, error: unavailableMsg });
             return;
           }
+          const user = await requireUser(req, res);
+          if (!user) return;
           const currency = url.searchParams.get('currency') || 'eur';
           const format = url.searchParams.get('format') || undefined;
           const from = url.searchParams.get('from') || undefined;
           const to = url.searchParams.get('to') || undefined;
 
           const [items, mongoAggregation] = await Promise.all([
-            store.listTournaments({ format, from, to, limit: 500 }),
-            store.aggregateMongoSummary({ currency, format, from, to }),
+            store.listTournaments({ format, from, to, limit: 500 }, { uid: user.uid }),
+            store.aggregateMongoSummary({ currency, format, from, to }, { uid: user.uid }),
           ]);
 
           const insights =
@@ -265,7 +382,8 @@ const isMain =
 if (isMain) {
   const { server, store, close } = await createAppServer();
   server.listen(PORT, HOST, () => {
-    const mode = store.isConnected() ? `mongo (${store.getDbName()})` : 'static-fallback';
+    const label = store.backend === 'firestore' ? 'firestore' : 'mongo';
+    const mode = store.isConnected() ? `${label} (${store.getDbName()})` : 'static-fallback';
     console.log(`MTG Tournament Calculator listening on http://${HOST}:${PORT} [${mode}]`);
   });
 

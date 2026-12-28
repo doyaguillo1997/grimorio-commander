@@ -4,21 +4,40 @@ export const API_BASE =
   typeof location !== 'undefined' && location.protocol === 'app:'
     ? 'http://127.0.0.1:4173'
     : typeof location !== 'undefined' &&
-        (location.hostname === 'localhost' || location.hostname === '127.0.0.1')
+        (location.protocol === 'http:' || location.protocol === 'https:') &&
+        !location.hostname.endsWith('.github.io')
       ? ''
       : null;
 
 export const HISTORY_KEY = 'mtg-tournament-history:v1';
 
-async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 1500) {
+let authTokenProvider = null;
+
+export function setAuthTokenProvider(fn) {
+  authTokenProvider = typeof fn === 'function' ? fn : null;
+}
+
+async function getAuthHeaders() {
+  if (!authTokenProvider) return {};
+  try {
+    const token = await authTokenProvider();
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  } catch {
+    return {};
+  }
+}
+
+async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 2500) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
+    const authHeaders = await getAuthHeaders();
     const res = await fetch(url, {
       ...options,
       signal: ctrl.signal,
       headers: {
         Accept: 'application/json',
+        ...authHeaders,
         ...(options.headers || {}),
       },
     });
@@ -29,22 +48,62 @@ async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 1500) {
   }
 }
 
+export async function fetchPublicConfig() {
+  if (API_BASE === null) return null;
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(`${API_BASE}/api/config`, {}, 2000);
+    return ok && data ? data : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function checkBackendHealth() {
   if (API_BASE === null) {
-    return { mongo: false, mode: 'local' };
+    return { mongo: false, firestore: false, authRequired: false, mode: 'local' };
   }
   try {
-    const { ok, data } = await fetchJsonWithTimeout(`${API_BASE}/api/health`, {}, 1200);
-    if (!ok || !data || !data.mongo) {
-      return { mongo: false, mode: 'local' };
+    const { ok, data } = await fetchJsonWithTimeout(`${API_BASE}/api/health`, {}, 2000);
+    if (!ok || !data || (!data.mongo && !data.firestore)) {
+      return { mongo: false, firestore: false, authRequired: Boolean(data?.authRequired), mode: 'local' };
     }
     return {
-      mongo: true,
-      mode: 'mongo',
+      mongo: Boolean(data.mongo),
+      firestore: Boolean(data.firestore),
+      authRequired: Boolean(data.authRequired),
+      mode: data.firestore ? 'firestore' : 'mongo',
       dbName: data.dbName || undefined,
     };
   } catch {
-    return { mongo: false, mode: 'local' };
+    return { mongo: false, firestore: false, authRequired: false, mode: 'local' };
+  }
+}
+
+export async function fetchProfile() {
+  if (API_BASE === null) return null;
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(`${API_BASE}/api/profile`, {}, 2500);
+    return ok && data?.profile ? data.profile : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveProfile(patch = {}) {
+  if (API_BASE === null) return null;
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(
+      `${API_BASE}/api/profile`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      },
+      2500
+    );
+    return ok && data?.profile ? data.profile : null;
+  } catch {
+    return null;
   }
 }
 

@@ -34,6 +34,7 @@
 
           <div class="titlebar-right">
             <span id="db-status-pill" class="db-pill is-local" title="Guardado en localStorage">Local</span>
+            <button type="button" id="btn-auth-open" class="mac-btn mac-btn-toolbar hidden">Acceder</button>
             <div class="segmented" role="group" aria-label="Moneda">
               <button type="button" class="seg-btn active" data-currency="eur">€</button>
               <button type="button" class="seg-btn" data-currency="usd">$</button>
@@ -1099,6 +1100,49 @@
           <button type="submit" id="btn-confirm-save" class="mac-btn mac-btn-primary">Guardar en la Crónica</button>
         </div>
       </form>
+    </dialog>
+
+    <!-- Auth Login Dialog -->
+    <dialog id="auth-dialog" class="save-dialog auth-dialog">
+      <div class="dialog-inner">
+        <div class="dialog-head">
+          <strong id="auth-dialog-title">Iniciar sesión</strong>
+          <button type="button" id="auth-dialog-close" class="mac-btn mac-btn-secondary mac-btn-sm">Cerrar</button>
+        </div>
+
+        <div id="auth-signed-in-panel" class="auth-panel hidden">
+          <p class="auth-user-line">Sesión iniciada como <strong id="auth-user-label"></strong></p>
+          <p class="field-hint">Tus torneos y futuras preferencias de estilo se guardan en tu cuenta de Firestore.</p>
+          <div class="dialog-foot">
+            <button type="button" id="btn-auth-logout" class="mac-btn mac-btn-secondary">Cerrar sesión</button>
+          </div>
+        </div>
+
+        <div id="auth-signed-out-panel" class="auth-panel">
+          <button type="button" id="btn-auth-google" class="mac-btn mac-btn-primary auth-google-btn">Continuar con Google</button>
+          <div class="auth-divider"><span>o con email</span></div>
+
+          <form id="auth-email-form" class="auth-form">
+            <div class="field-stack hidden" id="auth-name-group">
+              <label for="auth-name">Nombre visible</label>
+              <input id="auth-name" class="mac-input" type="text" maxlength="80" placeholder="Tu nombre o tienda" />
+            </div>
+            <div class="field-stack">
+              <label for="auth-email">Email</label>
+              <input id="auth-email" class="mac-input" type="email" required placeholder="tu@email.com" />
+            </div>
+            <div class="field-stack">
+              <label for="auth-password">Contraseña</label>
+              <input id="auth-password" class="mac-input" type="password" required minlength="6" placeholder="Mínimo 6 caracteres" />
+            </div>
+            <p id="auth-error" class="auth-error hidden" role="alert"></p>
+            <div class="auth-actions">
+              <button type="submit" id="btn-auth-submit" class="mac-btn mac-btn-primary">Entrar</button>
+              <button type="button" id="btn-auth-toggle-mode" class="mac-btn mac-btn-secondary">Crear cuenta</button>
+            </div>
+          </form>
+        </div>
+      </div>
     </dialog>
 
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>

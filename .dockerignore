@@ -1,0 +1,12 @@
+node_modules
+.git
+.github
+dist
+macos
+scripts
+test
+docs
+*.md
+.DS_Store
+.env
+.env.*

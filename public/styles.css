@@ -1609,3 +1609,61 @@ textarea.mac-input {
   .image-dialog, .save-dialog, .version-dialog { padding: 12px 14px; width: calc(100% - 20px); }
   .toast { left: 10px; right: 10px; bottom: 10px; text-align: center; }
 }
+
+/* Auth Dialog */
+.auth-dialog {
+  max-width: 400px;
+}
+
+.auth-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+
+.auth-google-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  opacity: 0.72;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.25;
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.auth-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  margin-top: 4px;
+}
+
+.auth-error {
+  margin: 0;
+  font-size: 12px;
+  color: #f87171;
+}
+
+.auth-user-line {
+  margin: 0;
+  font-size: 14px;
+}
