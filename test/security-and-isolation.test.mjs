@@ -320,8 +320,8 @@ describe('Security, Auth & Strict Per-User Isolation', () => {
     assert.ok(pctRes.actualRevenue >= 108);
   });
 
-  it('7) Strips dev/connection UI strings from frontend files', () => {
-    const files = ['public/index.html', 'public/app.js', 'public/auth.js'];
+  it('7) Strips dev/connection UI strings and fantasy RPG copy from frontend files', () => {
+    const files = ['public/index.html', 'public/app.js', 'public/auth.js', 'public/styles.css'];
     const banned = [
       'db-status-pill',
       'insights-source-pill',
@@ -333,6 +333,16 @@ describe('Security, Auth & Strict Per-User Isolation', () => {
       'Catálogo offline de respaldo',
       'Bote ejemplo',
       'Authorized domains',
+      'Grimorio',
+      'Códice',
+      'Tributo y Regla',
+      'Arcas y Gastos',
+      'Balance del Botín',
+      'Forja de Premios',
+      'Botín por Tramos',
+      'Oráculo',
+      'línea dorada',
+      'Cinzel',
     ];
     for (const file of files) {
       const content = fs.readFileSync(file, 'utf8');
@@ -340,7 +350,7 @@ describe('Security, Auth & Strict Per-User Isolation', () => {
         assert.equal(
           content.includes(needle),
           false,
-          `Found banned non-production UI string "${needle}" in ${file}`
+          `Found banned non-production/fantasy string "${needle}" in ${file}`
         );
       }
     }

@@ -3,22 +3,28 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Grimorio Commander · Calculadora de Torneos</title>
+    <title>Commander Calc · Gestión y Rentabilidad de Torneos</title>
     <link rel="icon" href="./icon.png" />
     <link rel="apple-touch-icon" href="./icon.png" />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
     <div class="realm-stage">
-      <div class="codex-frame" role="application" aria-label="Grimorio Commander">
-        <!-- RPG Ledger Topbar -->
+      <div class="codex-frame" role="application" aria-label="Commander Calc">
+        <!-- Top Navigation Bar -->
         <header class="titlebar">
           <div class="titlebar-left">
             <div class="guild-crest">
-              <img class="app-icon" src="./icon.png" alt="" aria-hidden="true" />
+              <div class="brand-mark" aria-hidden="true">
+                <svg viewBox="0 0 20 20" fill="none" width="18" height="18">
+                  <rect x="3" y="10" width="3.5" height="7" rx="1" fill="currentColor" opacity="0.7" />
+                  <rect x="8.25" y="6" width="3.5" height="11" rx="1" fill="currentColor" opacity="0.9" />
+                  <rect x="13.5" y="3" width="3.5" height="14" rx="1" fill="currentColor" />
+                </svg>
+              </div>
               <div class="guild-title">
-                <h1>Grimorio Commander</h1>
-                <span class="guild-sub">Códice de Premios · Mesas de 4</span>
+                <h1>Commander Calc</h1>
+                <span class="guild-sub">Gestión de torneos y premios</span>
               </div>
             </div>
           </div>
@@ -27,15 +33,15 @@
             <!-- Guest Navigation -->
             <nav id="nav-guest" class="segmented nav-segmented" role="tablist" aria-label="Navegación principal">
               <button type="button" class="seg-btn active" data-view="landing" role="tab" aria-selected="true">Inicio</button>
-              <button type="button" class="seg-btn" data-view="designer" role="tab" aria-selected="false">Calculadora en Crédito</button>
+              <button type="button" class="seg-btn" data-view="designer" role="tab" aria-selected="false">Calculadora</button>
               <button type="button" class="seg-btn" data-view="tutorial" role="tab" aria-selected="false">Tutorial</button>
             </nav>
 
             <!-- Authenticated Workspace Navigation -->
             <nav id="nav-workspace" class="segmented nav-segmented hidden" role="tablist" aria-label="Espacio de trabajo">
-              <button type="button" class="seg-btn active" data-module="tournaments" role="tab" aria-selected="true">Premios y Torneos</button>
-              <button type="button" class="seg-btn" data-view="stock-beta" role="tab" aria-selected="false">Gestión de Stock <span class="beta-pill">Beta</span></button>
-              <button type="button" class="seg-btn" data-view="zone-beta" role="tab" aria-selected="false">Inspector de Zona <span class="beta-pill">Beta</span></button>
+              <button type="button" class="seg-btn active" data-module="tournaments" role="tab" aria-selected="true">Torneos y premios</button>
+              <button type="button" class="seg-btn" data-view="stock-beta" role="tab" aria-selected="false">Inventario <span class="beta-pill">Beta</span></button>
+              <button type="button" class="seg-btn" data-view="zone-beta" role="tab" aria-selected="false">Torneos en tu zona <span class="beta-pill">Beta</span></button>
               <button type="button" class="seg-btn" data-view="tutorial" role="tab" aria-selected="false">Tutorial</button>
             </nav>
           </div>
@@ -45,78 +51,78 @@
               <button type="button" class="seg-btn active" data-currency="eur">€</button>
               <button type="button" class="seg-btn" data-currency="usd">$</button>
             </div>
-            <button type="button" id="btn-open-save" class="mac-btn mac-btn-primary hidden">Registrar torneo</button>
+            <button type="button" id="btn-open-save" class="mac-btn mac-btn-primary hidden">Guardar torneo</button>
             <button type="button" id="btn-reset" class="mac-btn mac-btn-toolbar hidden">Reiniciar</button>
             <button type="button" id="btn-auth-open" class="mac-btn mac-btn-primary">Iniciar sesión</button>
           </div>
         </header>
 
-        <!-- Secondary Sub-Navigation for Authenticated "Premios y Torneos" module -->
-        <div id="subnav-tournaments" class="workspace-subnav hidden" role="tablist" aria-label="Herramientas de Premios y Torneos">
+        <!-- Secondary Sub-Navigation for Authenticated "Torneos y premios" module -->
+        <div id="subnav-tournaments" class="workspace-subnav hidden" role="tablist" aria-label="Herramientas de torneos">
           <div class="subnav-tabs">
-            <button type="button" class="subnav-tab active" data-view="designer" role="tab" aria-selected="true">Mesa de Diseño</button>
+            <button type="button" class="subnav-tab active" data-view="designer" role="tab" aria-selected="true">Calculadora</button>
             <button type="button" class="subnav-tab" data-view="cedh" role="tab" aria-selected="false">Simulador cEDH</button>
-            <button type="button" class="subnav-tab" data-view="history" role="tab" aria-selected="false">Crónica <span class="count-pill" id="history-count">0</span></button>
-            <button type="button" class="subnav-tab" data-view="insights" role="tab" aria-selected="false">Oráculo</button>
+            <button type="button" class="subnav-tab" data-view="history" role="tab" aria-selected="false">Historial <span class="count-pill" id="history-count">0</span></button>
+            <button type="button" class="subnav-tab" data-view="insights" role="tab" aria-selected="false">Analítica</button>
           </div>
-          <span class="subnav-hint">Tus datos y plantillas son privados y exclusivos de tu cuenta</span>
+          <span class="subnav-hint">Espacio privado sincronizado en tu cuenta</span>
         </div>
 
         <!-- View 0: Guest Landing Page -->
-        <section id="view-landing" class="page-view landing-view" aria-label="Bienvenido a Grimorio Commander">
+        <section id="view-landing" class="page-view landing-view" aria-label="Bienvenido a Commander Calc">
           <div class="landing-hero surface-card">
-            <div class="landing-hero-badge">Magic: The Gathering · Commander</div>
-            <h2 class="landing-title">Diseña torneos rentables con precisión de códice</h2>
+            <div class="landing-hero-badge">Herramienta para tiendas y organizadores</div>
+            <h2 class="landing-title">Planifica torneos rentables y claros en minutos</h2>
             <p class="landing-subtitle">
-              Calcula entradas, márgenes reales de tienda y premios en crédito en segundos. Regístrate gratis para desbloquear selección de cartas con Scryfall, listas de staples Commander/cEDH, tramos de asistencia y tu historial privado por cuenta.
+              Calcula la entrada ideal, el coste real de los premios y el punto de equilibrio antes de anunciar tu evento. Todo organizado en un único panel fácil de entender.
             </p>
             <div class="landing-ctas">
-              <button type="button" class="mac-btn mac-btn-primary landing-cta-btn" data-landing-go="designer">Probar Calculadora en Crédito</button>
+              <button type="button" class="mac-btn mac-btn-primary landing-cta-btn" data-landing-go="designer">Abrir calculadora</button>
               <button type="button" class="mac-btn mac-btn-secondary landing-cta-btn" data-landing-auth="register">Crear cuenta gratis</button>
-              <button type="button" class="mac-btn mac-btn-toolbar landing-cta-btn" data-landing-go="tutorial">Ver tutorial paso a paso</button>
+              <button type="button" class="mac-btn mac-btn-toolbar landing-cta-btn" data-landing-go="tutorial">Cómo funciona</button>
             </div>
           </div>
 
           <div class="landing-grid">
             <article class="surface-card landing-tier-card">
               <div class="landing-tier-head">
-                <span class="badge badge-pos">Abierto sin registro</span>
-                <h3>Calculadora en Crédito</h3>
+                <span class="badge badge-pos">Sin registro</span>
+                <h3>Calculadora de crédito</h3>
               </div>
               <p class="landing-tier-desc">Ideal para comprobar al instante la viabilidad de un torneo usando vales de tienda.</p>
               <ul class="landing-feature-list">
-                <li>Modos <strong>Margen fijo (€)</strong> y <strong>% Margen</strong> sobre costes reales</li>
+                <li>Modos <strong>Beneficio fijo (€)</strong> y <strong>% Margen</strong> sobre costes reales</li>
                 <li>Reparto automático en <strong>crédito de tienda</strong> (Top 3, Top 4, Top 8, mitad superior o personalizado)</li>
-                <li>Diferencia entre PVP percibido y coste real según margen de tienda</li>
-                <li>Gráficas interactivas de <strong>punto de equilibrio</strong> y retorno por puesto</li>
+                <li>Diferencia clara entre PVP percibido y coste real según margen</li>
+                <li>Gráficas interactivas de <strong>punto de equilibrio</strong> y retorno por jugador</li>
               </ul>
             </article>
 
             <article class="surface-card landing-tier-card landing-tier-featured">
               <div class="landing-tier-head">
                 <span class="badge badge-scryfall">Cuenta gratuita</span>
-                <h3>Forja Completa y Cuenta Privada</h3>
+                <h3>Planificador completo</h3>
               </div>
-              <p class="landing-tier-desc">Regístrate con Google o email para desbloquear todo el taller de premios con tus datos aislados por usuario.</p>
+              <p class="landing-tier-desc">Regístrate con Google o email para desbloquear todas las herramientas con tus datos aislados por usuario.</p>
               <ul class="landing-feature-list">
                 <li>Modo <strong>Entrada fija</strong> con entrada invariante al añadir tramos</li>
-                <li><strong>Selección de cartas con Scryfall</strong>, ediciones, acabados y estados</li>
-                <li>Listas recomendadas de <strong>Staples Commander y cEDH</strong> (+20% RL/≤2003)</li>
-                <li><strong>Botín por tramos</strong> (+24, +32, +48), sellado y sorteos de stock parado</li>
-                <li><strong>Simulador cEDH</strong>, <strong>Crónica</strong> y <strong>Oráculo</strong> privados en la nube</li>
+                <li>Buscador de cartas con precios actuales de mercado, ediciones y estados</li>
+                <li>Propuestas automáticas Commander y cEDH (+20% RL/≤2003)</li>
+                <li><strong>Tramos por asistencia</strong> (+24, +32, +48), sellado y sorteos de stock parado</li>
+                <li><strong>Simulador cEDH</strong>, <strong>Historial</strong> y <strong>Analítica</strong> privados en tu cuenta</li>
               </ul>
             </article>
 
             <article class="surface-card landing-tier-card">
               <div class="landing-tier-head">
-                <span class="badge badge-neutral">Próximamente · Beta / Pro</span>
-                <h3>Suite para Tiendas</h3>
+                <span class="badge badge-neutral">Próximamente · Beta</span>
+                <h3>Gestión conectada para tiendas</h3>
               </div>
-              <p class="landing-tier-desc">Nuevos módulos bajo construcción para coordinar y rentabilizar tu comunidad local.</p>
+              <p class="landing-tier-desc">Nuevos módulos en preparación para coordinar y rentabilizar tu comunidad local.</p>
               <ul class="landing-feature-list">
-                <li><strong>Gestión de Stock (Beta):</strong> inventario de singles y sellado con detección de stock parado</li>
-                <li><strong>Plan Pro (futuro):</strong> vincula tu stock real directamente a la selección de cartas de premios</li>
-                <li><strong>Inspector de Zona (Beta):</strong> calendario de torneos cercanos (día, hora, entrada)</li>
+                <li><strong>Inventario de cartas (Beta):</strong> control de singles y sellado con detección de stock parado</li>
+                <li><strong>Plan Pro (futuro):</strong> conecta tu stock real directamente al selector de premios</li>
+                <li><strong>Torneos en tu zona (Beta):</strong> calendario cercano con día, hora y entrada</li>
                 <li><strong>Chat entre tiendas:</strong> coordina horarios locales sin pisaros jugadores</li>
               </ul>
             </article>
@@ -126,12 +132,12 @@
         <!-- View 1: Commander Table Designer (Guest Credit Mode / Full Auth Mode) -->
         <div id="view-designer" class="window-body hidden">
           <!-- Left Ledger Column -->
-          <aside class="sidebar" aria-label="Parámetros del torneo Commander">
+          <aside class="sidebar" aria-label="Parámetros del torneo">
             <div class="sidebar-section">
-              <h2 class="section-heading">Convocatoria Base</h2>
+              <h2 class="section-heading">Asistencia</h2>
               <div class="inset-group">
                 <div class="inset-row">
-                  <label for="input-players">Jugadores base</label>
+                  <label for="input-players">Jugadores previstos</label>
                   <input id="input-players" class="mac-input compact" type="number" min="4" max="1000" step="1" value="16" />
                 </div>
                 <div class="inset-row inset-row-stack">
@@ -153,7 +159,7 @@
             </div>
 
             <div class="sidebar-section">
-              <h2 class="section-heading">Tributo y Regla</h2>
+              <h2 class="section-heading">Modo de cálculo</h2>
               <div class="inset-group">
                 <div class="inset-row inset-row-stack">
                   <div class="segmented full" role="group" aria-label="Modo de cálculo">
@@ -193,10 +199,10 @@
             </div>
 
             <div class="sidebar-section">
-              <h2 class="section-heading">Arcas y Gastos</h2>
+              <h2 class="section-heading">Gastos y presupuesto</h2>
               <div class="inset-group">
                 <div class="inset-row">
-                  <label for="input-extra-costs">Costes extra (<span class="cur-symbol">€</span>)</label>
+                  <label for="input-extra-costs">Gastos fijos (<span class="cur-symbol">€</span>)</label>
                   <input id="input-extra-costs" class="mac-input compact" type="number" min="0" step="0.5" value="0" />
                 </div>
                 <div class="inset-row">
@@ -218,11 +224,11 @@
             </div>
 
             <div class="sidebar-section">
-              <h2 class="section-heading">Balance del Botín</h2>
+              <h2 class="section-heading">Desglose económico</h2>
               <div class="inset-group">
                 <div class="inset-row inset-row-stack">
                   <div class="breakdown-head">
-                    <span>Coste activo</span>
+                    <span>Coste total</span>
                     <strong id="breakdown-cost-label">0,00 €</strong>
                   </div>
                   <div class="bar-track" aria-hidden="true">
@@ -290,8 +296,8 @@
             <section class="surface-card example-lists-section" id="staple-lists-card" aria-label="Listas de premios recomendadas con staples de Commander">
               <div class="card-head">
                 <div>
-                  <h2>Listas de Premios · Staples Commander</h2>
-                  <span class="field-hint">Calculadas con precio publicado Scryfall. Cartas antiguas (≤2003) o Reserved List añaden <strong>+20%</strong>.</span>
+                  <h2>Propuestas automáticas de cartas</h2>
+                  <span class="field-hint">Precios de mercado actualizados. Ediciones antiguas (≤2003) o Reserved List suman un <strong>+20%</strong> de margen de seguridad.</span>
                 </div>
                 <div class="example-toolbar">
                   <div class="segmented" role="group" aria-label="Porcentaje de recaudación para premios">
@@ -321,7 +327,7 @@
             <section class="surface-card" id="voucher-sim-card" aria-label="Calculadora de premios en crédito de tienda">
               <div class="card-head">
                 <div>
-                  <h2>Calculadora de Premios en Crédito de Tienda</h2>
+                  <h2>Premios en crédito de tienda</h2>
                   <span id="vsim-subtitle" class="field-hint">Reparte el bote en vales y calcula el coste real según tu margen de tienda</span>
                 </div>
               </div>
@@ -405,47 +411,47 @@
             <section class="analytics-grid" aria-label="Análisis de rentabilidad">
               <article class="surface-card">
                 <div class="card-head">
-                  <h2>Punto de Equilibrio</h2>
-                  <span class="field-hint">Arrastra la línea dorada o pulsa en el mapa</span>
+                  <h2>Punto de equilibrio</h2>
+                  <span class="field-hint">Arrastra la línea azul de ingresos o haz clic en un punto para ajustar</span>
                 </div>
                 <div id="breakeven-chart"></div>
               </article>
 
               <article class="surface-card">
                 <div class="card-head">
-                  <h2>Retorno por Puesto</h2>
-                  <span class="field-hint">Valor de mercado percibido</span>
+                  <h2>Retorno percibido por jugador</h2>
+                  <span class="field-hint">Valor de mercado según puesto</span>
                 </div>
                 <div id="payout-chart"></div>
               </article>
             </section>
 
             <!-- Guest Upgrade Callout (Shown only when unauthenticated) -->
-            <section id="guest-upgrade-card" class="surface-card upgrade-cta-card hidden" aria-label="Desbloquea la Forja de Premios completa">
+            <section id="guest-upgrade-card" class="surface-card upgrade-cta-card hidden" aria-label="Desbloquea todas las herramientas">
               <div class="upgrade-cta-body">
                 <div>
-                  <span class="badge badge-scryfall">Funciones con registro gratuito</span>
-                  <h3>¿Quieres seleccionar cartas reales, tramos y guardar tus torneos?</h3>
+                  <span class="badge badge-scryfall">Cuenta gratuita</span>
+                  <h3>Desbloquea premios con cartas, tramos por asistencia e historial</h3>
                   <p class="field-hint">
-                    Sin registro puedes calcular torneos con <strong>Margen Fijo</strong>, <strong>% Margen</strong> y <strong>premios en crédito</strong>. Crea tu cuenta gratis para desbloquear el modo <strong>Entrada fija</strong>, la <strong>Forja de Premios con Scryfall</strong>, las listas de <strong>Staples Commander/cEDH</strong>, los <strong>tramos de asistencia</strong>, el <strong>Simulador cEDH</strong> y tu historial privado en <strong>Crónica</strong> y <strong>Oráculo</strong> (próximamente versión <strong>Pro</strong> vinculada al stock de cartas de tu tienda).
+                    Sin registro puedes calcular torneos con <strong>Beneficio fijo</strong>, <strong>% Margen</strong> y <strong>premios en crédito</strong>. Crea tu cuenta gratis para usar el modo <strong>Entrada fija</strong>, el selector de cartas, las propuestas automáticas Commander/cEDH, los <strong>tramos por asistencia</strong>, el <strong>Simulador cEDH</strong> y tu <strong>Historial</strong> y <strong>Analítica</strong> privados.
                   </p>
                 </div>
                 <div class="upgrade-cta-actions">
                   <button type="button" class="mac-btn mac-btn-primary" data-landing-auth="register">Crear cuenta gratis</button>
-                  <button type="button" class="mac-btn mac-btn-secondary" data-landing-auth="login">Ya tengo cuenta</button>
+                  <button type="button" class="mac-btn mac-btn-secondary" data-landing-auth="login">Iniciar sesión</button>
                 </div>
               </div>
             </section>
 
             <!-- Prize Composer Card -->
-            <section class="surface-card" id="composer-card" aria-label="Añadir premio">
+            <section class="surface-card" id="composer-card" aria-label="Añadir premios">
               <div class="card-head">
-                <h2>Forja de Premios</h2>
+                <h2>Añadir premios</h2>
                 <div class="segmented" role="group" aria-label="Tipo de premio">
-                  <button type="button" class="seg-btn active" data-add-tab="card">Carta</button>
+                  <button type="button" class="seg-btn active" data-add-tab="card">Buscar carta</button>
                   <button type="button" class="seg-btn" data-add-tab="staples">Staples Commander</button>
-                  <button type="button" class="seg-btn" data-add-tab="voucher">Vales y Sellado</button>
-                  <button type="button" class="seg-btn" data-add-tab="raffle">Sorteo / Stock</button>
+                  <button type="button" class="seg-btn" data-add-tab="voucher">Vales y sellado</button>
+                  <button type="button" class="seg-btn" data-add-tab="raffle">Sorteo y stock</button>
                 </div>
               </div>
 
@@ -746,10 +752,10 @@
             </section>
 
             <!-- Separate Prize Panels by Attendance Tier -->
-            <section id="prize-panels-section" class="prize-panels-section" aria-label="Botín por asistencia">
+            <section id="prize-panels-section" class="prize-panels-section" aria-label="Premios por tramos">
               <div class="section-bar">
                 <div class="section-bar-left">
-                  <h2>Botín por Tramos <span class="count-pill" id="prize-count">0</span></h2>
+                  <h2>Premios por tramos <span class="count-pill" id="prize-count">0</span></h2>
                   <span class="warning-text" id="missing-price-warning"></span>
                 </div>
                 <div class="tier-create-bar" aria-label="Crear nuevo tramo de asistencia">
@@ -786,7 +792,7 @@
                 <h2>Simulador cEDH</h2>
                 <span class="field-hint">Premio fijo por mesa ganada y el resto repartido según clasificación final</span>
               </div>
-              <button type="button" id="btn-cedh-import" class="mac-btn mac-btn-secondary mac-btn-sm">Traer datos de la Mesa</button>
+              <button type="button" id="btn-cedh-import" class="mac-btn mac-btn-secondary mac-btn-sm">Importar de la calculadora</button>
             </div>
 
             <div class="cedh-controls">
@@ -916,7 +922,7 @@
         </section>
 
         <!-- View 3: History (Commander-only events) -->
-        <section id="view-history" class="page-view hidden" aria-label="Crónica de torneos Commander">
+        <section id="view-history" class="page-view hidden" aria-label="Historial de torneos">
           <div class="surface-card">
             <div class="filter-bar">
               <div class="filter-group">
@@ -939,8 +945,8 @@
             </div>
 
             <div id="history-empty" class="empty-state hidden">
-              <p>La crónica de tu cuenta está vacía</p>
-              <span>Aún no has registrado ningún torneo en tu cuenta. Diseña uno en Mesa de Diseño y pulsa «Registrar torneo».</span>
+              <p>Todavía no has guardado ningún torneo</p>
+              <span>Configura un evento en la Calculadora y pulsa «Guardar torneo» para consultar aquí tu historial.</span>
             </div>
 
             <div id="history-table-wrap" class="table-wrap hidden">
@@ -963,7 +969,7 @@
         </section>
 
         <!-- View 4: Insights (Commander-only analytics) -->
-        <section id="view-insights" class="page-view hidden" aria-label="Oráculo y evolución temporal Commander">
+        <section id="view-insights" class="page-view hidden" aria-label="Analítica y evolución temporal">
           <div class="surface-card">
             <div class="filter-bar">
               <div class="filter-group">
@@ -984,8 +990,8 @@
           </div>
 
           <div id="insights-empty" class="surface-card empty-state hidden">
-            <p>Sin datos propios para analizar en esta moneda o rango</p>
-            <span>Registra tus torneos reales desde Mesa de Diseño para desbloquear métricas y consejos en tu Oráculo privado.</span>
+            <p>Aún no hay datos para mostrar analíticas</p>
+            <span>Guarda tus torneos finalizados para ver evolución de ingresos, asistencia media y recomendaciones.</span>
           </div>
 
           <div id="insights-body" class="insights-body hidden">
@@ -1050,21 +1056,21 @@
 
             <article class="surface-card">
               <div class="card-head">
-                <h2>Consejos del Oráculo</h2>
-                <span class="field-hint">Basados en asistencia, equilibrio y mix</span>
+                <h2>Recomendaciones</h2>
+                <span class="field-hint">Basadas en asistencia, equilibrio y mix</span>
               </div>
               <ul id="insights-recommendations" class="recs-list"></ul>
             </article>
           </div>
         </section>
         <!-- View 5 (Beta / Under Construction): Stock Management -->
-        <section id="view-stock-beta" class="page-view hidden" aria-label="Gestión de Stock (Beta en construcción)">
+        <section id="view-stock-beta" class="page-view hidden" aria-label="Inventario de cartas (Beta en desarrollo)">
           <div class="surface-card beta-hero">
             <div class="beta-hero-head">
               <div>
-                <span class="beta-pill beta-pill-lg">Beta · Bajo construcción</span>
-                <h2>Gestión de Stock de Cartas</h2>
-                <p class="field-hint">Este módulo aún está en desarrollo. Aquí centralizarás el inventario de tu tienda para vincularlo directamente con tus torneos Commander.</p>
+                <span class="beta-pill beta-pill-lg">Beta · En desarrollo</span>
+                <h2>Inventario de cartas</h2>
+                <p class="field-hint">Este módulo está en desarrollo. Centralizará el stock de tu tienda para vincularlo directamente con tus torneos.</p>
               </div>
             </div>
           </div>
@@ -1072,30 +1078,30 @@
           <div class="beta-grid">
             <article class="surface-card beta-card">
               <span class="badge badge-neutral">Próximamente</span>
-              <h3>Inventario de Singles y Sellado</h3>
-              <p>Control de unidades, edición, acabado (normal/foil), estado (MT–PO), precio de adquisición y valor actualizado de mercado con Scryfall.</p>
+              <h3>Control de singles y sellado</h3>
+              <p>Gestiona unidades, edición, acabado (normal/foil), estado (MT–PO), coste de adquisición y valor de mercado actualizado.</p>
             </article>
             <article class="surface-card beta-card">
               <span class="badge badge-neutral">Próximamente</span>
-              <h3>Detección de Stock Parado</h3>
-              <p>Identifica automáticamente cartas, tapetes o mazos sin rotación para inyectarlos como sorteos Feel-Good en tus torneos y liberar liquidez.</p>
+              <h3>Detección de stock parado</h3>
+              <p>Identifica cartas, tapetes o mazos sin rotación para destinarlos a sorteos y liberar capital inmovilizado.</p>
             </article>
             <article class="surface-card beta-card">
               <span class="badge badge-scryfall">Futuro Plan Pro</span>
-              <h3>Vinculación con la Forja de Premios</h3>
-              <p>Al registrar un torneo con premios en cartas, el stock disponible se filtrará y descontará automáticamente de tu almacén privado.</p>
+              <h3>Conexión con el selector de premios</h3>
+              <p>Al guardar un torneo con premios en cartas, el stock disponible se filtrará y descontará automáticamente de tu inventario privado.</p>
             </article>
           </div>
         </section>
 
         <!-- View 6 (Beta / Under Construction): Regional Tournament Inspector -->
-        <section id="view-zone-beta" class="page-view hidden" aria-label="Inspector de Torneos en tu Zona (Beta en construcción)">
+        <section id="view-zone-beta" class="page-view hidden" aria-label="Torneos en tu zona (Beta en desarrollo)">
           <div class="surface-card beta-hero">
             <div class="beta-hero-head">
               <div>
-                <span class="beta-pill beta-pill-lg">Beta · Bajo construcción</span>
-                <h2>Inspector de Torneos en tu Zona</h2>
-                <p class="field-hint">Este módulo aún está en desarrollo. Permitirá consultar los torneos cercanos y coordinar calendarios entre tiendas para evitar solapamientos.</p>
+                <span class="beta-pill beta-pill-lg">Beta · En desarrollo</span>
+                <h2>Torneos en tu zona</h2>
+                <p class="field-hint">Este módulo está en desarrollo. Permitirá consultar torneos cercanos y coordinar calendarios entre tiendas para evitar solapamientos.</p>
               </div>
             </div>
           </div>
@@ -1103,31 +1109,31 @@
           <div class="beta-grid">
             <article class="surface-card beta-card">
               <span class="badge badge-neutral">Próximamente</span>
-              <h3>Radar de Torneos Cercanos</h3>
-              <p>Visualiza por provincia o ciudad el día, hora, precio de entrada, formato (Casual / cEDH / Liga) y estructura de premios publicada.</p>
+              <h3>Calendario de eventos cercanos</h3>
+              <p>Consulta por provincia o ciudad el día, hora, precio de entrada, formato y estructura de premios publicada.</p>
             </article>
             <article class="surface-card beta-card">
               <span class="badge badge-neutral">Próximamente</span>
-              <h3>Detector de Solapamientos</h3>
-              <p>Aviso automático antes de confirmar una fecha si otra tienda cercana ya tiene un torneo Commander o cEDH programado a esa misma hora.</p>
+              <h3>Aviso de solapamientos</h3>
+              <p>Alerta antes de confirmar una fecha si otra tienda cercana ya tiene un torneo programado a la misma hora.</p>
             </article>
             <article class="surface-card beta-card">
               <span class="badge badge-pos">Próximamente</span>
-              <h3>Chat entre Tiendas</h3>
-              <p>Canal privado entre tiendas verificadas para acordar días fijos, rotar eventos grandes y no pisarse jugadores en la misma zona.</p>
+              <h3>Chat entre tiendas</h3>
+              <p>Canal privado entre tiendas verificadas para acordar días fijos, rotar eventos grandes y cuidar la asistencia local.</p>
             </article>
           </div>
         </section>
 
         <!-- View 7: Context-Aware Tutorial -->
-        <section id="view-tutorial" class="page-view hidden" aria-label="Tutorial de uso de Grimorio Commander">
+        <section id="view-tutorial" class="page-view hidden" aria-label="Tutorial de uso de Commander Calc">
           <div class="surface-card tutorial-head-card">
             <div class="card-head">
               <div>
-                <h2>Tutorial de Uso</h2>
-                <span id="tutorial-scope-label" class="field-hint">Guía rápida de la Calculadora en Crédito (sin registro)</span>
+                <h2>Tutorial de uso</h2>
+                <span id="tutorial-scope-label" class="field-hint">Guía rápida de la calculadora de crédito (sin registro)</span>
               </div>
-              <button type="button" class="mac-btn mac-btn-secondary mac-btn-sm" data-landing-go="designer">Ir a la Calculadora</button>
+              <button type="button" class="mac-btn mac-btn-secondary mac-btn-sm" data-landing-go="designer">Ir a la calculadora</button>
             </div>
           </div>
 
@@ -1135,23 +1141,23 @@
           <div id="tutorial-guest-section" class="tutorial-grid">
             <article class="surface-card tutorial-step">
               <span class="tutorial-num">1</span>
-              <h3>Configura convocatoria y mesas</h3>
-              <p>En la columna izquierda indica los <strong>Jugadores base</strong> (o usa los presets <code>8</code>, <code>12</code>, <code>16</code>, <code>20</code>, <code>24</code>, <code>32</code>). El códice calcula automáticamente cuántas mesas de 4 se forman.</p>
+              <h3>Configura asistencia y mesas</h3>
+              <p>En la columna izquierda indica los <strong>Jugadores previstos</strong> (o usa los accesos rápidos <code>8</code>, <code>12</code>, <code>16</code>, <code>20</code>, <code>24</code>, <code>32</code>). El sistema calcula cuántas mesas de 4 se forman automáticamente.</p>
             </article>
             <article class="surface-card tutorial-step">
               <span class="tutorial-num">2</span>
-              <h3>Elige Margen Fijo o % Margen</h3>
-              <p>En <strong>Margen fijo (€)</strong> defines cuánto beneficio neto quieres obtener por torneo. En <strong>% Margen</strong> defines un porcentaje sobre el coste total. Añade también <strong>Costes extra</strong> (local, árbitro, fundas) y el <strong>Redondeo</strong> de entrada.</p>
+              <h3>Elige beneficio fijo o % margen</h3>
+              <p>En <strong>Fijo (€)</strong> defines el beneficio neto que quieres obtener por torneo. En <strong>% Margen</strong> defines un porcentaje sobre el coste total. Añade también <strong>Gastos fijos</strong> (local, árbitro, fundas) y el <strong>Redondeo</strong> de entrada.</p>
             </article>
             <article class="surface-card tutorial-step">
               <span class="tutorial-num">3</span>
               <h3>Configura el bote en crédito</h3>
-              <p>En la <strong>Calculadora de Premios en Crédito</strong> define el <strong>Bote crédito PVP</strong>, el <strong>Margen de tienda (%)</strong> y el tipo de reparto (Top 3, Top 4, Top 8, mitad superior o personalizado). Un vale de 40 € con 40% de margen solo te cuesta 24 € reales.</p>
+              <p>En <strong>Premios en crédito de tienda</strong> define el <strong>Bote crédito PVP</strong>, el <strong>Margen de tienda (%)</strong> y el tipo de reparto (Top 3, Top 4, Top 8, mitad superior o personalizado). Un vale de 40 € con 40% de margen solo te cuesta 24 € reales.</p>
             </article>
             <article class="surface-card tutorial-step">
               <span class="tutorial-num">4</span>
               <h3>Revisa equilibrio y retorno</h3>
-              <p>El resumen superior muestra la <strong>entrada recomendada</strong>, el beneficio neto real y el punto de equilibrio. En las gráficas puedes arrastrar la línea dorada para probar otros precios y ver qué retorno percibido obtiene cada puesto frente a su entrada.</p>
+              <p>Las tarjetas superiores muestran la <strong>entrada recomendada</strong>, el beneficio neto real y el punto de equilibrio. En las gráficas puedes arrastrar la línea de ingresos para probar otros precios y ver el retorno percibido por puesto.</p>
             </article>
           </div>
 
@@ -1161,7 +1167,7 @@
               <div>
                 <span class="badge badge-scryfall">Guía completa al registrarte</span>
                 <h3>Desbloquea todas las calculadoras y su tutorial completo</h3>
-                <p class="field-hint">Crea una cuenta gratuita para acceder al modo Entrada fija, selección de cartas con Scryfall, Listas Staples Commander/cEDH, Forja de Premios, Botín por Tramos, Simulador cEDH, Crónica privada y Oráculo.</p>
+                <p class="field-hint">Crea una cuenta gratuita para acceder al modo Entrada fija, búsqueda y selección de cartas, propuestas automáticas Commander/cEDH, premios por tramos, Simulador cEDH, Historial privado y Analítica.</p>
               </div>
               <div class="upgrade-cta-actions">
                 <button type="button" class="mac-btn mac-btn-primary" data-landing-auth="register">Crear cuenta gratis</button>
@@ -1171,32 +1177,32 @@
 
           <!-- Shown ONLY to authenticated users inside Tutorial -->
           <div id="tutorial-auth-section" class="hidden">
-            <h3 class="tutorial-divider-title">Calculadoras avanzadas (con registro)</h3>
+            <h3 class="tutorial-divider-title">Herramientas avanzadas (con cuenta)</h3>
             <div class="tutorial-grid">
               <article class="surface-card tutorial-step">
                 <span class="tutorial-num">5</span>
-                <h3>Modo Entrada Fija y Listas Staples</h3>
-                <p>Fija una entrada concreta (ej. 15 €) y deja que el generador proponga <strong>5 listas recomendadas</strong> (3 Commander + 2 cEDH) al <code>100%</code>, <code>85%</code> o <code>75%</code> de la recaudación, aplicando automáticamente <strong>+20%</strong> a cartas antiguas (≤2003) o <strong>Reserved List</strong>.</p>
+                <h3>Modo Entrada fija y propuestas automáticas</h3>
+                <p>Fija una entrada concreta (ej. 15 €) y deja que el sistema genere <strong>5 propuestas</strong> (3 Commander + 2 cEDH) al <code>100%</code>, <code>85%</code> o <code>75%</code> de la recaudación, aplicando un <strong>+20%</strong> en cartas antiguas (≤2003) o <strong>Reserved List</strong>.</p>
               </article>
               <article class="surface-card tutorial-step">
                 <span class="tutorial-num">6</span>
-                <h3>Forja de Premios y Cartas Scryfall</h3>
-                <p>Busca cualquier carta o navega el catálogo completo de <strong>Staples Commander</strong> (175/página) eligiendo edición, acabado y estado. También puedes añadir <strong>sellado de distribuidor</strong>, <strong>vales</strong> y artículos de <strong>stock parado</strong> para sorteos.</p>
+                <h3>Añadir premios y cartas</h3>
+                <p>Busca cualquier carta o navega el catálogo completo de <strong>Staples Commander</strong> eligiendo edición, acabado y estado. También puedes añadir <strong>sellado de distribuidor</strong>, <strong>vales</strong> y artículos de <strong>stock parado</strong> para sorteos.</p>
               </article>
               <article class="surface-card tutorial-step">
                 <span class="tutorial-num">7</span>
-                <h3>Botín por Tramos de Asistencia</h3>
-                <p>Crea tramos condicionados (<code>+24</code>, <code>+32</code>, <code>+48</code>, <code>+64</code> o <code>N</code>) para escalar los premios según asistencia real. La <strong>entrada permanece invariante</strong> y el panel valida la cobertura incremental entre cada tramo.</p>
+                <h3>Premios por tramos de asistencia</h3>
+                <p>Crea tramos condicionados (<code>+24</code>, <code>+32</code>, <code>+48</code>, <code>+64</code> o <code>N</code>) para escalar los premios según asistencia real. La <strong>entrada permanece fija</strong> y el panel comprueba la cobertura incremental entre cada tramo.</p>
               </article>
               <article class="surface-card tutorial-step">
                 <span class="tutorial-num">8</span>
                 <h3>Simulador cEDH</h3>
-                <p>Calcula torneos competitivos con <strong>premio fijo por mesa ganada</strong> (<em>pod bounty</em>) y bote restante por clasificación final, incluyendo % de empates, margen real de tienda y matriz de ganancia neta por mesas ganadas.</p>
+                <p>Calcula torneos competitivos con <strong>premio fijo por mesa ganada</strong> y bote restante por clasificación final, incluyendo % de empates, margen real de tienda y matriz de ganancia neta.</p>
               </article>
               <article class="surface-card tutorial-step">
                 <span class="tutorial-num">9</span>
-                <h3>Crónica privada y Oráculo</h3>
-                <p>Pulsa <strong>Registrar torneo</strong> para guardar resultados reales en tu cuenta privada (solo visibles para ti). Desde <strong>Crónica</strong> puedes recargar plantillas y en <strong>Oráculo</strong> consultar evolución temporal, mix PVP vs coste y consejos automáticos.</p>
+                <h3>Historial privado y Analítica</h3>
+                <p>Pulsa <strong>Guardar torneo</strong> para registrar resultados reales en tu cuenta privada (solo visibles para ti). Desde <strong>Historial</strong> puedes recargar plantillas y en <strong>Analítica</strong> consultar evolución temporal, mix PVP vs coste y recomendaciones.</p>
               </article>
             </div>
           </div>
@@ -1300,7 +1306,7 @@
     <dialog id="save-tournament-dialog" class="save-dialog">
       <form id="save-tournament-form" class="dialog-inner" method="dialog">
         <div class="dialog-head">
-          <strong>Registrar Torneo Commander</strong>
+          <strong>Guardar torneo</strong>
           <button type="button" id="save-dialog-close" class="mac-btn mac-btn-secondary mac-btn-sm">Cancelar</button>
         </div>
 
@@ -1344,7 +1350,7 @@
         <div id="save-preview-box" class="save-preview-box"></div>
 
         <div class="dialog-foot">
-          <button type="submit" id="btn-confirm-save" class="mac-btn mac-btn-primary">Guardar en la Crónica</button>
+          <button type="submit" id="btn-confirm-save" class="mac-btn mac-btn-primary">Guardar en historial</button>
         </div>
       </form>
     </dialog>

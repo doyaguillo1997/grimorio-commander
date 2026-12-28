@@ -3207,7 +3207,7 @@ els.saveForm.addEventListener('submit', async (e) => {
     els.saveName.value = '';
     els.saveTags.value = '';
     els.saveNotes.value = '';
-    showToast('Torneo registrado en tu Crónica.');
+    showToast('Torneo guardado en tu historial.');
     await refreshHistoryCount();
     if (activeView === 'history') refreshHistoryView();
     if (activeView === 'insights') refreshInsightsView();
@@ -3582,7 +3582,7 @@ els.btnCedhImport.addEventListener('click', () => {
   els.cedhPodPrize.value = cur.entryFee.toFixed(2);
   els.cedhExtra.value = String(cur.extraCosts || 0);
   renderCedhSimulator();
-  showToast('Datos importados de la Mesa.');
+  showToast('Datos importados de la calculadora.');
 });
 
 document.querySelectorAll('[data-quick-tier]').forEach((btn) => {
@@ -3672,7 +3672,7 @@ function updateAuthUI(user) {
   } else {
     authEls.openBtn.textContent = 'Iniciar sesión';
     authEls.openBtn.className = 'mac-btn mac-btn-primary';
-    authEls.openBtn.title = 'Inicia sesión para guardar tus torneos y desbloquear la Forja de Premios';
+    authEls.openBtn.title = 'Inicia sesión para guardar tus torneos y desbloquear todas las herramientas';
     if (authEls.title) authEls.title.textContent = authRegisterMode ? 'Crear cuenta' : 'Iniciar sesión';
     authEls.signedInPanel?.classList.add('hidden');
     authEls.signedOutPanel?.classList.remove('hidden');
