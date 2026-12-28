@@ -490,7 +490,13 @@ export function calcVoucherDistribution(input = {}) {
   const roundingStep = Math.max(0, toNum(input.roundingStep) ?? 1);
   const preset = input.preset || 'top4';
 
-  const poolFaceValue = round2(revenue * (distributePct / 100));
+  const hasDirectPool =
+    input.directPoolFace !== undefined &&
+    input.directPoolFace !== null &&
+    input.directPoolFace !== '';
+  const poolFaceValue = hasDirectPool
+    ? Math.max(0, round2(toNum(input.directPoolFace) ?? 0))
+    : round2(revenue * (distributePct / 100));
   if (players <= 0) {
     return {
       preset,
@@ -615,6 +621,33 @@ export function calcVoucherDistribution(input = {}) {
     playerReturnPct,
     rows,
   };
+}
+
+export function buildCreditPrizeItems(rows = [], storeMarginPct = 40, currency = 'eur') {
+  const safeMargin = Math.min(95, Math.max(0, toNum(storeMarginPct) ?? 40));
+  return rows
+    .filter((row) => row && Number(row.perPlayerFace) > 0)
+    .map((row, idx) => {
+      const mult = getPlaceMultiplier(row.place);
+      const recipients = Math.max(1, Math.floor(toNum(row.recipients) ?? 1));
+      return {
+        id: `credit-${idx}-${row.place}`,
+        kind: 'voucher',
+        fromSimulator: true,
+        name: `Vale tienda (${formatMoney(row.perPlayerFace, currency)})`,
+        setName: '',
+        setCode: '',
+        imageSmall: '',
+        imageUrl: '',
+        finish: 'nonfoil',
+        place: row.place,
+        qty: mult === recipients ? 1 : recipients,
+        minPlayers: 0,
+        faceValue: Number(row.perPlayerFace),
+        storeMarginPct: safeMargin,
+        prices: { eur: null, eur_foil: null, usd: null, usd_foil: null },
+      };
+    });
 }
 
 export const CEDH_TOP_STAPLE_NAMES = [

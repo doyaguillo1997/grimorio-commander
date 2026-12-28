@@ -130,7 +130,7 @@ export function createFirestoreStore({ projectId } = {}) {
 
   async function verifyIdToken(idToken) {
     if (!auth) throw new Error('Auth no inicializado');
-    return auth.verifyIdToken(String(idToken));
+    return auth.verifyIdToken(String(idToken), true);
   }
 
   async function getUserProfile(uid) {
@@ -184,6 +184,7 @@ export function createFirestoreStore({ projectId } = {}) {
     { uid } = {}
   ) {
     if (!isConnected()) throw new Error('Firestore no disponible');
+    if (!uid || typeof uid !== 'string') throw new Error('uid requerido');
     const safeLimit = Number.isFinite(Number(limit))
       ? Math.min(500, Math.max(1, Math.trunc(Number(limit))))
       : 200;
@@ -226,13 +227,15 @@ export function createFirestoreStore({ projectId } = {}) {
 
   async function insertTournament(doc, { uid } = {}) {
     if (!isConnected()) throw new Error('Firestore no disponible');
+    if (!uid || typeof uid !== 'string') throw new Error('uid requerido');
     const payload = {
       ...doc,
-      uid: String(uid),
       createdAt: new Date().toISOString(),
     };
     delete payload._id;
     delete payload.id;
+    delete payload.uid;
+    payload.uid = String(uid);
 
     const ref = await getUserTournamentsRef(uid).add(payload);
     return normalizeDoc(ref.id, payload);
@@ -240,6 +243,7 @@ export function createFirestoreStore({ projectId } = {}) {
 
   async function deleteTournament(id, { uid } = {}) {
     if (!isConnected()) throw new Error('Firestore no disponible');
+    if (!uid || typeof uid !== 'string') throw new Error('uid requerido');
     if (!id) return false;
     const ref = getUserTournamentsRef(uid).doc(String(id));
     const snap = await ref.get();
@@ -249,6 +253,7 @@ export function createFirestoreStore({ projectId } = {}) {
   }
 
   async function aggregateMongoSummary({ currency = 'eur', format, from, to } = {}, { uid } = {}) {
+    if (!uid || typeof uid !== 'string') throw new Error('uid requerido');
     const items = await listTournaments({ currency, format, from, to, limit: 500 }, { uid });
     return computeSummary(items);
   }

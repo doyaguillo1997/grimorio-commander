@@ -10,7 +10,9 @@ const __dirname = path.dirname(__filename);
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const PORT = Number(process.env.PORT) || 4173;
 const HOST = process.env.LISTEN_HOST || '127.0.0.1';
-const MAX_BODY_BYTES = 1024 * 1024;
+const MAX_BODY_BYTES = 64 * 1024;
+const MAX_PRIZES_ITEMS = 100;
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -23,11 +25,73 @@ const MIME = {
   '.ico': 'image/x-icon',
 };
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Accept, Authorization',
-};
+const CSP_VALUE = [
+  "default-src 'self'",
+  "script-src 'self' https://www.gstatic.com https://apis.google.com",
+  "connect-src 'self' https://api.scryfall.com https://cards.scryfall.io https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com",
+  "img-src 'self' data: blob: https://cards.scryfall.io https://*.googleusercontent.com",
+  "style-src 'self' 'unsafe-inline'",
+  'frame-src https://*.firebaseapp.com https://accounts.google.com',
+  "object-src 'none'",
+  "base-uri 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+function buildSecurityHeaders(req, { isApi = false } = {}) {
+  const headers = {
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+    'Content-Security-Policy': CSP_VALUE,
+  };
+  if (
+    req.headers['x-forwarded-proto'] === 'https' ||
+    process.env.NODE_ENV === 'production'
+  ) {
+    headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
+  }
+  if (isApi) {
+    headers['Cache-Control'] = 'no-store';
+  }
+  return headers;
+}
+
+function getAllowedOrigins({ useFirestore }) {
+  const configured = String(process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const origins = new Set(configured);
+  if (!useFirestore) {
+    origins.add('http://127.0.0.1:4173');
+    origins.add('http://localhost:4173');
+    origins.add('app://localhost');
+  }
+  return origins;
+}
+
+function buildCorsHeaders(req, allowedOrigins) {
+  const origin = String(req.headers.origin || '').trim();
+  const headers = {
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Accept, Authorization',
+  };
+  if (!origin) return headers;
+
+  const host = String(req.headers.host || '').trim();
+  const sameOriginHttps = host ? `https://${host}` : '';
+  const sameOriginHttp = host ? `http://${host}` : '';
+  if (
+    allowedOrigins.has(origin) ||
+    (sameOriginHttps && origin === sameOriginHttps) ||
+    (sameOriginHttp && origin === sameOriginHttp)
+  ) {
+    headers['Access-Control-Allow-Origin'] = origin;
+    headers.Vary = 'Origin';
+  }
+  return headers;
+}
 
 function getPublicFirebaseConfig() {
   const apiKey = process.env.FIREBASE_API_KEY || '';
@@ -51,12 +115,55 @@ function extractBearerToken(req) {
   return m ? m[1].trim() : '';
 }
 
-function sendJson(res, status, payload) {
+function getClientIp(req) {
+  const fwd = String(req.headers['x-forwarded-for'] || '').trim();
+  if (fwd) {
+    const parts = fwd.split(',').map((s) => s.trim()).filter(Boolean);
+    if (parts.length > 0) return parts[parts.length - 1];
+  }
+  return String(req.socket?.remoteAddress || 'unknown');
+}
+
+function createRateLimiter({ max = 120, windowMs = 60_000 } = {}) {
+  const buckets = new Map();
+  let lastPrune = Date.now();
+
+  return function check(ip) {
+    const now = Date.now();
+    if (now - lastPrune > windowMs) {
+      for (const [k, v] of buckets.entries()) {
+        if (now >= v.resetAt) buckets.delete(k);
+      }
+      lastPrune = now;
+    }
+
+    let bucket = buckets.get(ip);
+    if (!bucket || now >= bucket.resetAt) {
+      bucket = { count: 0, resetAt: now + windowMs };
+      buckets.set(ip, bucket);
+    }
+    bucket.count += 1;
+    if (bucket.count > max) {
+      const retryAfterSec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+      return { allowed: false, retryAfterSec };
+    }
+    return { allowed: true, retryAfterSec: 0 };
+  };
+}
+
+function sendJson(req, res, status, payload, { corsHeaders = {}, extraHeaders = {} } = {}) {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
-    ...CORS_HEADERS,
+    ...buildSecurityHeaders(req, { isApi: true }),
+    ...corsHeaders,
+    ...extraHeaders,
   });
   res.end(JSON.stringify(payload));
+}
+
+function isJsonContentType(req) {
+  const ct = String(req.headers['content-type'] || '').toLowerCase();
+  return ct.includes('application/json');
 }
 
 function readJsonBody(req) {
@@ -73,7 +180,6 @@ function readJsonBody(req) {
         const err = new Error('Payload demasiado grande');
         err.statusCode = 413;
         reject(err);
-        req.destroy();
         return;
       }
       chunks.push(chunk);
@@ -87,7 +193,14 @@ function readJsonBody(req) {
         return;
       }
       try {
-        resolve(JSON.parse(raw));
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          const err = new Error('El cuerpo JSON debe ser un objeto');
+          err.statusCode = 400;
+          reject(err);
+          return;
+        }
+        resolve(parsed);
       } catch {
         const err = new Error('JSON invalido');
         err.statusCode = 400;
@@ -101,13 +214,73 @@ function readJsonBody(req) {
   });
 }
 
+function sanitizeHttpsUrl(val) {
+  if (typeof val !== 'string') return '';
+  const trimmed = val.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' ? parsed.toString() : '';
+  } catch {
+    return '';
+  }
+}
+
+function sanitizeTournamentPayload(body = {}) {
+  const copy = { ...body };
+  delete copy.uid;
+  delete copy._id;
+  delete copy.id;
+
+  const today = new Date().toISOString().slice(0, 10);
+  const rawDate = String(copy.playedAt || '').slice(0, 10);
+  copy.playedAt = ISO_DATE_RE.test(rawDate) ? rawDate : today;
+  copy.name = String(copy.name || 'Torneo sin nombre').trim().slice(0, 120);
+  copy.notes = String(copy.notes || '').trim().slice(0, 500);
+
+  if (Array.isArray(copy.tags)) {
+    copy.tags = copy.tags
+      .map((t) => String(t).trim().slice(0, 32))
+      .filter(Boolean)
+      .slice(0, 15);
+  } else if (typeof copy.tags === 'string') {
+    copy.tags = copy.tags
+      .split(',')
+      .map((t) => t.trim().slice(0, 32))
+      .filter(Boolean)
+      .slice(0, 15);
+  } else {
+    copy.tags = [];
+  }
+
+  if (copy.config && typeof copy.config === 'object' && Array.isArray(copy.config.prizes)) {
+    copy.config = {
+      ...copy.config,
+      prizes: copy.config.prizes.slice(0, MAX_PRIZES_ITEMS).map((p) => {
+        if (!p || typeof p !== 'object') return p;
+        const cleanPrize = { ...p };
+        if ('imageSmall' in cleanPrize) cleanPrize.imageSmall = sanitizeHttpsUrl(cleanPrize.imageSmall);
+        if ('imageUrl' in cleanPrize) cleanPrize.imageUrl = sanitizeHttpsUrl(cleanPrize.imageUrl);
+        if ('printsSearchUri' in cleanPrize) {
+          cleanPrize.printsSearchUri = sanitizeHttpsUrl(cleanPrize.printsSearchUri);
+        }
+        return cleanPrize;
+      }),
+    };
+  }
+
+  return copy;
+}
+
 function fallbackNormalizeTournament(body = {}) {
   const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
   return {
-    name: String(body.name || 'Torneo sin nombre').trim(),
-    playedAt: String(body.playedAt || new Date().toISOString().slice(0, 10)).slice(0, 10),
-    format: String(body.format || 'modern').trim().toLowerCase(),
-    eventType: String(body.eventType || 'fnm').trim().toLowerCase(),
+    name: String(body.name || 'Torneo sin nombre').trim().slice(0, 120),
+    playedAt: ISO_DATE_RE.test(String(body.playedAt || '').slice(0, 10))
+      ? String(body.playedAt).slice(0, 10)
+      : new Date().toISOString().slice(0, 10),
+    format: String(body.format || 'commander').trim().toLowerCase(),
+    eventType: String(body.eventType || 'weekly').trim().toLowerCase(),
     currency: String(body.currency || 'eur').trim().toLowerCase(),
     players: num(body.players, 0),
     totalRevenue: num(body.totalRevenue, 0),
@@ -115,32 +288,49 @@ function fallbackNormalizeTournament(body = {}) {
     netProfit: num(body.netProfit, 0),
     savings: num(body.savings, 0),
     deadStockCost: num(body.deadStockCost, 0),
-    notes: String(body.notes || '').trim(),
-    tags: Array.isArray(body.tags) ? body.tags.map((t) => String(t).trim()).filter(Boolean) : [],
+    notes: String(body.notes || '').trim().slice(0, 500),
+    tags: Array.isArray(body.tags)
+      ? body.tags.map((t) => String(t).trim().slice(0, 32)).filter(Boolean).slice(0, 15)
+      : [],
   };
 }
 
-function serveStatic(reqPath, res) {
-  const safeRel = path
-    .normalize(reqPath === '/' ? '/index.html' : reqPath)
-    .replace(/^(\.\.(\/|\\|$))+/, '');
-  const filePath = path.join(PUBLIC_DIR, safeRel);
-  if (!filePath.startsWith(PUBLIC_DIR)) {
-    res.writeHead(403);
+function serveStatic(req, reqPath, res) {
+  const rawPath = reqPath === '/' ? '/index.html' : reqPath;
+  const normalized = path.posix.normalize(rawPath);
+  const segments = normalized.split('/').filter(Boolean);
+  if (segments.some((seg) => seg.startsWith('.') || seg === '..')) {
+    res.writeHead(403, {
+      'Content-Type': 'text/plain; charset=utf-8',
+      ...buildSecurityHeaders(req),
+    });
+    res.end('Forbidden');
+    return;
+  }
+
+  const filePath = path.resolve(PUBLIC_DIR, `.${normalized}`);
+  if (filePath !== PUBLIC_DIR && !filePath.startsWith(PUBLIC_DIR + path.sep)) {
+    res.writeHead(403, {
+      'Content-Type': 'text/plain; charset=utf-8',
+      ...buildSecurityHeaders(req),
+    });
     res.end('Forbidden');
     return;
   }
 
   fs.stat(filePath, (err, stat) => {
     if (err || !stat.isFile()) {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.writeHead(404, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        ...buildSecurityHeaders(req),
+      });
       res.end('Not found');
       return;
     }
     const ext = path.extname(filePath).toLowerCase();
     res.writeHead(200, {
       'Content-Type': MIME[ext] || 'application/octet-stream',
-      'X-Content-Type-Options': 'nosniff',
+      ...buildSecurityHeaders(req),
     });
     fs.createReadStream(filePath).pipe(res);
   });
@@ -150,11 +340,20 @@ export async function createAppServer({
   mongoUri,
   dbName,
   backend = process.env.STORE_BACKEND || 'mongo',
+  store: customStore = null,
+  authRequired: customAuthRequired,
+  rateLimitMax = Number(process.env.RATE_LIMIT_MAX) || 120,
+  rateLimitWindowMs = 60_000,
   connectOnCreate = true,
 } = {}) {
-  const useFirestore = String(backend).toLowerCase() === 'firestore';
+  const useFirestore = customStore
+    ? customStore.backend === 'firestore' || Boolean(customAuthRequired)
+    : String(backend).toLowerCase() === 'firestore';
+
   let store;
-  if (useFirestore) {
+  if (customStore) {
+    store = customStore;
+  } else if (useFirestore) {
     const { createFirestoreStore } = await import('./db/firestore.mjs');
     store = createFirestoreStore({
       projectId: process.env.GOOGLE_CLOUD_PROJECT || process.env.FIREBASE_PROJECT_ID,
@@ -162,89 +361,143 @@ export async function createAppServer({
   } else {
     store = createMongoStore({ uri: mongoUri, dbName });
   }
-  const authRequired = useFirestore;
-  if (connectOnCreate) {
+
+  const authRequired =
+    typeof customAuthRequired === 'boolean' ? customAuthRequired : useFirestore;
+  const allowedOrigins = getAllowedOrigins({ useFirestore });
+  const checkRateLimit = createRateLimiter({ max: rateLimitMax, windowMs: rateLimitWindowMs });
+
+  if (connectOnCreate && typeof store.connectMongo === 'function') {
     await store.connectMongo();
   }
 
-  async function requireUser(req, res) {
+  async function requireUser(req, res, corsHeaders) {
     if (!authRequired) return { uid: 'local' };
     const token = extractBearerToken(req);
     if (!token) {
-      sendJson(res, 401, { ok: false, error: 'Inicia sesión para continuar' });
+      sendJson(req, res, 401, { ok: false, error: 'Inicia sesión para continuar' }, { corsHeaders });
       return null;
     }
     try {
       const decoded = await store.verifyIdToken(token);
+      if (!decoded || !decoded.uid) {
+        sendJson(req, res, 401, { ok: false, error: 'Sesión inválida o caducada' }, { corsHeaders });
+        return null;
+      }
       return {
-        uid: decoded.uid,
+        uid: String(decoded.uid),
         email: decoded.email || '',
         displayName: decoded.name || '',
       };
     } catch {
-      sendJson(res, 401, { ok: false, error: 'Sesión inválida o caducada' });
+      sendJson(req, res, 401, { ok: false, error: 'Sesión inválida o caducada' }, { corsHeaders });
       return null;
     }
   }
 
   const server = http.createServer(async (req, res) => {
+    const corsHeaders = buildCorsHeaders(req, allowedOrigins);
     try {
       const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-      const pathname = url.pathname;
+      let pathname;
+      try {
+        pathname = decodeURIComponent(url.pathname);
+      } catch {
+        res.writeHead(400, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          ...buildSecurityHeaders(req),
+        });
+        res.end('Bad request');
+        return;
+      }
 
       if (pathname.startsWith('/api/')) {
         if (req.method === 'OPTIONS') {
-          res.writeHead(204, CORS_HEADERS);
+          res.writeHead(204, {
+            ...buildSecurityHeaders(req, { isApi: true }),
+            ...corsHeaders,
+          });
           res.end();
+          return;
+        }
+
+        const rate = checkRateLimit(getClientIp(req));
+        if (!rate.allowed) {
+          sendJson(
+            req,
+            res,
+            429,
+            { ok: false, error: 'Demasiadas peticiones, inténtalo en un minuto' },
+            { corsHeaders, extraHeaders: { 'Retry-After': String(rate.retryAfterSec) } }
+          );
           return;
         }
 
         if (req.method === 'GET' && pathname === '/api/health') {
           const connected = store.isConnected();
-          sendJson(res, 200, {
-            ok: true,
-            mongo: !useFirestore && connected,
-            firestore: useFirestore && connected,
-            backend: useFirestore ? 'firestore' : 'mongo',
-            authRequired,
-            mode: connected ? (useFirestore ? 'firestore' : 'mongo') : 'static-fallback',
-            dbName: store.getDbName(),
-          });
+          sendJson(
+            req,
+            res,
+            200,
+            {
+              ok: true,
+              mongo: !useFirestore && connected,
+              firestore: useFirestore && connected,
+              backend: useFirestore ? 'firestore' : 'mongo',
+              authRequired,
+              mode: connected ? (useFirestore ? 'firestore' : 'mongo') : 'static-fallback',
+              dbName: store.getDbName(),
+            },
+            { corsHeaders }
+          );
           return;
         }
 
         if (req.method === 'GET' && pathname === '/api/config') {
-          sendJson(res, 200, {
-            ok: true,
-            backend: useFirestore ? 'firestore' : 'mongo',
-            authRequired,
-            firebase: getPublicFirebaseConfig(),
-          });
+          sendJson(
+            req,
+            res,
+            200,
+            {
+              ok: true,
+              backend: useFirestore ? 'firestore' : 'mongo',
+              authRequired,
+              firebase: getPublicFirebaseConfig(),
+            },
+            { corsHeaders }
+          );
           return;
         }
 
         if (pathname === '/api/profile') {
-          if (!useFirestore) {
-            sendJson(res, 404, { ok: false, error: 'Perfil solo disponible con Firestore' });
+          if (!useFirestore && !store.getUserProfile) {
+            sendJson(req, res, 404, { ok: false, error: 'Perfil solo disponible con Firestore' }, { corsHeaders });
             return;
           }
           if (!store.isConnected()) {
-            sendJson(res, 503, { ok: false, error: 'Firestore no disponible' });
+            sendJson(req, res, 503, { ok: false, error: 'Firestore no disponible' }, { corsHeaders });
             return;
           }
-          const user = await requireUser(req, res);
+          const user = await requireUser(req, res, corsHeaders);
           if (!user) return;
           if (req.method === 'GET') {
             const profile = await store.getUserProfile(user.uid);
-            sendJson(res, 200, { ok: true, profile });
+            sendJson(req, res, 200, { ok: true, profile }, { corsHeaders });
             return;
           }
           if (req.method === 'PUT') {
+            if (!isJsonContentType(req)) {
+              sendJson(req, res, 415, { ok: false, error: 'Content-Type debe ser application/json' }, { corsHeaders });
+              return;
+            }
             let body;
             try {
               body = await readJsonBody(req);
             } catch (err) {
-              sendJson(res, err.statusCode || 400, { ok: false, error: err.message });
+              sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, {
+              corsHeaders,
+              extraHeaders: err.statusCode === 413 ? { Connection: 'close' } : {},
+            });
               return;
             }
             const profile = await store.upsertUserProfile(user.uid, {
@@ -252,7 +505,7 @@ export async function createAppServer({
               email: user.email || body.email,
               preferences: body.preferences,
             });
-            sendJson(res, 200, { ok: true, profile });
+            sendJson(req, res, 200, { ok: true, profile }, { corsHeaders });
             return;
           }
         }
@@ -261,10 +514,10 @@ export async function createAppServer({
 
         if (req.method === 'GET' && pathname === '/api/tournaments') {
           if (!store.isConnected()) {
-            sendJson(res, 503, { ok: false, error: unavailableMsg });
+            sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
             return;
           }
-          const user = await requireUser(req, res);
+          const user = await requireUser(req, res, corsHeaders);
           if (!user) return;
           const items = await store.listTournaments(
             {
@@ -278,57 +531,74 @@ export async function createAppServer({
             },
             { uid: user.uid }
           );
-          sendJson(res, 200, { ok: true, source: useFirestore ? 'firestore' : 'mongo', items });
+          sendJson(
+            req,
+            res,
+            200,
+            { ok: true, source: useFirestore ? 'firestore' : 'mongo', items },
+            { corsHeaders }
+          );
           return;
         }
 
         if (req.method === 'POST' && pathname === '/api/tournaments') {
           if (!store.isConnected()) {
-            sendJson(res, 503, { ok: false, error: unavailableMsg });
+            sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
             return;
           }
-          const user = await requireUser(req, res);
+          const user = await requireUser(req, res, corsHeaders);
           if (!user) return;
+          if (!isJsonContentType(req)) {
+            sendJson(req, res, 415, { ok: false, error: 'Content-Type debe ser application/json' }, { corsHeaders });
+            return;
+          }
           let body;
           try {
             body = await readJsonBody(req);
           } catch (err) {
-            sendJson(res, err.statusCode || 400, { ok: false, error: err.message });
+            sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, {
+              corsHeaders,
+              extraHeaders: err.statusCode === 413 ? { Connection: 'close' } : {},
+            });
             return;
           }
+          const cleanBody = sanitizeTournamentPayload(body);
           const record =
             typeof calc.buildTournamentRecord === 'function'
-              ? calc.buildTournamentRecord(body)
-              : fallbackNormalizeTournament(body);
+              ? calc.buildTournamentRecord(cleanBody)
+              : fallbackNormalizeTournament(cleanBody);
+          delete record.uid;
+          delete record._id;
+          delete record.id;
           const item = await store.insertTournament(record, { uid: user.uid });
-          sendJson(res, 201, { ok: true, item });
+          sendJson(req, res, 201, { ok: true, item }, { corsHeaders });
           return;
         }
 
         const deleteMatch = pathname.match(/^\/api\/tournaments\/([^/]+)$/);
         if (req.method === 'DELETE' && deleteMatch) {
           if (!store.isConnected()) {
-            sendJson(res, 503, { ok: false, error: unavailableMsg });
+            sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
             return;
           }
-          const user = await requireUser(req, res);
+          const user = await requireUser(req, res, corsHeaders);
           if (!user) return;
-          const id = decodeURIComponent(deleteMatch[1]);
+          const id = deleteMatch[1];
           const deleted = await store.deleteTournament(id, { uid: user.uid });
           if (!deleted) {
-            sendJson(res, 404, { ok: false, error: 'Torneo no encontrado' });
+            sendJson(req, res, 404, { ok: false, error: 'Torneo no encontrado' }, { corsHeaders });
             return;
           }
-          sendJson(res, 200, { ok: true });
+          sendJson(req, res, 200, { ok: true }, { corsHeaders });
           return;
         }
 
         if (req.method === 'GET' && pathname === '/api/insights') {
           if (!store.isConnected()) {
-            sendJson(res, 503, { ok: false, error: unavailableMsg });
+            sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
             return;
           }
-          const user = await requireUser(req, res);
+          const user = await requireUser(req, res, corsHeaders);
           if (!user) return;
           const currency = url.searchParams.get('currency') || 'eur';
           const format = url.searchParams.get('format') || undefined;
@@ -345,23 +615,27 @@ export async function createAppServer({
               ? calc.calcTemporalInsights(items, currency)
               : null;
 
-          sendJson(res, 200, { ok: true, mongoAggregation, insights });
+          sendJson(req, res, 200, { ok: true, mongoAggregation, insights }, { corsHeaders });
           return;
         }
 
-        sendJson(res, 404, { ok: false, error: 'Endpoint no encontrado' });
+        sendJson(req, res, 404, { ok: false, error: 'Endpoint no encontrado' }, { corsHeaders });
         return;
       }
 
       if (req.method === 'GET') {
-        serveStatic(decodeURIComponent(pathname), res);
+        serveStatic(req, pathname, res);
         return;
       }
 
-      res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.writeHead(405, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        ...buildSecurityHeaders(req),
+      });
       res.end('Method not allowed');
     } catch (err) {
-      sendJson(res, 500, { ok: false, error: err?.message || 'Error interno' });
+      console.error('[server] Unhandled error:', err?.message || err);
+      sendJson(req, res, 500, { ok: false, error: 'Error interno del servidor' }, { corsHeaders });
     }
   });
 
@@ -370,7 +644,9 @@ export async function createAppServer({
       if (!server.listening) return resolve();
       server.close(() => resolve());
     });
-    await store.closeMongo();
+    if (typeof store.closeMongo === 'function') {
+      await store.closeMongo();
+    }
   }
 
   return { server, store, close };

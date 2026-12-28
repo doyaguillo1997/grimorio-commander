@@ -4,14 +4,16 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev
 
-COPY server.mjs ./
-COPY db ./db
-COPY public ./public
+COPY --chown=node:node server.mjs ./
+COPY --chown=node:node db ./db
+COPY --chown=node:node public ./public
 
 ENV NODE_ENV=production
 ENV LISTEN_HOST=0.0.0.0
 ENV PORT=8080
 ENV STORE_BACKEND=firestore
+
+USER node
 
 EXPOSE 8080
 

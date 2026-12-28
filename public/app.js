@@ -1,6 +1,7 @@
 import {
   CEDH_TOP_STAPLE_NAMES,
   buildCommanderExampleLists,
+  buildCreditPrizeItems,
   calcCedhDistribution,
   calcExampleCardCost,
   calcTournament,
@@ -19,13 +20,14 @@ import {
 } from './charts.js';
 import {
   checkBackendHealth,
+  clearLocalSessionCache,
   deleteHistoryItem,
   exportHistoryJson,
   fetchInsightsData,
   fetchPublicConfig,
+  isCloudAuthRequired,
   listHistory,
   saveTournament,
-  seedSampleHistory,
   setAuthTokenProvider,
 } from './storage.js';
 import {
@@ -140,7 +142,9 @@ let searchTimer = null;
 let searchAbort = null;
 let activeAddTab = 'card';
 let activeVsKind = 'voucher';
-let activeView = 'designer';
+let activeView = 'landing';
+let firebaseAuthEnabled = false;
+let guestCreditPoolFace = 120;
 let staplesTimer = null;
 let staplesAbort = null;
 let staplesPage = 1;
@@ -309,7 +313,11 @@ const els = {
   inputNewTier: $('input-new-tier'),
   btnAddTier: $('btn-add-tier'),
 
+  vsimPctGroup: $('vsim-pct-group'),
   vsimPct: $('vsim-pct'),
+  vsimPoolGroup: $('vsim-pool-group'),
+  vsimPoolFace: $('vsim-pool-face'),
+  vsimSubtitle: $('vsim-subtitle'),
   voucherSimCard: $('voucher-sim-card'),
   vsimMargin: $('vsim-margin'),
   vsimPreset: $('vsim-preset'),
@@ -319,12 +327,24 @@ const els = {
   vsimRemainder: $('vsim-remainder'),
   btnApplyVouchers: $('btn-apply-vouchers'),
 
+  navGuest: $('nav-guest'),
+  navWorkspace: $('nav-workspace'),
+  subnavTournaments: $('subnav-tournaments'),
+  guestUpgradeCard: $('guest-upgrade-card'),
+  tutorialScopeLabel: $('tutorial-scope-label'),
+  tutorialGuestCta: $('tutorial-guest-cta'),
+  tutorialAuthSection: $('tutorial-auth-section'),
+
   dbStatusPill: $('db-status-pill'),
   historyCount: $('history-count'),
+  viewLanding: $('view-landing'),
   viewDesigner: $('view-designer'),
   viewCedh: $('view-cedh'),
   viewHistory: $('view-history'),
   viewInsights: $('view-insights'),
+  viewStockBeta: $('view-stock-beta'),
+  viewZoneBeta: $('view-zone-beta'),
+  viewTutorial: $('view-tutorial'),
 
   cedhPlayers: $('cedh-players'),
   cedhEntry: $('cedh-entry'),
@@ -367,10 +387,8 @@ const els = {
   histFrom: $('hist-from'),
   histTo: $('hist-to'),
   histQ: $('hist-q'),
-  btnSeedHistory: $('btn-seed-history'),
   btnExportHistory: $('btn-export-history'),
   historyEmpty: $('history-empty'),
-  btnSeedEmptyHistory: $('btn-seed-empty-history'),
   historyTableWrap: $('history-table-wrap'),
   historyTbody: $('history-tbody'),
 
@@ -380,7 +398,6 @@ const els = {
   insightsSourcePill: $('insights-source-pill'),
   insightsCurrencyWarn: $('insights-currency-warn'),
   insightsEmpty: $('insights-empty'),
-  btnSeedEmptyInsights: $('btn-seed-empty-insights'),
   insightsBody: $('insights-body'),
   insKpiProfit: $('ins-kpi-profit'),
   insKpiProfitMeta: $('ins-kpi-profit-meta'),
@@ -682,6 +699,94 @@ function tierDestLabel(mp = activeTierTarget) {
   return mp > 0 ? `≥${mp} jug.` : 'Base';
 }
 
+function setExampleDestLabel() {
+  if (!els.exampleDestLabel) return;
+  els.exampleDestLabel.textContent = 'Se aplicarán al tramo: ';
+  const strong = document.createElement('strong');
+  strong.textContent = tierDestLabel();
+  els.exampleDestLabel.appendChild(strong);
+}
+
+function isUserAuthenticated() {
+  return Boolean(getCurrentUser()) || !isCloudAuthRequired();
+}
+
+function syncGuestCreditPrizes() {
+  if (isUserAuthenticated()) return;
+  if (state.profitMode === 'entry') {
+    state.profitMode = 'fixed';
+  }
+  const directPoolFace = Math.max(0, parseNumInput(els.vsimPoolFace) ?? guestCreditPoolFace);
+  guestCreditPoolFace = directPoolFace;
+  const storeMarginPct = Math.min(95, Math.max(0, parseNumInput(els.vsimMargin) ?? 40));
+  const preset = els.vsimPreset?.value || 'top4';
+  const roundingStep = parseNumInput(els.vsimRounding) ?? 1;
+  const sim = calcVoucherDistribution({
+    directPoolFace,
+    players: state.players,
+    entryFee: 0,
+    storeMarginPct,
+    extraCosts: state.extraCosts,
+    roundingStep,
+    preset,
+    customShares: preset === 'custom' ? vsimCustomShares : null,
+  });
+  state.prizes = buildCreditPrizeItems(sim.rows, storeMarginPct, state.currency);
+  state.tierTargets = [];
+  activeTierTarget = 0;
+}
+
+function applyAuthModeUI() {
+  const authed = isUserAuthenticated();
+  els.navGuest?.classList.toggle('hidden', authed);
+  els.navWorkspace?.classList.toggle('hidden', !authed);
+  els.dbStatusPill?.classList.toggle('hidden', !authed);
+  els.btnOpenSave?.classList.toggle('hidden', !authed);
+  els.btnApplyVouchers?.classList.toggle('hidden', !authed);
+  els.guestUpgradeCard?.classList.toggle('hidden', authed);
+  els.tutorialGuestCta?.classList.toggle('hidden', authed);
+  els.tutorialAuthSection?.classList.toggle('hidden', !authed);
+
+  if (els.tutorialScopeLabel) {
+    els.tutorialScopeLabel.textContent = authed
+      ? 'Guía completa de todas las calculadoras y herramientas de tu cuenta'
+      : 'Guía rápida de la Calculadora en Crédito (sin registro)';
+  }
+
+  // Hide Entry mode & full Prize Forge in guest mode
+  const entryBtn = document.querySelector('[data-mode="entry"]');
+  if (entryBtn) entryBtn.classList.toggle('hidden', !authed);
+  if (!authed) {
+    if (state.profitMode === 'entry') state.profitMode = 'fixed';
+    els.stapleListsCard?.classList.add('hidden');
+    els.composerCard?.classList.add('hidden');
+    const panelsSection = $('prize-panels-section');
+    panelsSection?.classList.add('hidden');
+    els.profitAdviceBanner?.classList.add('hidden');
+    if (els.vsimSubtitle) {
+      els.vsimSubtitle.textContent =
+        'Modo sin registro: define el bote en crédito PVP y tu margen de tienda (sin selección de cartas ni tramos)';
+    }
+    syncGuestCreditPrizes();
+  } else {
+    els.composerCard?.classList.remove('hidden');
+    const panelsSection = $('prize-panels-section');
+    panelsSection?.classList.remove('hidden');
+    if (els.vsimSubtitle) {
+      els.vsimSubtitle.textContent =
+        'Reparte el bote en vales y calcula el coste real según tu margen de tienda';
+    }
+    ensureExamplePoolsLoaded();
+  }
+
+  const authedOnlyViews = new Set(['cedh', 'history', 'insights', 'stock-beta', 'zone-beta']);
+  if (!authed && authedOnlyViews.has(activeView)) {
+    switchView('landing');
+  } else {
+    switchView(activeView);
+  }
+}
+
 function syncAddButtonLabels() {
   const label = `Añadir a ${tierDestLabel()}`;
   [els.btnAddCard, els.btnAddVoucher, els.btnAddSealed, els.btnAddCustom, els.btnAddRaffle].forEach(
@@ -689,9 +794,7 @@ function syncAddButtonLabels() {
       if (btn) btn.textContent = label;
     }
   );
-  if (els.exampleDestLabel) {
-    els.exampleDestLabel.innerHTML = `Se aplicarán al tramo: <strong>${tierDestLabel()}</strong>`;
-  }
+  setExampleDestLabel();
 }
 
 function pushCardPrize(
@@ -1381,11 +1484,16 @@ function renderProfitAdvice(result) {
 }
 
 function renderVoucherSimulator(result) {
-  const show = state.profitMode === 'entry';
-  els.voucherSimCard.classList.toggle('hidden', !show);
-  if (!show) return;
+  if (!els.voucherSimCard) return;
+  els.voucherSimCard.classList.remove('hidden');
+
+  const isEntryMode = state.profitMode === 'entry';
+  els.vsimPctGroup?.classList.toggle('hidden', !isEntryMode);
+  els.vsimPoolGroup?.classList.toggle('hidden', isEntryMode);
 
   const distributePct = parseNumInput(els.vsimPct) ?? 100;
+  const directPoolFace = Math.max(0, parseNumInput(els.vsimPoolFace) ?? guestCreditPoolFace);
+  guestCreditPoolFace = directPoolFace;
   const storeMarginPct = Math.min(95, Math.max(0, parseNumInput(els.vsimMargin) ?? 40));
   const preset = els.vsimPreset.value || 'top4';
   const roundingStep = parseNumInput(els.vsimRounding) ?? 1;
@@ -1393,9 +1501,13 @@ function renderVoucherSimulator(result) {
   document.querySelectorAll('[data-vsim-pct]').forEach((b) => {
     b.classList.toggle('active', Number(b.dataset.vsimPct) === distributePct);
   });
+  document.querySelectorAll('[data-vsim-pool]').forEach((b) => {
+    b.classList.toggle('active', Number(b.dataset.vsimPool) === directPoolFace);
+  });
 
   const sim = calcVoucherDistribution({
-    revenue: state.players * result.entryFee,
+    revenue: isEntryMode ? state.players * result.entryFee : result.actualRevenue,
+    directPoolFace: isEntryMode ? undefined : directPoolFace,
     players: state.players,
     entryFee: result.entryFee,
     distributePct,
@@ -1560,7 +1672,8 @@ async function ensureExamplePoolsLoaded() {
 }
 
 function renderExampleStapleLists(result) {
-  const show = state.profitMode === 'entry';
+  const authed = isUserAuthenticated();
+  const show = authed && state.profitMode === 'entry';
   els.stapleListsCard.classList.toggle('hidden', !show);
   if (!show) return;
 
@@ -1571,7 +1684,7 @@ function renderExampleStapleLists(result) {
     btn.classList.toggle('active', Number(btn.dataset.examplePct) === exampleBudgetPct);
   });
   els.toggleExampleRl.checked = exampleIncludeRl;
-  els.exampleDestLabel.innerHTML = `Se aplicarán al tramo: <strong>${tierDestLabel()}</strong>`;
+  setExampleDestLabel();
 
   const built = buildCommanderExampleLists({
     cards: getExamplePoolCards(),
@@ -1751,14 +1864,22 @@ function applyExampleList(list) {
 }
 
 function render() {
+  if (!isUserAuthenticated()) {
+    syncGuestCreditPrizes();
+  }
   saveState();
   syncControlsFromState();
   const result = calcTournament(getCalcInput());
   syncTierTargets(result);
   renderSummary(result);
-  renderProfitAdvice(result);
-  renderExampleStapleLists(result);
-  renderPrizePanels(result);
+  if (isUserAuthenticated()) {
+    renderProfitAdvice(result);
+    renderExampleStapleLists(result);
+    renderPrizePanels(result);
+  } else {
+    els.profitAdviceBanner?.classList.add('hidden');
+    els.stapleListsCard?.classList.add('hidden');
+  }
   renderBreakEvenChart(els.breakevenChart, {
     totalCost: result.totalCost,
     prizeTotal: result.prizeTotal,
@@ -2949,17 +3070,42 @@ function renderCedhSimulator() {
 }
 
 function switchView(view) {
+  const authed = isUserAuthenticated();
+  const authedOnlyViews = new Set(['cedh', 'history', 'insights', 'stock-beta', 'zone-beta']);
+  if (!authed && authedOnlyViews.has(view)) {
+    view = 'landing';
+  }
+  if (authed && view === 'landing') {
+    view = 'designer';
+  }
+
   activeView = view;
+  const isTournamentModule = ['designer', 'cedh', 'history', 'insights'].includes(view);
+
   document.querySelectorAll('[data-view]').forEach((btn) => {
     const isActive = btn.dataset.view === view;
     btn.classList.toggle('active', isActive);
     btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
   });
-  els.viewDesigner.classList.toggle('hidden', view !== 'designer');
-  els.viewCedh.classList.toggle('hidden', view !== 'cedh');
-  els.viewHistory.classList.toggle('hidden', view !== 'history');
-  els.viewInsights.classList.toggle('hidden', view !== 'insights');
 
+  document.querySelectorAll('[data-module="tournaments"]').forEach((btn) => {
+    btn.classList.toggle('active', isTournamentModule);
+    btn.setAttribute('aria-selected', isTournamentModule ? 'true' : 'false');
+  });
+
+  els.subnavTournaments?.classList.toggle('hidden', !(authed && isTournamentModule));
+  els.btnReset?.classList.toggle('hidden', view !== 'designer');
+
+  els.viewLanding?.classList.toggle('hidden', view !== 'landing');
+  els.viewDesigner?.classList.toggle('hidden', view !== 'designer');
+  els.viewCedh?.classList.toggle('hidden', view !== 'cedh');
+  els.viewHistory?.classList.toggle('hidden', view !== 'history');
+  els.viewInsights?.classList.toggle('hidden', view !== 'insights');
+  els.viewStockBeta?.classList.toggle('hidden', view !== 'stock-beta');
+  els.viewZoneBeta?.classList.toggle('hidden', view !== 'zone-beta');
+  els.viewTutorial?.classList.toggle('hidden', view !== 'tutorial');
+
+  if (view === 'designer') render();
   if (view === 'cedh') renderCedhSimulator();
   if (view === 'history') refreshHistoryView();
   if (view === 'insights') refreshInsightsView();
@@ -2969,27 +3115,39 @@ document.querySelectorAll('[data-view]').forEach((btn) => {
   btn.addEventListener('click', () => switchView(btn.dataset.view));
 });
 
+document.querySelectorAll('[data-module="tournaments"]').forEach((btn) => {
+  btn.addEventListener('click', () => switchView('designer'));
+});
+
+document.querySelectorAll('[data-landing-go]').forEach((btn) => {
+  btn.addEventListener('click', () => switchView(btn.dataset.landingGo));
+});
+
+document.querySelectorAll('[data-landing-auth]').forEach((btn) => {
+  btn.addEventListener('click', () => openAuthDialog(btn.dataset.landingAuth === 'register'));
+});
+
 async function refreshHealthStatus() {
   const health = await checkBackendHealth();
   if (health.firestore) {
     const user = getCurrentUser();
     if (user) {
-      els.dbStatusPill.textContent = 'Firestore';
+      els.dbStatusPill.textContent = 'Firestore · Privado';
       els.dbStatusPill.className = 'db-pill is-mongo';
-      els.dbStatusPill.title = `Conectado a Firestore (${health.dbName || 'cloud'}) · ${user.email || user.uid}`;
+      els.dbStatusPill.title = `Cuenta privada conectada a Firestore (${health.dbName || 'cloud'}) · ${user.email || user.uid}`;
     } else {
-      els.dbStatusPill.textContent = 'Acceder';
+      els.dbStatusPill.textContent = 'Sin sesión';
       els.dbStatusPill.className = 'db-pill is-local';
-      els.dbStatusPill.title = 'Inicia sesión para guardar tus torneos en Firestore';
+      els.dbStatusPill.title = 'Inicia sesión para guardar tus torneos de forma privada en Firestore';
     }
   } else if (health.mongo) {
     els.dbStatusPill.textContent = 'MongoDB';
     els.dbStatusPill.className = 'db-pill is-mongo';
     els.dbStatusPill.title = `Conectado a MongoDB${health.dbName ? ` (${health.dbName})` : ''}`;
   } else {
-    els.dbStatusPill.textContent = 'Local';
+    els.dbStatusPill.textContent = 'Sin conexión';
     els.dbStatusPill.className = 'db-pill is-local';
-    els.dbStatusPill.title = 'Modo offline: guardado en localStorage';
+    els.dbStatusPill.title = 'Inicia sesión o conecta el servidor para guardar torneos';
   }
 }
 
@@ -3062,15 +3220,25 @@ els.saveForm.addEventListener('submit', async (e) => {
       players: actualPlayers,
     },
   };
-  const saved = await saveTournament(payload);
-  els.saveDialog.close();
-  els.saveName.value = '';
-  els.saveTags.value = '';
-  els.saveNotes.value = '';
-  showToast(saved.source === 'mongo' ? 'Guardado en MongoDB' : 'Guardado en localStorage');
-  await refreshHistoryCount();
-  if (activeView === 'history') refreshHistoryView();
-  if (activeView === 'insights') refreshInsightsView();
+  try {
+    const saved = await saveTournament(payload);
+    els.saveDialog.close();
+    els.saveName.value = '';
+    els.saveTags.value = '';
+    els.saveNotes.value = '';
+    const whereLabel =
+      saved.source === 'firestore'
+        ? 'Guardado en Firestore (privado)'
+        : saved.source === 'mongo'
+          ? 'Guardado en MongoDB'
+          : 'Guardado en localStorage';
+    showToast(whereLabel);
+    await refreshHistoryCount();
+    if (activeView === 'history') refreshHistoryView();
+    if (activeView === 'insights') refreshInsightsView();
+  } catch (err) {
+    showToast(err?.message || 'Inicia sesión para guardar torneos.');
+  }
 });
 
 // --- History View ---
@@ -3235,18 +3403,6 @@ async function refreshHistoryView() {
 });
 els.histQ.addEventListener('input', refreshHistoryView);
 
-async function handleSeedSample() {
-  const count = await seedSampleHistory();
-  showToast(`${count} torneos de ejemplo añadidos`);
-  await refreshHistoryCount();
-  if (activeView === 'history') refreshHistoryView();
-  if (activeView === 'insights') refreshInsightsView();
-}
-
-els.btnSeedHistory.addEventListener('click', handleSeedSample);
-els.btnSeedEmptyHistory.addEventListener('click', handleSeedSample);
-els.btnSeedEmptyInsights.addEventListener('click', handleSeedSample);
-
 els.btnExportHistory.addEventListener('click', () => {
   exportHistoryJson(cachedHistoryItems);
   showToast('Historial exportado a JSON');
@@ -3265,8 +3421,18 @@ async function refreshInsightsView() {
 
   const { source, insights, mongoAggregation } = res;
   els.insightsSourcePill.textContent =
-    source === 'mongo' && mongoAggregation ? 'MongoDB $facet' : source === 'mongo' ? 'MongoDB' : 'Local';
-  els.insightsSourcePill.className = `badge ${source === 'mongo' ? 'badge-pos' : 'badge-neutral'}`;
+    source === 'firestore'
+      ? 'Firestore · Privado'
+      : source === 'mongo' && mongoAggregation
+        ? 'MongoDB $facet'
+        : source === 'mongo'
+          ? 'MongoDB'
+          : source === 'none'
+            ? 'Sin sesión'
+            : 'Local';
+  els.insightsSourcePill.className = `badge ${
+    source === 'firestore' || source === 'mongo' ? 'badge-pos' : 'badge-neutral'
+  }`;
 
   if (insights.excludedOtherCurrency > 0) {
     const otherCur = state.currency === 'eur' ? 'USD' : 'EUR';
@@ -3370,9 +3536,29 @@ document.querySelectorAll('[data-vsim-pct]').forEach((btn) => {
   });
 });
 
-[els.vsimPct, els.vsimMargin, els.vsimPreset, els.vsimRounding].forEach((el) => {
-  el.addEventListener('input', () => renderVoucherSimulator(calcTournament(getCalcInput())));
-  el.addEventListener('change', () => renderVoucherSimulator(calcTournament(getCalcInput())));
+document.querySelectorAll('[data-vsim-pool]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    guestCreditPoolFace = Number(btn.dataset.vsimPool) || 0;
+    if (els.vsimPoolFace) els.vsimPoolFace.value = String(guestCreditPoolFace);
+    if (!isUserAuthenticated()) {
+      render();
+    } else {
+      renderVoucherSimulator(calcTournament(getCalcInput()));
+    }
+  });
+});
+
+[els.vsimPoolFace, els.vsimPct, els.vsimMargin, els.vsimPreset, els.vsimRounding].forEach((el) => {
+  if (!el) return;
+  const handler = () => {
+    if (!isUserAuthenticated()) {
+      render();
+    } else {
+      renderVoucherSimulator(calcTournament(getCalcInput()));
+    }
+  };
+  el.addEventListener('input', handler);
+  el.addEventListener('change', handler);
 });
 
 els.btnApplyVouchers.addEventListener('click', () => {
@@ -3498,20 +3684,33 @@ function showAuthError(msg = '') {
   }
 }
 
+function openAuthDialog(registerMode = false) {
+  if (!firebaseAuthEnabled) {
+    showToast('El inicio de sesión no está configurado en este entorno.');
+    return;
+  }
+  showAuthError('');
+  setAuthFormMode(Boolean(registerMode));
+  updateAuthUI(getCurrentUser());
+  authEls.dialog?.showModal();
+}
+
 function updateAuthUI(user) {
   if (!authEls.openBtn) return;
   if (user) {
     const label = user.displayName || user.email || 'Cuenta';
     const shortLabel = label.length > 18 ? `${label.slice(0, 16)}…` : label;
     authEls.openBtn.textContent = shortLabel;
+    authEls.openBtn.className = 'mac-btn mac-btn-toolbar';
     authEls.openBtn.title = `Sesión iniciada: ${user.email || label}`;
     if (authEls.userLabel) authEls.userLabel.textContent = user.email || label;
     if (authEls.title) authEls.title.textContent = 'Tu cuenta';
     authEls.signedInPanel?.classList.remove('hidden');
     authEls.signedOutPanel?.classList.add('hidden');
   } else {
-    authEls.openBtn.textContent = 'Acceder';
-    authEls.openBtn.title = 'Inicia sesión para guardar tus torneos en Firestore';
+    authEls.openBtn.textContent = 'Iniciar sesión';
+    authEls.openBtn.className = 'mac-btn mac-btn-primary';
+    authEls.openBtn.title = 'Inicia sesión para guardar tus torneos y desbloquear la Forja de Premios';
     if (authEls.title) authEls.title.textContent = authRegisterMode ? 'Crear cuenta' : 'Iniciar sesión';
     authEls.signedInPanel?.classList.add('hidden');
     authEls.signedOutPanel?.classList.remove('hidden');
@@ -3533,26 +3732,50 @@ function setAuthFormMode(isRegister) {
 
 async function setupCloudAuth() {
   const config = await fetchPublicConfig();
-  if (!config || !config.firebase) return;
+  if (!config || !config.firebase) {
+    firebaseAuthEnabled = false;
+    authEls.openBtn?.classList.add('hidden');
+    applyAuthModeUI();
+    await refreshHealthStatus();
+    await refreshHistoryCount();
+    return;
+  }
 
+  firebaseAuthEnabled = true;
   authEls.openBtn?.classList.remove('hidden');
   setAuthTokenProvider(getIdToken);
 
+  let prevUid = null;
   onAuthUserChanged((user) => {
+    const nextUid = user ? user.uid : null;
     updateAuthUI(user);
+
+    if (prevUid && !nextUid) {
+      // Signed out: wipe any cached user records from memory & local storage
+      clearLocalSessionCache();
+      cachedHistoryItems = [];
+      els.historyCount.textContent = '0';
+      state = { ...defaultState(), profitMode: 'fixed' };
+      activeView = 'landing';
+    } else if (!prevUid && nextUid) {
+      if (activeView === 'landing') activeView = 'designer';
+    }
+    prevUid = nextUid;
+
+    applyAuthModeUI();
     refreshHealthStatus();
-    refreshHistoryCount();
-    if (activeView === 'history') refreshHistoryView();
-    if (activeView === 'insights') refreshInsightsView();
+    if (user) {
+      refreshHistoryCount();
+      if (activeView === 'history') refreshHistoryView();
+      if (activeView === 'insights') refreshInsightsView();
+    } else {
+      els.historyCount.textContent = '0';
+    }
   });
 
   await initFirebaseAuth(config.firebase);
 
-  authEls.openBtn?.addEventListener('click', () => {
-    showAuthError('');
-    updateAuthUI(getCurrentUser());
-    authEls.dialog?.showModal();
-  });
+  authEls.openBtn?.addEventListener('click', () => openAuthDialog(false));
 
   authEls.closeBtn?.addEventListener('click', () => authEls.dialog?.close());
 
@@ -3599,11 +3822,8 @@ async function setupCloudAuth() {
 }
 
 // Boot
-render();
-ensureExamplePoolsLoaded();
+applyAuthModeUI();
 updateVoucherLiveHint();
 updateRaffleLiveHint();
 renderSavedCards();
-refreshHealthStatus();
-refreshHistoryCount();
 setupCloudAuth();

@@ -1,0 +1,25 @@
+// ===============================================================
+// Backend-Only Firestore Architecture (Strict Deny-All Client Rules)
+// ===============================================================
+// All Firestore reads and writes in this application are performed
+// exclusively by the trusted Cloud Run backend (server.mjs and
+// db/firestore.mjs) using firebase-admin, which bypasses Firestore
+// Security Rules and enforces per-user scoping after verifying
+// Firebase ID tokens.
+//
+// Managed server-side collections (no direct client access):
+//   - users/{uid} (displayName, email, preferences, updatedAt)
+//   - users/{uid}/tournaments/{tournamentId} (uid, playedAt, createdAt, ...)
+//
+// Client Web SDKs must have zero direct access to Firestore.
+// ===============================================================
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

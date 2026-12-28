@@ -46,13 +46,16 @@ jobs:
 
       - name: Deploy to Cloud Run
         if: steps.check_creds.outputs.enabled == 'true'
+        env:
+          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+          FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
         run: |
           ENV_VARS="STORE_BACKEND=firestore,GOOGLE_CLOUD_PROJECT=${PROJECT_ID}"
-          if [ -n "${{ secrets.FIREBASE_API_KEY }}" ]; then
-            ENV_VARS="${ENV_VARS},FIREBASE_API_KEY=${{ secrets.FIREBASE_API_KEY }}"
+          if [ -n "$FIREBASE_API_KEY" ]; then
+            ENV_VARS="${ENV_VARS},FIREBASE_API_KEY=${FIREBASE_API_KEY}"
           fi
-          if [ -n "${{ secrets.FIREBASE_APP_ID }}" ]; then
-            ENV_VARS="${ENV_VARS},FIREBASE_APP_ID=${{ secrets.FIREBASE_APP_ID }}"
+          if [ -n "$FIREBASE_APP_ID" ]; then
+            ENV_VARS="${ENV_VARS},FIREBASE_APP_ID=${FIREBASE_APP_ID}"
           fi
           gcloud run deploy "${SERVICE}" \
             --source . \
