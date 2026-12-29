@@ -67,7 +67,7 @@ const AUTH_EXTRA_SCENES = [
     id: 'entry-mode',
     title: '5. Entrada fija y propuestas',
     caption:
-      'Con cuenta gratuita desbloqueas el modo Entrada fija y propuestas automáticas de cartas Commander y cEDH.',
+      'Con cuenta gratuita desbloqueas el modo Entrada fija y propuestas automáticas de cartas para Commander, cEDH y formatos 1v1.',
     duration: 8400,
     target: '[data-tut-target="proposals"]',
     calloutPos: 'bottom',
@@ -208,7 +208,7 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
 
   // Auth proposals card
   const propCard = el('div', { className: 'tut-card tut-auth-only', 'data-tut-target': 'proposals' });
-  propCard.appendChild(el('div', { className: 'tut-card-title' }, 'Propuestas automáticas · Commander & cEDH'));
+  propCard.appendChild(el('div', { className: 'tut-card-title' }, 'Propuestas automáticas · Commander, cEDH & 1v1'));
   const propRow = el('div', { className: 'tut-chip-row' });
   const propChip = el('span', { className: 'tut-chip is-active' }, '85% bote');
   propRow.append(

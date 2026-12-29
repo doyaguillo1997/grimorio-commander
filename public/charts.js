@@ -49,6 +49,7 @@ export function renderBreakEvenChart(
     currency = 'eur',
     prizeItems = [],
     tierCutoffs = [],
+    limitedMaterialPerPlayer = 0,
     onSelectPoint = null,
     onPreviewSlope = null,
     onCommitSlope = null,
@@ -58,9 +59,11 @@ export function renderBreakEvenChart(
 
   const hasTiers = Array.isArray(tierCutoffs) && tierCutoffs.length > 0;
   const maxCutoff = hasTiers ? Math.max(...tierCutoffs) : 0;
+  const matPerPlayer = Math.max(0, Number(limitedMaterialPerPlayer) || 0);
+  const hasVariableCost = matPerPlayer > 0;
   const costAt = (n) =>
-    Array.isArray(prizeItems) && prizeItems.length > 0
-      ? calcCostAtPlayers(prizeItems, extraCosts, n)
+    (Array.isArray(prizeItems) && prizeItems.length > 0) || hasVariableCost
+      ? calcCostAtPlayers(prizeItems, extraCosts, n, matPerPlayer)
       : totalCost;
 
   const maxPlayers = Math.min(
@@ -151,20 +154,16 @@ export function renderBreakEvenChart(
   //   - Below dashed cost line C(x) is Cost (Yellow) unless revenue R(x) < C(x), where [R(x), C(x)] is Loss (Red).
   //   - Above dashed cost line C(x) and below revenue line R(x) is Profit (Green).
   const costSegments = [];
-  if (hasTiers) {
-    let segStart = 0;
-    let segCost = costAt(0);
-    for (let n = 1; n <= maxPlayers; n += 1) {
-      const c = costAt(n);
-      if (Math.abs(c - segCost) > 0.005) {
-        costSegments.push({ x0: segStart, x1: n, cost: segCost });
-        segStart = n;
-        segCost = c;
-      }
+  if (hasTiers || hasVariableCost) {
+    let prev = costAt(0);
+    for (let n = 0; n < maxPlayers; n += 1) {
+      const c0 = prev;
+      const c1 = costAt(n + 1);
+      costSegments.push({ x0: n, x1: n + 1, cost0: c0, cost1: c1 });
+      prev = c1;
     }
-    costSegments.push({ x0: segStart, x1: maxPlayers, cost: segCost });
   } else {
-    costSegments.push({ x0: 0, x1: maxPlayers, cost: totalCost });
+    costSegments.push({ x0: 0, x1: maxPlayers, cost0: totalCost, cost1: totalCost });
   }
 
   const areaLayer = el('g', { class: 'chart-shaded-layer' });
@@ -182,13 +181,16 @@ export function renderBreakEvenChart(
       pairs.map(([px, py]) => `${xOf(px).toFixed(1)},${yOf(py).toFixed(1)}`).join(' ');
 
     for (const seg of costSegments) {
-      const { x0, x1, cost } = seg;
+      const { x0, x1, cost0, cost1 } = seg;
       if (x1 <= x0) continue;
+      const slopeC = (cost1 - cost0) / (x1 - x0);
+      const cAt = (x) => cost0 + slopeC * (x - x0);
 
-      // Split segment at crossing where fee * x === cost
+      // Split segment where fee * x === cAt(x)
       const cuts = [x0];
-      if (fee > 0 && cost > 0) {
-        const xCross = cost / fee;
+      const denom = fee - slopeC;
+      if (Math.abs(denom) > 1e-6) {
+        const xCross = (cost0 - slopeC * x0) / denom;
         if (xCross > x0 + 1e-6 && xCross < x1 - 1e-6) cuts.push(xCross);
       }
       cuts.push(x1);
@@ -200,23 +202,24 @@ export function renderBreakEvenChart(
         const rA = fee * a;
         const rB = fee * b;
         const rMid = fee * midX;
+        const cA = cAt(a);
+        const cB = cAt(b);
+        const cMid = cAt(midX);
 
-        if (cost <= 0) {
+        if (cMid <= 0) {
           if (rMid > 0) {
             profitPolys.push(polyStr([[a, 0], [a, rA], [b, rB], [b, 0]]));
           }
         } else if (fee <= 0) {
-          lossPolys.push(polyStr([[a, 0], [a, cost], [b, cost], [b, 0]]));
-        } else if (rMid < cost) {
-          // Loss zone: [0..R] is covered cost (Yellow), [R..C] is loss (Red)
+          lossPolys.push(polyStr([[a, 0], [a, cA], [b, cB], [b, 0]]));
+        } else if (rMid < cMid) {
           if (rA > 0 || rB > 0) {
             costPolys.push(polyStr([[a, 0], [a, rA], [b, rB], [b, 0]]));
           }
-          lossPolys.push(polyStr([[a, rA], [a, cost], [b, cost], [b, rB]]));
+          lossPolys.push(polyStr([[a, rA], [a, cA], [b, cB], [b, rB]]));
         } else {
-          // Profit zone: [0..C] is cost (Yellow), [C..R] is profit (Green)
-          costPolys.push(polyStr([[a, 0], [a, cost], [b, cost], [b, 0]]));
-          profitPolys.push(polyStr([[a, cost], [a, rA], [b, rB], [b, cost]]));
+          costPolys.push(polyStr([[a, 0], [a, cA], [b, cB], [b, 0]]));
+          profitPolys.push(polyStr([[a, cA], [a, rA], [b, rB], [b, cB]]));
         }
       }
     }
@@ -230,36 +233,32 @@ export function renderBreakEvenChart(
   drawShadedRegions(entryFee);
   const yTotal = yOf(totalCost);
 
-  // Total cost line (stepped when tier cutoffs exist)
-  if (hasTiers) {
-    let prevCost = costAt(0);
-    let dCost = `M${xOf(0).toFixed(1)},${yOf(prevCost).toFixed(1)}`;
+  // Total cost line (stepped/sloped when tier cutoffs or limited material costs exist)
+  if (hasTiers || hasVariableCost) {
+    let dCost = `M${xOf(0).toFixed(1)},${yOf(costAt(0)).toFixed(1)}`;
     for (let n = 1; n <= maxPlayers; n += 1) {
-      const c = costAt(n);
-      if (Math.abs(c - prevCost) > 0.005) {
-        dCost += ` L${xOf(n).toFixed(1)},${yOf(prevCost).toFixed(1)} L${xOf(n).toFixed(1)},${yOf(c).toFixed(1)}`;
-        prevCost = c;
-      }
+      dCost += ` L${xOf(n).toFixed(1)},${yOf(costAt(n)).toFixed(1)}`;
     }
-    dCost += ` L${xOf(maxPlayers).toFixed(1)},${yOf(prevCost).toFixed(1)}`;
     svg.appendChild(el('path', { d: dCost, fill: 'none', class: 'chart-line-cost' }));
 
-    for (const c of tierCutoffs) {
-      if (c > 0 && c <= maxPlayers) {
-        const cx = xOf(c);
-        const cy = yOf(costAt(c));
-        svg.appendChild(
-          el('line', {
-            x1: cx,
-            x2: cx,
-            y1: M.top,
-            y2: yZero,
-            class: 'chart-tier-line',
-          })
-        );
-        svg.appendChild(
-          el('text', { x: cx + 3, y: Math.max(M.top + 10, cy - 4), class: 'chart-tier-label' }, `+${c}j`)
-        );
+    if (hasTiers) {
+      for (const c of tierCutoffs) {
+        if (c > 0 && c <= maxPlayers) {
+          const cx = xOf(c);
+          const cy = yOf(costAt(c));
+          svg.appendChild(
+            el('line', {
+              x1: cx,
+              x2: cx,
+              y1: M.top,
+              y2: yZero,
+              class: 'chart-tier-line',
+            })
+          );
+          svg.appendChild(
+            el('text', { x: cx + 3, y: Math.max(M.top + 10, cy - 4), class: 'chart-tier-label' }, `+${c}j`)
+          );
+        }
       }
     }
   } else {
@@ -539,7 +538,18 @@ export function renderBreakEvenChart(
       slopeHandle.setAttribute('cy', String(hy));
       if (currentPlayerDot) currentPlayerDot.setAttribute('cy', String(hy));
 
-      const be = totalCost <= 0 ? 0 : clampedFee > 0 ? Math.ceil(totalCost / clampedFee - 1e-9) : null;
+      const dragBaseCost = hasVariableCost ? Math.max(0, totalCost - matPerPlayer * players) : totalCost;
+      const be = hasVariableCost
+        ? dragBaseCost <= 0 && clampedFee - matPerPlayer >= -1e-9
+          ? 0
+          : clampedFee - matPerPlayer > 1e-9
+            ? Math.ceil(dragBaseCost / (clampedFee - matPerPlayer) - 1e-9)
+            : null
+        : totalCost <= 0
+          ? 0
+          : clampedFee > 0
+            ? Math.ceil(totalCost / clampedFee - 1e-9)
+            : null;
       if (currentBeDot && be !== null && be >= 0 && be <= maxPlayers) {
         currentBeDot.setAttribute('cx', String(xOf(be)));
         currentBeDot.setAttribute('cy', String(yOf(Math.min(yMax, clampedFee * be))));
@@ -556,7 +566,7 @@ export function renderBreakEvenChart(
         }
       }
 
-      const prof = clampedFee * players - totalCost;
+      const prof = clampedFee * players - costAt(players);
       tooltip.textContent = `Entrada ${formatMoney(clampedFee, currency)} · Beneficio ${formatMoney(
         prof,
         currency

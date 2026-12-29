@@ -265,6 +265,21 @@ describe('Security, Auth & Strict Per-User Isolation', () => {
     assert.equal(tooBig.status, 413);
   });
 
+  it('4b) Serves /api/meta-staples for valid 1v1 formats and rejects unsupported ones', async () => {
+    const okRes = await fetch(`${baseUrl}/api/meta-staples?format=modern`);
+    assert.equal(okRes.status, 200);
+    const data = await okRes.json();
+    assert.equal(data.ok, true);
+    assert.equal(data.format, 'modern');
+    assert.ok(Array.isArray(data.items) && data.items.length > 0);
+    assert.equal(typeof data.items[0][0], 'string');
+    assert.equal(typeof data.items[0][1], 'number');
+    assert.equal(typeof data.items[0][2], 'number');
+
+    const badRes = await fetch(`${baseUrl}/api/meta-staples?format=invalid_fmt`);
+    assert.equal(badRes.status, 400);
+  });
+
   it('5) Enforces per-IP rate limiting with 429', async () => {
     let saw429 = false;
     for (let i = 0; i < 30; i += 1) {

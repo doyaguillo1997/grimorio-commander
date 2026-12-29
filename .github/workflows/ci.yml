@@ -12,13 +12,6 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    services:
-      mongodb:
-        image: mongo:7
-        ports:
-          - 27017:27017
-    env:
-      MONGODB_URI: mongodb://127.0.0.1:27017
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -40,6 +33,7 @@ jobs:
           node --check public/storage.js
           node --check public/auth.js
           node --check public/app.js
+          node --check public/meta-staples.mjs
 
       - name: Run tests
         run: npm test

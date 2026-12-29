@@ -1,14 +1,18 @@
 import {
   CEDH_TOP_STAPLE_NAMES,
-  buildCommanderExampleLists,
+  TOURNAMENT_FORMATS,
+  buildFormatExampleLists,
   buildCreditPrizeItems,
   calcCedhDistribution,
   calcExampleCardCost,
+  calcMatchStructure,
   calcPrizeUnitPrice,
+  calcSwiss1v1Distribution,
   calcTournament,
   calcVoucherDistribution,
   copyTierPrizes,
   formatMoney,
+  getFormatMeta,
   getMarketPrice,
   getPlaceMultiplier,
   isOldOrReservedCard,
@@ -21,6 +25,14 @@ import {
   sortCardsBySalt,
 } from './salt-scores.mjs';
 import {
+  MTGTOP8_FORMATS,
+  META_STAPLES_SNAPSHOT,
+  buildMetaStaplesMap,
+  getCardMetaInfo,
+  getTopMetaNames,
+  sortCardsByMeta,
+} from './meta-staples.mjs';
+import {
   renderBreakEvenChart,
   renderFormatRanking,
   renderPayoutChart,
@@ -28,6 +40,7 @@ import {
   renderTimelineChart,
 } from './charts.js';
 import {
+  API_BASE,
   checkBackendHealth,
   clearLocalSessionCache,
   deleteHistoryItem,
@@ -111,6 +124,21 @@ const OFFLINE_COMMANDER_STAPLES = [
   { id: 'off-monolith', name: 'Grim Monolith', setCode: 'ULG', setName: "Urza's Legacy", collectorNumber: '126', releasedAt: '1999-02-15', reserved: true, imageSmall: '', imageNormal: '', prices: { eur: '295.00', usd: '330.00' } },
 ];
 
+const OFFLINE_1V1_STAPLES = [
+  { id: 'off1-bolt', name: 'Lightning Bolt', setCode: 'CLB', setName: "Battle for Baldur's Gate", collectorNumber: '401', releasedAt: '2022-06-10', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '1.50', usd: '2.00' } },
+  { id: 'off1-push', name: 'Fatal Push', setCode: '2XM', setName: 'Double Masters', collectorNumber: '93', releasedAt: '2020-08-07', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '2.50', usd: '3.00' } },
+  { id: 'off1-thought', name: 'Thoughtseize', setCode: '2XM', setName: 'Double Masters', collectorNumber: '109', releasedAt: '2020-08-07', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '14.00', usd: '16.00' } },
+  { id: 'off1-solitude', name: 'Solitude', setCode: 'MH2', setName: 'Modern Horizons 2', collectorNumber: '32', releasedAt: '2021-06-18', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '18.00', usd: '21.00' } },
+  { id: 'off1-ragavan', name: 'Ragavan, Nimble Pilferer', setCode: 'MH2', setName: 'Modern Horizons 2', collectorNumber: '138', releasedAt: '2021-06-18', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '32.00', usd: '36.00' } },
+  { id: 'off1-ring', name: 'The One Ring', setCode: 'LTR', setName: 'Tales of Middle-earth', collectorNumber: '246', releasedAt: '2023-06-23', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '58.00', usd: '65.00' } },
+  { id: 'off1-sheoldred', name: 'Sheoldred, the Apocalypse', setCode: 'DMU', setName: 'Dominaria United', collectorNumber: '107', releasedAt: '2022-09-09', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '64.00', usd: '72.00' } },
+  { id: 'off1-fon', name: 'Force of Negation', setCode: '2X2', setName: 'Double Masters 2022', collectorNumber: '50', releasedAt: '2022-07-08', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '42.00', usd: '48.00' } },
+  { id: 'off1-boseiju', name: 'Boseiju, Who Endures', setCode: 'NEO', setName: 'Kamigawa: Neon Dynasty', collectorNumber: '266', releasedAt: '2022-02-18', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '28.00', usd: '32.00' } },
+  { id: 'off1-tarn', name: 'Scalding Tarn', setCode: 'MH2', setName: 'Modern Horizons 2', collectorNumber: '254', releasedAt: '2021-06-18', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '26.00', usd: '29.00' } },
+  { id: 'off1-snuff', name: 'Snuff Out', setCode: 'MMQ', setName: 'Mercadian Masques', collectorNumber: '162', releasedAt: '1999-10-04', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '8.50', usd: '10.00' } },
+  { id: 'off1-bow', name: 'Orcish Bowmasters', setCode: 'LTR', setName: 'Tales of Middle-earth', collectorNumber: '103', releasedAt: '2023-06-23', reserved: false, imageSmall: '', imageNormal: '', prices: { eur: '32.00', usd: '38.00' } },
+];
+
 const defaultState = () => ({
   players: 16,
   currency: 'eur',
@@ -122,6 +150,10 @@ const defaultState = () => ({
   prizeBudget: 0,
   roundingStep: 1,
   format: 'commander',
+  eventType: 'weekly',
+  limitedUnitsPerPlayer: 3,
+  limitedUnitCost: 3.4,
+  limitedExtraPerPlayer: 0,
   stapleMin: 2,
   stapleMax: 0,
   tierTargets: [],
@@ -141,11 +173,27 @@ function loadState() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return defaultState();
     const parsed = JSON.parse(raw);
+    const fmt = String(parsed?.format || 'commander').toLowerCase();
+    const safeFormat = TOURNAMENT_FORMATS[fmt] ? fmt : 'commander';
+    const meta = getFormatMeta(safeFormat);
     return {
       ...defaultState(),
       ...parsed,
       profitMode: migrateProfitMode(parsed?.profitMode),
-      format: 'commander',
+      format: safeFormat,
+      eventType: String(parsed?.eventType || meta.defaultEventType || 'weekly'),
+      limitedUnitsPerPlayer:
+        Number.isFinite(Number(parsed?.limitedUnitsPerPlayer)) && Number(parsed.limitedUnitsPerPlayer) >= 0
+          ? Number(parsed.limitedUnitsPerPlayer)
+          : meta.limitedDefaults?.unitsPerPlayer ?? 3,
+      limitedUnitCost:
+        Number.isFinite(Number(parsed?.limitedUnitCost)) && Number(parsed.limitedUnitCost) >= 0
+          ? Number(parsed.limitedUnitCost)
+          : meta.limitedDefaults?.unitCost ?? 3.4,
+      limitedExtraPerPlayer:
+        Number.isFinite(Number(parsed?.limitedExtraPerPlayer)) && Number(parsed.limitedExtraPerPlayer) >= 0
+          ? Number(parsed.limitedExtraPerPlayer)
+          : 0,
       // Prizes and empty conditional panels are not restored between sessions.
       tierTargets: [],
       prizes: [],
@@ -185,6 +233,7 @@ let staplesReqSeq = 0;
 let liveSaltMap = buildSaltMap();
 let saltScoresLoaded = false;
 let saltScoresLoading = false;
+const liveMetaStaplesByFormat = new Map();
 let exampleBudgetPct = 85;
 let exampleIncludeRl = false;
 let exampleVariantSeed = 0;
@@ -193,6 +242,9 @@ let exampleCedhPool = [];
 let exampleRlPool = [];
 let examplePoolsLoadedFor = '';
 let examplePoolsLoading = false;
+const examplePoolsCache = new Map();
+let simMode = 'pod4';
+let simModeManualOverride = false;
 let exampleCardOverrides = new Map();
 let lastExampleLists = null;
 let versionModalCtx = null;
@@ -240,6 +292,15 @@ function suggestNextPlaceLabel() {
   return `${next}º`;
 }
 
+function getLimitedMaterialPerPlayer() {
+  const meta = getFormatMeta(state.format);
+  if (!meta.isLimited) return 0;
+  const units = Math.max(0, Number(state.limitedUnitsPerPlayer) || 0);
+  const unitCost = Math.max(0, Number(state.limitedUnitCost) || 0);
+  const extra = Math.max(0, Number(state.limitedExtraPerPlayer) || 0);
+  return Math.round((units * unitCost + extra) * 100) / 100;
+}
+
 function getFixedNonSimCosts(effectivePlayers) {
   const nonSim = state.prizes.filter((p) => !p.fromSimulator);
   let basePrizeCost = 0;
@@ -255,10 +316,13 @@ function getFixedNonSimCosts(effectivePlayers) {
       activePrizeCost += unitPrice * qty * activeMult;
     }
   }
+  const matPerPlayer = getLimitedMaterialPerPlayer();
+  const baseMatCost = matPerPlayer * (Number(state.players) || 0);
+  const activeMatCost = matPerPlayer * (Number(effectivePlayers) || 0);
   return {
     nonSimPrizes: nonSim,
-    fixedBaseCost: Math.round((basePrizeCost + (Number(state.extraCosts) || 0)) * 100) / 100,
-    fixedActiveCost: Math.round((activePrizeCost + (Number(state.extraCosts) || 0)) * 100) / 100,
+    fixedBaseCost: Math.round((basePrizeCost + (Number(state.extraCosts) || 0) + baseMatCost) * 100) / 100,
+    fixedActiveCost: Math.round((activePrizeCost + (Number(state.extraCosts) || 0) + activeMatCost) * 100) / 100,
   };
 }
 
@@ -314,6 +378,16 @@ function computeCreditEquilibrium(derivedEntryFee = null) {
 const $ = (id) => document.getElementById(id);
 
 const els = {
+  selectFormat: $('select-format'),
+  selectEventType: $('select-event-type'),
+  limitedCostSection: $('limited-cost-section'),
+  lblLimitedUnits: $('lbl-limited-units'),
+  limitedUnits: $('input-limited-units'),
+  lblLimitedUnitCost: $('lbl-limited-unit-cost'),
+  limitedUnitCost: $('input-limited-unit-cost'),
+  limitedExtra: $('input-limited-extra'),
+  limitedCostSummary: $('limited-cost-summary'),
+  playerChips: $('player-chips'),
   players: $('input-players'),
   podsHint: $('pods-hint'),
   simActiveBanner: $('sim-active-banner'),
@@ -357,9 +431,12 @@ const els = {
 
   breakdownCostLabel: $('breakdown-cost-label'),
   barPrizes: $('bar-prizes'),
+  barMaterial: $('bar-material'),
   barExtra: $('bar-extra'),
   barProfit: $('bar-profit'),
   legPrizes: $('leg-prizes'),
+  legMaterialWrap: $('leg-material-wrap'),
+  legMaterial: $('leg-material'),
   legExtra: $('leg-extra'),
   legProfit: $('leg-profit'),
 
@@ -397,6 +474,7 @@ const els = {
   staplesQuery: $('staples-query'),
   staplesMin: $('staples-min'),
   staplesMax: $('staples-max'),
+  staplesRlWrap: $('staples-rl-wrap'),
   staplesRlFilter: $('staples-rl-filter'),
   staplesPlace: $('staples-place'),
   staplesCountLabel: $('staples-count-label'),
@@ -405,8 +483,10 @@ const els = {
   staplesGrid: $('staples-grid'),
   staplesPager: $('staples-pager'),
   btnStaplesMore: $('btn-staples-more'),
+  tabBtnStaples: $('tab-btn-staples'),
 
   stapleListsCard: $('staple-lists-card'),
+  toggleExampleRlWrap: $('toggle-example-rl-wrap'),
   toggleExampleRl: $('toggle-example-rl'),
   btnRerollExamples: $('btn-reroll-examples'),
   exampleBudgetLabel: $('example-budget-label'),
@@ -491,10 +571,22 @@ const els = {
   viewCedh: $('view-cedh'),
   viewHistory: $('view-history'),
   viewInsights: $('view-insights'),
+  viewLeaguesBeta: $('view-leagues-beta'),
   viewStockBeta: $('view-stock-beta'),
   viewZoneBeta: $('view-zone-beta'),
   viewTutorial: $('view-tutorial'),
 
+  simTitle: $('sim-title'),
+  simSubtitle: $('sim-subtitle'),
+  simMaterialGroup: $('sim-material-group'),
+  simMaterialPerPlayer: $('sim-material-per-player'),
+  simStandingsSub: $('sim-standings-sub'),
+  simMatrixTitle: $('sim-matrix-title'),
+  simMatrixSub: $('sim-matrix-sub'),
+  simMatrixCol0: $('sim-matrix-col0'),
+  simMatrixCol2: $('sim-matrix-col2'),
+  lblCedhPodPrize: $('lbl-cedh-pod-prize'),
+  cedhKpiBountyLabel: $('cedh-kpi-bounty-label'),
   cedhPlayers: $('cedh-players'),
   cedhEntry: $('cedh-entry'),
   cedhRounds: $('cedh-rounds'),
@@ -525,6 +617,7 @@ const els = {
   saveDialogClose: $('save-dialog-close'),
   saveName: $('save-name'),
   saveDate: $('save-date'),
+  saveFormat: $('save-format'),
   saveEventType: $('save-event-type'),
   savePlanned: $('save-planned'),
   saveActual: $('save-actual'),
@@ -532,6 +625,7 @@ const els = {
   saveNotes: $('save-notes'),
   savePreviewBox: $('save-preview-box'),
 
+  histFormat: $('hist-format'),
   histEventType: $('hist-event-type'),
   histFrom: $('hist-from'),
   histTo: $('hist-to'),
@@ -541,6 +635,7 @@ const els = {
   historyTableWrap: $('history-table-wrap'),
   historyTbody: $('history-tbody'),
 
+  insFormat: $('ins-format'),
   insEventType: $('ins-event-type'),
   insFrom: $('ins-from'),
   insTo: $('ins-to'),
@@ -599,7 +694,7 @@ const els = {
 function getCalcInput(overrides = {}) {
   return {
     ...state,
-    format: 'commander',
+    format: getFormatMeta(state.format).id,
     basePlayers: state.players,
     players: simulatedPlayers !== null ? simulatedPlayers : state.players,
     ...overrides,
@@ -831,10 +926,13 @@ function syncTierTargets(result) {
 
 function buildStaplesQuery(includePrefer = true, rlOverride = null) {
   const cur = state.currency === 'usd' ? 'usd' : 'eur';
-  const parts = ['f:commander', 'game:paper', '-t:basic', '-st:memorabilia'];
+  const meta = getFormatMeta(state.format);
+  const parts = [];
+  if (meta.scryfallQuery) parts.push(meta.scryfallQuery);
+  parts.push('game:paper', '-t:basic', '-st:memorabilia');
   const qText = String(els.staplesQuery?.value ?? '').trim();
   if (qText) parts.push(qText);
-  const rlMode = rlOverride || els.staplesRlFilter?.value || 'all';
+  const rlMode = meta.hasReservedList ? rlOverride || els.staplesRlFilter?.value || 'all' : 'all';
   if (rlMode === 'no_rl') parts.push('-is:reserved');
   if (rlMode === 'only_rl') parts.push('is:reserved');
   if (includePrefer) parts.push(`prefer:${cur}-low`);
@@ -1019,16 +1117,90 @@ function pushCardPrize(
   ensureCardCached(card).then(() => renderSavedCards());
 }
 
+function renderPlayerChips(meta) {
+  if (!els.playerChips) return;
+  const presets = Array.isArray(meta.playerPresets) ? meta.playerPresets : [8, 12, 16, 24, 32];
+  els.playerChips.textContent = '';
+  for (const n of presets) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `chip${Number(state.players) === n ? ' active' : ''}`;
+    btn.dataset.players = String(n);
+    btn.textContent = String(n);
+    btn.addEventListener('click', () => {
+      simulatedPlayers = null;
+      state.players = n;
+      render();
+    });
+    els.playerChips.appendChild(btn);
+  }
+}
+
+function syncFormatUI(meta) {
+  if (els.selectFormat) els.selectFormat.value = meta.id;
+  if (els.selectEventType) els.selectEventType.value = state.eventType || meta.defaultEventType || 'weekly';
+
+  if (els.limitedCostSection) {
+    els.limitedCostSection.classList.toggle('hidden', !meta.isLimited);
+    if (meta.isLimited && meta.limitedDefaults) {
+      if (els.lblLimitedUnits) els.lblLimitedUnits.textContent = meta.limitedDefaults.unitLabel;
+      if (els.lblLimitedUnitCost) {
+        els.lblLimitedUnitCost.innerHTML = `${meta.limitedDefaults.costLabel} (<span class="cur-symbol">${currencySymbol()}</span>)`;
+      }
+      if (els.limitedUnits) els.limitedUnits.value = String(state.limitedUnitsPerPlayer ?? meta.limitedDefaults.unitsPerPlayer);
+      if (els.limitedUnitCost) els.limitedUnitCost.value = String(state.limitedUnitCost ?? meta.limitedDefaults.unitCost);
+      if (els.limitedExtra) els.limitedExtra.value = String(state.limitedExtraPerPlayer ?? 0);
+      if (els.limitedCostSummary) {
+        const effPlayers = simulatedPlayers !== null ? simulatedPlayers : state.players;
+        const perP = getLimitedMaterialPerPlayer();
+        els.limitedCostSummary.textContent = `${formatMoney(perP, state.currency)} / jug. · Total: ${formatMoney(perP * effPlayers, state.currency)}`;
+      }
+    }
+  }
+
+  if (els.tabBtnStaples) {
+    els.tabBtnStaples.textContent = meta.isLimited ? 'Staples MTG' : `Staples ${meta.label}`;
+  }
+  if (els.cardSearch) {
+    els.cardSearch.placeholder =
+      meta.id === 'commander'
+        ? 'Buscar carta de Commander (Rhystic Study, Ancient Tomb, Sol Ring…)'
+        : meta.id === 'pauper'
+          ? 'Buscar carta de Pauper (Lightning Bolt, Snuff Out, Lorien Revealed…)'
+          : `Buscar carta de ${meta.label} (Thoughtseize, Boseiju, The One Ring…)`;
+  }
+  if (els.toggleExampleRlWrap) {
+    els.toggleExampleRlWrap.classList.toggle('hidden', !meta.hasReservedList);
+  }
+  if (els.staplesRlWrap) {
+    els.staplesRlWrap.classList.toggle('hidden', !meta.hasReservedList);
+  }
+  if (!meta.hasReservedList && exampleIncludeRl) {
+    exampleIncludeRl = false;
+  }
+}
+
 function syncControlsFromState() {
+  const meta = getFormatMeta(state.format);
+  syncFormatUI(meta);
+
   els.players.value = state.players;
-  const fullPods = Math.floor(state.players / 4);
-  const rem = state.players % 4;
-  els.podsHint.textContent =
-    state.players <= 0
-      ? '0 mesas'
-      : rem === 0
-        ? `${fullPods} ${fullPods === 1 ? 'mesa' : 'mesas'} de 4 jugadores`
-        : `${Math.ceil(state.players / 4)} mesas (${fullPods} de 4 + ${rem} en espera)`;
+  const struct = calcMatchStructure(state.players, meta.id);
+  if (struct.matchMode === 'pod4') {
+    els.podsHint.textContent =
+      struct.players <= 0
+        ? '0 mesas'
+        : struct.remainder === 0
+          ? `${struct.fullTables} ${struct.fullTables === 1 ? 'mesa' : 'mesas'} de 4 jugadores`
+          : `${struct.tables} mesas (${struct.fullTables} de 4 + ${struct.remainder} en espera)`;
+  } else {
+    const parts = [`${struct.tables} ${struct.tables === 1 ? 'mesa' : 'mesas'} 1v1`];
+    if (struct.byes > 0) parts.push(`${struct.byes} bye`);
+    if (struct.recommendedRounds > 0) parts.push(`${struct.recommendedRounds} rondas`);
+    if (struct.recommendedCut) parts.push(struct.recommendedCut);
+    els.podsHint.textContent = struct.players <= 1 ? 'Mín. 2 jugadores' : parts.join(' · ');
+  }
+  renderPlayerChips(meta);
 
   const isSim = simulatedPlayers !== null && simulatedPlayers !== state.players;
   els.simActiveBanner.classList.toggle('hidden', !isSim);
@@ -1166,16 +1338,21 @@ function renderSummary(result) {
   els.breakdownCostLabel.textContent = formatMoney(result.totalCost, cur);
   const denom = Math.max(result.actualRevenue, result.totalCost, 0.01);
   const prizesPct = Math.max(0, Math.min(100, (result.prizeTotal / denom) * 100));
-  const extraPct = Math.max(0, Math.min(100 - prizesPct, (result.extraCosts / denom) * 100));
+  const matCost = result.limitedMaterialTotal || 0;
+  const matPct = Math.max(0, Math.min(100 - prizesPct, (matCost / denom) * 100));
+  const extraPct = Math.max(0, Math.min(100 - prizesPct - matPct, (result.extraCosts / denom) * 100));
   const profitPct =
     result.actualProfit > 0
-      ? Math.max(0, Math.min(100 - prizesPct - extraPct, (result.actualProfit / denom) * 100))
+      ? Math.max(0, Math.min(100 - prizesPct - matPct - extraPct, (result.actualProfit / denom) * 100))
       : 0;
 
   els.barPrizes.style.width = `${prizesPct}%`;
+  if (els.barMaterial) els.barMaterial.style.width = `${matPct}%`;
   els.barExtra.style.width = `${extraPct}%`;
   els.barProfit.style.width = `${profitPct}%`;
   els.legPrizes.textContent = `${Math.round(prizesPct)}%`;
+  if (els.legMaterialWrap) els.legMaterialWrap.classList.toggle('hidden', !result.isLimited);
+  if (els.legMaterial) els.legMaterial.textContent = `${Math.round(matPct)}%`;
   els.legExtra.textContent = `${Math.round(extraPct)}%`;
   els.legProfit.textContent = `${Math.round(profitPct)}%`;
 
@@ -2026,12 +2203,20 @@ function applySlopeToState(entryFee, revenueAtPlayers, cost) {
   }
 }
 
-// --- Commander Example Prize Lists (100% / 85% / 75%, +20% old/RL) ---
+// --- Format Example Prize Lists (100% / 85% / 75%, +20% old/RL) ---
 
 function getExamplePoolCards() {
-  const baseNormal = exampleNormalPool.length ? exampleNormalPool : OFFLINE_COMMANDER_STAPLES.filter((c) => !c.reserved);
-  const baseRl = exampleRlPool.length ? exampleRlPool : OFFLINE_COMMANDER_STAPLES.filter((c) => c.reserved);
-  const combined = exampleIncludeRl ? [...baseNormal, ...baseRl] : [...baseNormal];
+  const meta = getFormatMeta(state.format);
+  const fallbackList = meta.matchMode === 'pod4' ? OFFLINE_COMMANDER_STAPLES : OFFLINE_1V1_STAPLES;
+  const baseNormal = exampleNormalPool.length
+    ? exampleNormalPool
+    : fallbackList.filter((c) => !c.reserved);
+  const baseRl = exampleRlPool.length
+    ? exampleRlPool
+    : meta.hasReservedList
+      ? fallbackList.filter((c) => c.reserved)
+      : [];
+  const combined = meta.hasReservedList && exampleIncludeRl ? [...baseNormal, ...baseRl] : [...baseNormal];
   return combined.map((c) => {
     const ov = exampleCardOverrides.get(c.name.toLowerCase());
     return ov || c;
@@ -2048,7 +2233,17 @@ function getExampleCedhPoolCards() {
 
 async function ensureExamplePoolsLoaded() {
   const cur = state.currency === 'usd' ? 'usd' : 'eur';
-  if (examplePoolsLoading || examplePoolsLoadedFor === cur) return;
+  const meta = getFormatMeta(state.format);
+  const cacheKey = `${meta.id}:${cur}`;
+  if (examplePoolsCache.has(cacheKey)) {
+    const cached = examplePoolsCache.get(cacheKey);
+    exampleNormalPool = cached.normalCards;
+    exampleRlPool = cached.rlCards;
+    exampleCedhPool = cached.cedhCards;
+    examplePoolsLoadedFor = cacheKey;
+    return;
+  }
+  if (examplePoolsLoading || examplePoolsLoadedFor === cacheKey) return;
   examplePoolsLoading = true;
   if (els.examplePoolStatus) {
     els.examplePoolStatus.textContent = 'Actualizando precios de mercado…';
@@ -2070,25 +2265,82 @@ async function ensureExamplePoolsLoaded() {
         throw err;
       }
     };
-    const cedhChunks = [];
-    for (let i = 0; i < CEDH_TOP_STAPLE_NAMES.length; i += 30) {
-      cedhChunks.push(CEDH_TOP_STAPLE_NAMES.slice(i, i + 30));
+    const fmtClause = meta.scryfallQuery ? `${meta.scryfallQuery} ` : '';
+    const minP = meta.minStaplePrice > 0 ? meta.minStaplePrice : 1;
+    let normalCards = [];
+    let rlCards = [];
+    let cedhCards = [];
+    if (meta.id === 'commander') {
+      const cedhChunks = [];
+      for (let i = 0; i < CEDH_TOP_STAPLE_NAMES.length; i += 30) {
+        cedhChunks.push(CEDH_TOP_STAPLE_NAMES.slice(i, i + 30));
+      }
+      const [norm, rl, ...cedhParts] = await Promise.all([
+        fetchOne(`${fmtClause}game:paper -t:basic -st:memorabilia -is:reserved ${cur}>=${minP}`),
+        fetchOne(`${fmtClause}game:paper -st:memorabilia is:reserved ${cur}>=5`),
+        ...cedhChunks.map((chunk) =>
+          fetchOne(`(${chunk.map((n) => `!"${n}"`).join(' or ')}) game:paper -st:memorabilia`)
+        ),
+      ]);
+      normalCards = norm;
+      rlCards = rl;
+      cedhCards = cedhParts.flat();
+    } else if (MTGTOP8_FORMATS[meta.id]) {
+      const metaData = await ensureMetaStaplesLoaded(meta.id);
+      const topNames = metaData ? getTopMetaNames(metaData.map, 75) : [];
+      const metaChunks = [];
+      for (let i = 0; i < topNames.length; i += 25) {
+        metaChunks.push(topNames.slice(i, i + 25));
+      }
+      const tasks = [
+        ...metaChunks.map((chunk) =>
+          fetchOne(
+            `(${chunk.map((n) => `!"${n.replace(/"/g, '')}"`).join(' or ')}) ${fmtClause}game:paper -st:memorabilia`
+          ).catch(() => [])
+        ),
+        fetchOne(`${fmtClause}game:paper -t:basic -st:memorabilia -is:reserved ${cur}>=${minP}`),
+      ];
+      if (meta.hasReservedList) {
+        tasks.push(fetchOne(`${fmtClause}game:paper -st:memorabilia is:reserved ${cur}>=5`));
+      }
+      const results = await Promise.all(tasks);
+      const rlIdx = meta.hasReservedList ? results.length - 1 : -1;
+      const seen = new Set();
+      for (let i = 0; i < results.length; i += 1) {
+        if (i === rlIdx) continue;
+        for (const card of results[i] || []) {
+          const key = String(card?.name || '').trim().toLowerCase();
+          if (!key || seen.has(key)) continue;
+          seen.add(key);
+          normalCards.push(card);
+        }
+      }
+      rlCards = rlIdx >= 0 ? results[rlIdx] || [] : [];
+    } else {
+      const tasks = [
+        fetchOne(`${fmtClause}game:paper -t:basic -st:memorabilia -is:reserved ${cur}>=${minP}`),
+      ];
+      if (meta.hasReservedList) {
+        tasks.push(fetchOne(`${fmtClause}game:paper -st:memorabilia is:reserved ${cur}>=5`));
+      }
+      const results = await Promise.all(tasks);
+      normalCards = results[0] || [];
+      rlCards = results[1] || [];
     }
-    const [normalCards, rlCards, ...cedhParts] = await Promise.all([
-      fetchOne(`f:commander game:paper -t:basic -st:memorabilia -is:reserved ${cur}>=2`),
-      fetchOne(`f:commander game:paper -st:memorabilia is:reserved ${cur}>=5`),
-      ...cedhChunks.map((chunk) =>
-        fetchOne(`(${chunk.map((n) => `!"${n}"`).join(' or ')}) game:paper -st:memorabilia`)
-      ),
-    ]);
-    const cedhCards = cedhParts.flat();
     exampleNormalPool = normalCards;
     exampleRlPool = rlCards;
     exampleCedhPool = cedhCards;
-    examplePoolsLoadedFor = cur;
+    examplePoolsLoadedFor = cacheKey;
+    examplePoolsCache.set(cacheKey, { normalCards, rlCards, cedhCards });
     if (els.examplePoolStatus) {
-      els.examplePoolStatus.textContent = '';
-      els.examplePoolStatus.classList.add('hidden');
+      const metaEntry = MTGTOP8_FORMATS[meta.id] ? liveMetaStaplesByFormat.get(meta.id) : null;
+      if (metaEntry?.source === 'mtgtop8') {
+        els.examplePoolStatus.textContent = 'Metajuego MTGTop8 · precios Scryfall';
+        els.examplePoolStatus.classList.remove('hidden');
+      } else {
+        els.examplePoolStatus.textContent = '';
+        els.examplePoolStatus.classList.add('hidden');
+      }
     }
     renderExampleStapleLists(calcTournament(getCalcInput()));
   } catch {
@@ -2116,15 +2368,18 @@ function renderExampleStapleLists(result) {
   els.toggleExampleRl.checked = exampleIncludeRl;
   setExampleDestLabel();
 
-  const built = buildCommanderExampleLists({
+  const built = buildFormatExampleLists({
+    format: state.format,
     cards: getExamplePoolCards(),
     cedhCards: getExampleCedhPoolCards(),
+    metaMap: liveMetaStaplesByFormat.get(state.format)?.map || null,
     revenue: baseRevenue,
     players: state.players,
     entryFee: result.entryFee,
     budgetPct: exampleBudgetPct,
     includeReserved: exampleIncludeRl,
     extraCosts: result.extraCosts,
+    limitedMaterialTotal: result.baseLimitedMaterialTotal || 0,
     currency: cur,
     variantSeed: exampleVariantSeed,
   });
@@ -2205,6 +2460,14 @@ function renderExampleStapleLists(result) {
         setTag.textContent = item.card.setCode || '—';
         meta.appendChild(setTag);
 
+        if (item.metaPct > 0) {
+          const mBadge = document.createElement('span');
+          mBadge.className = 'badge badge-salt';
+          mBadge.title = `Presente en el ${item.metaPct.toFixed(1)}% de mazos en MTGTop8`;
+          mBadge.textContent = `Meta ${item.metaPct.toFixed(0)}%`;
+          meta.appendChild(mBadge);
+        }
+
         if (item.hasSurcharge) {
           const sBadge = document.createElement('span');
           sBadge.className = `badge ${item.isReserved ? 'badge-rl' : 'badge-surcharge'}`;
@@ -2231,6 +2494,14 @@ function renderExampleStapleLists(result) {
 
         const right = document.createElement('div');
         right.className = 'example-item-right';
+        if (item.metaPct > 0) {
+          const mBadge = document.createElement('span');
+          mBadge.className = 'badge badge-salt';
+          mBadge.title = `Presente en el ${item.metaPct.toFixed(1)}% de mazos en MTGTop8`;
+          mBadge.textContent = `Meta ${item.metaPct.toFixed(0)}%`;
+          meta.appendChild(mBadge);
+        }
+
         if (item.hasSurcharge) {
           const strike = document.createElement('span');
           strike.className = 'strike-price';
@@ -2330,6 +2601,7 @@ function render() {
     currency: result.currency,
     prizeItems: result.prizeItems,
     tierCutoffs: result.tierCutoffs,
+    limitedMaterialPerPlayer: result.limitedMaterialPerPlayer || 0,
     onPreviewSlope: allowChartSlopeEdit
       ? ({ entryFee, revenueAtPlayers }) => {
           applySlopeToState(entryFee, revenueAtPlayers, result.baseTotalCost);
@@ -2772,6 +3044,40 @@ async function ensureSaltScoresLoaded() {
   }
 }
 
+async function ensureMetaStaplesLoaded(format) {
+  const fmt = String(format || '').trim().toLowerCase();
+  if (!MTGTOP8_FORMATS[fmt]) return null;
+  if (liveMetaStaplesByFormat.has(fmt)) return liveMetaStaplesByFormat.get(fmt);
+
+  let source = 'snapshot';
+  let items = META_STAPLES_SNAPSHOT[fmt] || [];
+  if (API_BASE !== null) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5000);
+    try {
+      const res = await fetch(`${API_BASE}/api/meta-staples?format=${encodeURIComponent(fmt)}`, {
+        signal: ctrl.signal,
+        headers: { Accept: 'application/json' },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.items) && data.items.length > 0) {
+          items = data.items;
+          source = data.source || 'mtgtop8';
+        }
+      }
+    } catch {
+      // Keep built-in MTGTop8 snapshot fallback
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const entry = { source, items, map: buildMetaStaplesMap(items) };
+  liveMetaStaplesByFormat.set(fmt, entry);
+  return entry;
+}
+
 function cardMatchesStaplesFilters(card, qText, minPrice, maxPrice, rlMode) {
   if (!card || !card.name) return false;
   if (qText) {
@@ -2789,13 +3095,21 @@ function cardMatchesStaplesFilters(card, qText, minPrice, maxPrice, rlMode) {
 
 function updateStaplesCountLabel() {
   if (!els.staplesCountLabel) return;
+  const meta = getFormatMeta(state.format);
   if (!staplesShownCount) {
     els.staplesCountLabel.textContent =
-      'Catálogo de staples de Commander ordenado por Salt Score.';
+      meta.id === 'commander'
+        ? 'Catálogo de staples de Commander ordenado por Salt Score.'
+        : `Catálogo de staples legales en ${meta.isLimited ? 'MTG' : meta.label}.`;
     return;
   }
   const total = Math.max(staplesTotalCards, staplesShownCount + staplesQueue.length);
-  els.staplesCountLabel.textContent = `Mostrando ${staplesShownCount} de ${total} staples · ordenados por Salt Score`;
+  els.staplesCountLabel.textContent =
+    meta.id === 'commander'
+      ? `Mostrando ${staplesShownCount} de ${total} staples · ordenados por Salt Score`
+      : MTGTOP8_FORMATS[meta.id]
+        ? `Mostrando ${staplesShownCount} de ${total} staples · ordenados por metajuego MTGTop8`
+        : `Mostrando ${staplesShownCount} de ${total} staples · ${meta.isLimited ? 'MTG' : meta.label}`;
 }
 
 function updateStaplesPagerButton() {
@@ -2816,7 +3130,8 @@ function renderStaples(cards, { append = false } = {}) {
     staplesShownCount = 0;
   }
   if (!cards.length && !staplesShownCount) {
-    els.staplesStatus.textContent = 'No se encontraron cartas de Commander con estos filtros.';
+    const fmtMeta = getFormatMeta(state.format);
+    els.staplesStatus.textContent = `No se encontraron cartas de ${fmtMeta.isLimited ? 'MTG' : fmtMeta.label} con estos filtros.`;
     els.staplesStatus.classList.remove('hidden');
     els.staplesPager.classList.add('hidden');
     updateStaplesCountLabel();
@@ -2859,13 +3174,25 @@ function renderStaples(cards, { append = false } = {}) {
 
     const badgesWrap = document.createElement('div');
     badgesWrap.className = 'staple-badges';
-    const salt = getCardSaltScore(card, liveSaltMap);
-    if (salt !== null) {
-      const saltBadge = document.createElement('span');
-      saltBadge.className = 'badge badge-salt';
-      saltBadge.title = 'Índice de impacto / salt EDHREC';
-      saltBadge.textContent = `Salt ${salt.toFixed(2).replace('.', ',')}`;
-      badgesWrap.appendChild(saltBadge);
+    const fmtMetaForBadge = getFormatMeta(state.format);
+    if (fmtMetaForBadge.id === 'commander') {
+      const salt = getCardSaltScore(card, liveSaltMap);
+      if (salt !== null) {
+        const saltBadge = document.createElement('span');
+        saltBadge.className = 'badge badge-salt';
+        saltBadge.title = 'Índice de impacto / salt EDHREC';
+        saltBadge.textContent = `Salt ${salt.toFixed(2).replace('.', ',')}`;
+        badgesWrap.appendChild(saltBadge);
+      }
+    } else if (MTGTOP8_FORMATS[fmtMetaForBadge.id]) {
+      const metaInfo = getCardMetaInfo(card, liveMetaStaplesByFormat.get(fmtMetaForBadge.id)?.map);
+      if (metaInfo) {
+        const metaBadge = document.createElement('span');
+        metaBadge.className = 'badge badge-salt';
+        metaBadge.title = `Presente en el ${metaInfo.metaPct.toFixed(1)}% de mazos ${fmtMetaForBadge.label} en MTGTop8 (media ${metaInfo.avgCopies} copias)`;
+        metaBadge.textContent = `Meta ${metaInfo.metaPct.toFixed(0)}%`;
+        badgesWrap.appendChild(metaBadge);
+      }
     }
     if (costInfo.hasSurcharge) {
       const b = document.createElement('span');
@@ -2933,8 +3260,9 @@ async function loadStaples({ append = false } = {}) {
   staplesAbort = new AbortController();
   const { signal } = staplesAbort;
 
+  const meta = getFormatMeta(state.format);
   const qText = String(els.staplesQuery?.value ?? '').trim();
-  const rlMode = els.staplesRlFilter?.value || 'all';
+  const rlMode = meta.hasReservedList ? els.staplesRlFilter?.value || 'all' : 'all';
   const minPrice = Number(state.stapleMin) || 0;
   const maxPrice = Number(state.stapleMax) || 0;
   const cur = state.currency === 'usd' ? 'usd' : 'eur';
@@ -2946,7 +3274,10 @@ async function loadStaples({ append = false } = {}) {
     staplesRemotePage = 1;
     staplesRemoteHasMore = false;
     staplesTotalCards = 0;
-    els.staplesStatus.textContent = 'Cargando staples ordenados por Salt Score…';
+    els.staplesStatus.textContent =
+      meta.id === 'commander'
+        ? 'Cargando staples ordenados por Salt Score…'
+        : `Cargando staples de ${meta.isLimited ? 'MTG' : meta.label}…`;
     els.staplesStatus.classList.remove('hidden');
     els.staplesGrid.textContent = '';
     els.staplesPager.classList.add('hidden');
@@ -2957,11 +3288,18 @@ async function loadStaples({ append = false } = {}) {
 
   try {
     if (!append) {
-      await ensureSaltScoresLoaded();
-      if (reqId !== staplesReqSeq) return;
+      let formatMetaMap = null;
+      if (meta.id === 'commander') {
+        await ensureSaltScoresLoaded();
+        if (reqId !== staplesReqSeq) return;
+      } else if (MTGTOP8_FORMATS[meta.id]) {
+        const loadedMeta = await ensureMetaStaplesLoaded(meta.id);
+        formatMetaMap = loadedMeta?.map || null;
+        if (reqId !== staplesReqSeq) return;
+      }
 
       const tasks = [fetchStaplesScryfallPage(1, signal)];
-      if (!qText) {
+      if (meta.id === 'commander' && !qText) {
         const saltyNames = getTopSaltyNames(liveSaltMap, 120);
         const priceParts = [];
         if (minPrice > 0) priceParts.push(`${cur}>=${minPrice}`);
@@ -2971,6 +3309,26 @@ async function loadStaples({ append = false } = {}) {
         for (let i = 0; i < saltyNames.length; i += 32) {
           const chunk = saltyNames.slice(i, i + 32);
           const q = `(${chunk.map((n) => `!"${n.replace(/"/g, '')}"`).join(' or ')}) f:commander game:paper -st:memorabilia ${priceParts.join(' ')}`.trim();
+          tasks.push(
+            scryfallSearchPage({ q, unique: 'cards', order: 'edhrec' }, 1, signal).catch(() => ({
+              cards: [],
+              totalCards: 0,
+              hasMore: false,
+              nextPage: 2,
+            }))
+          );
+        }
+      } else if (MTGTOP8_FORMATS[meta.id] && !qText && formatMetaMap) {
+        const metaNames = getTopMetaNames(formatMetaMap, 64);
+        const priceParts = [];
+        if (minPrice > 0) priceParts.push(`${cur}>=${minPrice}`);
+        if (maxPrice > 0) priceParts.push(`${cur}<=${maxPrice}`);
+        if (rlMode === 'no_rl') priceParts.push('-is:reserved');
+        if (rlMode === 'only_rl') priceParts.push('is:reserved');
+        const fmtClause = meta.scryfallQuery ? `${meta.scryfallQuery} ` : '';
+        for (let i = 0; i < metaNames.length; i += 32) {
+          const chunk = metaNames.slice(i, i + 32);
+          const q = `(${chunk.map((n) => `!"${n.replace(/"/g, '')}"`).join(' or ')}) ${fmtClause}game:paper -st:memorabilia ${priceParts.join(' ')}`.trim();
           tasks.push(
             scryfallSearchPage({ q, unique: 'cards', order: 'edhrec' }, 1, signal).catch(() => ({
               cards: [],
@@ -3000,7 +3358,12 @@ async function loadStaples({ append = false } = {}) {
           merged.push(card);
         }
       }
-      const sorted = sortCardsBySalt(merged, liveSaltMap);
+      const sorted =
+        meta.id === 'commander'
+          ? sortCardsBySalt(merged, liveSaltMap)
+          : formatMetaMap
+            ? sortCardsByMeta(merged, formatMetaMap)
+            : merged;
       staplesQueue = sorted;
       staplesTotalCards = Math.max(staplesTotalCards, sorted.length);
       const batch = staplesQueue.splice(0, STAPLES_PAGE_SIZE);
@@ -3020,7 +3383,16 @@ async function loadStaples({ append = false } = {}) {
           fresh.push(card);
         }
         if (fresh.length > 0) {
-          staplesQueue.push(...sortCardsBySalt(fresh, liveSaltMap));
+          const appendMetaMap = MTGTOP8_FORMATS[meta.id]
+            ? liveMetaStaplesByFormat.get(meta.id)?.map || null
+            : null;
+          staplesQueue.push(
+            ...(meta.id === 'commander'
+              ? sortCardsBySalt(fresh, liveSaltMap)
+              : appendMetaMap
+                ? sortCardsByMeta(fresh, appendMetaMap)
+                : fresh)
+          );
         }
       }
       const batch = staplesQueue.splice(0, STAPLES_PAGE_SIZE);
@@ -3045,6 +3417,53 @@ function scheduleStaplesLoad() {
 }
 
 // --- Event Wiring ---
+
+els.selectFormat?.addEventListener('change', () => {
+  const nextMeta = getFormatMeta(els.selectFormat.value);
+  state.format = nextMeta.id;
+  state.eventType = nextMeta.defaultEventType || 'weekly';
+  if (nextMeta.isLimited && nextMeta.limitedDefaults) {
+    state.limitedUnitsPerPlayer = nextMeta.limitedDefaults.unitsPerPlayer;
+    state.limitedUnitCost = nextMeta.limitedDefaults.unitCost;
+    state.limitedExtraPerPlayer = 0;
+  }
+  if (!nextMeta.hasReservedList) {
+    exampleIncludeRl = false;
+    if (els.staplesRlFilter) els.staplesRlFilter.value = 'all';
+  }
+  state.stapleMin = nextMeta.minStaplePrice;
+  if (els.staplesMin) els.staplesMin.value = String(state.stapleMin);
+  examplePoolsLoadedFor = '';
+  exampleNormalPool = [];
+  exampleRlPool = [];
+  exampleCedhPool = [];
+  exampleVariantSeed = 0;
+  simModeManualOverride = false;
+  simulatedPlayers = null;
+  render();
+  if (isUserAuthenticated()) ensureExamplePoolsLoaded();
+  if (activeAddTab === 'staples') loadStaples({ append: false });
+});
+
+els.selectEventType?.addEventListener('change', () => {
+  state.eventType = els.selectEventType.value || 'weekly';
+  saveState();
+});
+
+els.limitedUnits?.addEventListener('input', () => {
+  state.limitedUnitsPerPlayer = Math.max(0, Number(els.limitedUnits.value) || 0);
+  render();
+});
+
+els.limitedUnitCost?.addEventListener('input', () => {
+  state.limitedUnitCost = Math.max(0, Number(els.limitedUnitCost.value) || 0);
+  render();
+});
+
+els.limitedExtra?.addEventListener('input', () => {
+  state.limitedExtraPerPlayer = Math.max(0, Number(els.limitedExtra.value) || 0);
+  render();
+});
 
 els.players.addEventListener('input', () => {
   simulatedPlayers = null;
@@ -3563,52 +3982,130 @@ els.btnAddRaffle.addEventListener('click', () => {
 
 // --- View Navigation & Backend Status ---
 
-function renderCedhSimulator() {
-  const cur = state.currency;
-  const res = calcCedhDistribution({
-    players: parseNumInput(els.cedhPlayers) ?? 0,
-    entryFee: parseNumInput(els.cedhEntry) ?? 0,
-    rounds: parseNumInput(els.cedhRounds) ?? 1,
-    podPrize: parseNumInput(els.cedhPodPrize),
-    drawRatePct: parseNumInput(els.cedhDrawPct) ?? 0,
-    distributePct: parseNumInput(els.cedhDistPct) ?? 100,
-    storeMarginPct: parseNumInput(els.cedhMarginPct) ?? 0,
-    extraCosts: parseNumInput(els.cedhExtra) ?? 0,
-    topPreset: els.cedhPreset.value || 'cedh_top4_55',
-    roundingStep: parseNumInput(els.cedhRounding) ?? 1,
+function syncSimulatorModeUI() {
+  const is1v1 = simMode === '1v1';
+  document.querySelectorAll('[data-sim-mode]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.simMode === simMode);
   });
+  if (els.simTitle) els.simTitle.textContent = is1v1 ? 'Simulador Suizo 1v1' : 'Simulador cEDH';
+  if (els.simSubtitle) {
+    els.simSubtitle.textContent = is1v1
+      ? 'Premio fijo por partida ganada y bote adicional para el Top Cut'
+      : 'Premio fijo por mesa ganada y el resto repartido según clasificación final';
+  }
+  if (els.cedhKpiBountyLabel) {
+    els.cedhKpiBountyLabel.textContent = is1v1 ? 'Por victorias 1v1' : 'Por mesas ganadas';
+  }
+  if (els.lblCedhPodPrize) {
+    els.lblCedhPodPrize.innerHTML = is1v1
+      ? `Premio / victoria (<span class="cur-symbol">${currencySymbol()}</span>)`
+      : `Premio / mesa (<span class="cur-symbol">${currencySymbol()}</span>)`;
+  }
+  if (els.simMaterialGroup) els.simMaterialGroup.classList.toggle('hidden', !is1v1);
+  if (els.simStandingsSub) {
+    els.simStandingsSub.textContent = is1v1
+      ? 'Adicional a lo ganado por victorias'
+      : 'Adicional a lo ganado por mesa';
+  }
+  if (els.simMatrixTitle) {
+    els.simMatrixTitle.textContent = is1v1
+      ? 'Premio Total por Récord (G-P)'
+      : 'Premio Total por Mesas Ganadas';
+  }
+  if (els.simMatrixSub) {
+    els.simMatrixSub.textContent = is1v1
+      ? 'Victorias + bono Top Cut (neto vs entrada)'
+      : 'Mesa + bono final (neto vs entrada)';
+  }
+  if (els.simMatrixCol0) els.simMatrixCol0.textContent = is1v1 ? 'Récord (G-P)' : 'Mesas ganadas';
+  if (els.simMatrixCol2) els.simMatrixCol2.textContent = is1v1 ? 'Top Cut' : 'Finalista (2º-4º)';
+
+  if (els.cedhPreset) {
+    const prev = els.cedhPreset.value;
+    const opts = is1v1
+      ? [
+          ['swiss_top8', 'Top 8 (35/20/25/20)'],
+          ['swiss_top4', 'Top 4 (45/25/15/15)'],
+          ['winner_all', 'Solo 1º (100%)'],
+          ['none', 'Sin Top Cut (solo victorias)'],
+        ]
+      : [
+          ['cedh_top4_55', 'Top 4 cEDH (55/15/15/15)'],
+          ['cedh_top4_40', 'Top 4 cEDH (40/20/20/20)'],
+          ['top4_classic', 'Top 4 clásico (45/25/15/15)'],
+          ['winner_all', 'Solo 1º (100%)'],
+        ];
+    const allowed = new Set(opts.map(([v]) => v));
+    if (!allowed.has(prev)) {
+      els.cedhPreset.textContent = '';
+      for (const [v, lbl] of opts) {
+        els.cedhPreset.appendChild(new Option(lbl, v));
+      }
+      els.cedhPreset.value = opts[0][0];
+    }
+  }
+}
+
+function renderCedhSimulator() {
+  syncSimulatorModeUI();
+  const cur = state.currency;
+  const is1v1 = simMode === '1v1';
+  const res = is1v1
+    ? calcSwiss1v1Distribution({
+        players: parseNumInput(els.cedhPlayers) ?? 0,
+        entryFee: parseNumInput(els.cedhEntry) ?? 0,
+        rounds: parseNumInput(els.cedhRounds) ?? 4,
+        winPrize: parseNumInput(els.cedhPodPrize),
+        drawRatePct: parseNumInput(els.cedhDrawPct) ?? 0,
+        distributePct: parseNumInput(els.cedhDistPct) ?? 100,
+        storeMarginPct: parseNumInput(els.cedhMarginPct) ?? 0,
+        extraCosts: parseNumInput(els.cedhExtra) ?? 0,
+        limitedMaterialPerPlayer: parseNumInput(els.simMaterialPerPlayer) ?? 0,
+        topPreset: els.cedhPreset.value || 'swiss_top8',
+        roundingStep: parseNumInput(els.cedhRounding) ?? 1,
+      })
+    : calcCedhDistribution({
+        players: parseNumInput(els.cedhPlayers) ?? 0,
+        entryFee: parseNumInput(els.cedhEntry) ?? 0,
+        rounds: parseNumInput(els.cedhRounds) ?? 1,
+        podPrize: parseNumInput(els.cedhPodPrize),
+        drawRatePct: parseNumInput(els.cedhDrawPct) ?? 0,
+        distributePct: parseNumInput(els.cedhDistPct) ?? 100,
+        storeMarginPct: parseNumInput(els.cedhMarginPct) ?? 0,
+        extraCosts: parseNumInput(els.cedhExtra) ?? 0,
+        topPreset: els.cedhPreset.value || 'cedh_top4_55',
+        roundingStep: parseNumInput(els.cedhRounding) ?? 1,
+      });
 
   if (res.bountyOverflow > 0) {
-    els.cedhOverflowAlert.textContent = `Déficit por mesas: los premios por pod (${formatMoney(
-      res.bountyPool,
-      cur
-    )}) superan el bote disponible (${formatMoney(res.totalPrizePool, cur)}) en ${formatMoney(
-      res.bountyOverflow,
-      cur
-    )}. Reduce el premio por mesa, las rondas o sube el % a repartir.`;
+    els.cedhOverflowAlert.textContent = is1v1
+      ? `Déficit por victorias: los premios por partida (${formatMoney(res.bountyPool, cur)}) superan el bote disponible (${formatMoney(res.totalPrizePool, cur)}) en ${formatMoney(res.bountyOverflow, cur)}. Reduce el premio por victoria, las rondas o sube el % a repartir.`
+      : `Déficit por mesas: los premios por pod (${formatMoney(res.bountyPool, cur)}) superan el bote disponible (${formatMoney(res.totalPrizePool, cur)}) en ${formatMoney(res.bountyOverflow, cur)}. Reduce el premio por mesa, las rondas o sube el % a repartir.`;
     els.cedhOverflowAlert.classList.remove('hidden');
   } else {
     els.cedhOverflowAlert.classList.add('hidden');
   }
 
   els.cedhKpiRev.textContent = formatMoney(res.grossRevenue, cur);
-  els.cedhKpiRevMeta.textContent = `${res.podsPerRound} mesas/ronda · ${res.totalPods} totales`;
+  els.cedhKpiRevMeta.textContent = is1v1
+    ? `${res.matchesPerRound} partidas/ronda${res.byesPerRound ? ` (+${res.byesPerRound} bye)` : ''} · ${res.totalMatches} totales`
+    : `${res.podsPerRound} mesas/ronda · ${res.totalPods} totales`;
   els.cedhKpiBounty.textContent = formatMoney(res.bountyPool, cur);
-  els.cedhKpiBountyMeta.textContent = `${res.wonPods} mesas decididas × ${formatMoney(res.podPrize, cur)}`;
+  els.cedhKpiBountyMeta.textContent = is1v1
+    ? `${res.decidedMatches} decididas × ${formatMoney(res.winPrize, cur)}`
+    : `${res.wonPods} mesas decididas × ${formatMoney(res.podPrize, cur)}`;
   els.cedhKpiPos.textContent = formatMoney(res.allocatedPositionPool, cur);
   els.cedhKpiPosMeta.textContent = `Sobrante: ${formatMoney(res.remainder, cur)}`;
   els.cedhKpiProfit.textContent = formatMoney(res.storeNetProfit, cur);
   els.cedhKpiProfit.classList.toggle('positive', res.storeNetProfit > 0);
   els.cedhKpiProfit.classList.toggle('negative', res.storeNetProfit < 0);
-  els.cedhKpiProfitMeta.textContent = `Coste real: ${formatMoney(
-    res.storeRealCost,
-    cur
-  )} · ${res.storeMarginOnRevenuePct.toFixed(0)}% s/ingreso`;
+  els.cedhKpiProfitMeta.textContent = is1v1 && res.limitedMaterialTotal > 0
+    ? `Premios: ${formatMoney(res.storeRealCost, cur)} · Material: ${formatMoney(res.limitedMaterialTotal, cur)}`
+    : `Coste real: ${formatMoney(res.storeRealCost, cur)} · ${res.storeMarginOnRevenuePct.toFixed(0)}% s/ingreso`;
 
   els.cedhStandingsTbody.textContent = '';
   for (const r of res.standingsRows) {
     const tr = document.createElement('tr');
-    tr.innerHTML = '';
     const cells = [
       [r.place, ''],
       [String(r.recipients), 'num'],
@@ -3641,18 +4138,28 @@ function renderCedhSimulator() {
     td.append(strong, sub);
     return td;
   };
-  for (const m of res.winMatrix) {
-    const tr = document.createElement('tr');
-    const tdW = document.createElement('td');
-    tdW.textContent = `${m.wins} ${m.wins === 1 ? 'mesa' : 'mesas'}`;
-    tr.append(tdW, fmtCell(m.noTop), fmtCell(m.finalist), fmtCell(m.champion));
-    els.cedhMatrixTbody.appendChild(tr);
+  if (is1v1) {
+    for (const m of res.recordMatrix) {
+      const tr = document.createElement('tr');
+      const tdW = document.createElement('td');
+      tdW.textContent = m.record;
+      tr.append(tdW, fmtCell(m.noTop), fmtCell(m.topCut), fmtCell(m.champion));
+      els.cedhMatrixTbody.appendChild(tr);
+    }
+  } else {
+    for (const m of res.winMatrix) {
+      const tr = document.createElement('tr');
+      const tdW = document.createElement('td');
+      tdW.textContent = `${m.wins} ${m.wins === 1 ? 'mesa' : 'mesas'}`;
+      tr.append(tdW, fmtCell(m.noTop), fmtCell(m.finalist), fmtCell(m.champion));
+      els.cedhMatrixTbody.appendChild(tr);
+    }
   }
 }
 
 function switchView(view) {
   const authed = isUserAuthenticated();
-  const authedOnlyViews = new Set(['cedh', 'history', 'insights', 'stock-beta', 'zone-beta']);
+  const authedOnlyViews = new Set(['cedh', 'history', 'insights', 'leagues-beta', 'stock-beta', 'zone-beta']);
   if (!authed && authedOnlyViews.has(view)) {
     view = 'landing';
   }
@@ -3683,6 +4190,7 @@ function switchView(view) {
     cedh: els.viewCedh,
     history: els.viewHistory,
     insights: els.viewInsights,
+    'leagues-beta': els.viewLeaguesBeta,
     'stock-beta': els.viewStockBeta,
     'zone-beta': els.viewZoneBeta,
     tutorial: els.viewTutorial,
@@ -3699,7 +4207,12 @@ function switchView(view) {
   }
 
   if (view === 'designer') render();
-  if (view === 'cedh') renderCedhSimulator();
+  if (view === 'cedh') {
+    if (!simModeManualOverride) {
+      simMode = getFormatMeta(state.format).matchMode;
+    }
+    renderCedhSimulator();
+  }
   if (view === 'history') refreshHistoryView();
   if (view === 'insights') refreshInsightsView();
   if (view === 'tutorial') {
@@ -3739,9 +4252,10 @@ async function refreshHistoryCount() {
 
 function updateSavePreview() {
   const actual = Math.max(0, Math.floor(Number(els.saveActual.value) || 0));
+  const selectedFmt = els.saveFormat?.value || state.format || 'commander';
   const sim = calcTournament(
     getCalcInput({
-      format: 'commander',
+      format: selectedFmt,
       players: actual,
     })
   );
@@ -3762,9 +4276,12 @@ function updateSavePreview() {
 
 els.btnOpenSave.addEventListener('click', () => {
   const today = new Date().toISOString().slice(0, 10);
+  const meta = getFormatMeta(state.format);
   els.saveDate.value = today;
+  if (els.saveFormat) els.saveFormat.value = meta.id;
+  if (els.saveEventType) els.saveEventType.value = state.eventType || meta.defaultEventType || 'weekly';
   if (!els.saveName.value.trim()) {
-    els.saveName.value = 'Torneo Commander';
+    els.saveName.value = `Torneo ${meta.label}`;
   }
   els.savePlanned.value = String(state.players);
   els.saveActual.value = String(simulatedPlayers ?? state.players);
@@ -3775,6 +4292,7 @@ els.btnOpenSave.addEventListener('click', () => {
 });
 
 els.saveActual.addEventListener('input', updateSavePreview);
+els.saveFormat?.addEventListener('change', updateSavePreview);
 els.saveDialogClose.addEventListener('click', () => els.saveDialog.close());
 els.saveDialog.addEventListener('click', (e) => {
   if (e.target === els.saveDialog) els.saveDialog.close();
@@ -3784,10 +4302,11 @@ els.saveForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   const actualPlayers = Math.max(0, Math.floor(Number(els.saveActual.value) || 0));
   const plannedPlayers = Math.max(0, Math.floor(Number(els.savePlanned.value) || 0));
+  const selectedFmt = els.saveFormat?.value || state.format || 'commander';
   const payload = {
     name: els.saveName.value.trim(),
     playedAt: els.saveDate.value,
-    format: 'commander',
+    format: selectedFmt,
     eventType: els.saveEventType.value,
     plannedPlayers,
     actualPlayers,
@@ -3795,7 +4314,7 @@ els.saveForm.addEventListener('submit', async (e) => {
     notes: els.saveNotes.value,
     config: {
       ...state,
-      format: 'commander',
+      format: selectedFmt,
       players: actualPlayers,
     },
   };
@@ -3817,8 +4336,9 @@ els.saveForm.addEventListener('submit', async (e) => {
 // --- History View ---
 
 async function refreshHistoryView() {
+  const fmtVal = els.histFormat?.value || 'all';
   const filters = {
-    format: 'commander',
+    format: fmtVal !== 'all' ? fmtVal : undefined,
     eventType: els.histEventType.value,
     from: els.histFrom.value,
     to: els.histTo.value,
@@ -3827,6 +4347,7 @@ async function refreshHistoryView() {
   const { items } = await listHistory(filters);
   cachedHistoryItems = items;
   if (
+    fmtVal === 'all' &&
     filters.eventType === 'all' &&
     !filters.from &&
     !filters.to &&
@@ -3936,10 +4457,19 @@ async function refreshHistoryView() {
     btnLoad.textContent = 'Cargar plantilla';
     btnLoad.addEventListener('click', () => {
       if (item.config && typeof item.config === 'object') {
+        const nextFormat = String(item.format || item.config.format || 'commander').toLowerCase();
+        const safeMeta = getFormatMeta(nextFormat);
         state = {
           ...defaultState(),
           ...item.config,
+          format: safeMeta.id,
+          eventType: String(item.eventType || safeMeta.defaultEventType || 'weekly'),
           profitMode: migrateProfitMode(item.config.profitMode),
+          limitedUnitsPerPlayer:
+            item.config.limitedUnitsPerPlayer ?? safeMeta.limitedDefaults?.unitsPerPlayer ?? 3,
+          limitedUnitCost:
+            item.config.limitedUnitCost ?? safeMeta.limitedDefaults?.unitCost ?? 3.4,
+          limitedExtraPerPlayer: item.config.limitedExtraPerPlayer ?? 0,
           prizes: Array.isArray(item.config.prizes)
             ? item.config.prizes.map((p) => ({ ...p, id: p.id || makeId() }))
             : [],
@@ -3948,7 +4478,9 @@ async function refreshHistoryView() {
           creditAutoApplied = false;
           state.prizes = state.prizes.filter((p) => !p.fromSimulator);
         }
+        examplePoolsLoadedFor = '';
         render();
+        if (isUserAuthenticated()) ensureExamplePoolsLoaded();
         switchView('designer');
         showToast(`Plantilla "${item.name}" cargada`);
       }
@@ -3962,7 +4494,11 @@ async function refreshHistoryView() {
     btnDel.setAttribute('aria-label', `Eliminar ${item.name}`);
     btnDel.addEventListener('click', async () => {
       const itemId = item.id || item._id;
-      await deleteHistoryItem(itemId);
+      const res = await deleteHistoryItem(itemId);
+      if (!res || !res.ok) {
+        showToast(res?.error || 'No se pudo eliminar el torneo.');
+        return;
+      }
       showToast('Torneo eliminado');
       await refreshHistoryCount();
       refreshHistoryView();
@@ -3976,7 +4512,7 @@ async function refreshHistoryView() {
   }
 }
 
-[els.histEventType, els.histFrom, els.histTo].forEach((el) => {
+[els.histFormat, els.histEventType, els.histFrom, els.histTo].filter(Boolean).forEach((el) => {
   el.addEventListener('change', refreshHistoryView);
 });
 els.histQ.addEventListener('input', refreshHistoryView);
@@ -3989,9 +4525,10 @@ els.btnExportHistory.addEventListener('click', () => {
 // --- Insights View ---
 
 async function refreshInsightsView() {
+  const fmtVal = els.insFormat?.value || 'all';
   const res = await fetchInsightsData({
     currency: state.currency,
-    format: 'commander',
+    format: fmtVal !== 'all' ? fmtVal : undefined,
     eventType: els.insEventType.value,
     from: els.insFrom.value,
     to: els.insTo.value,
@@ -4071,7 +4608,7 @@ async function refreshInsightsView() {
   }
 }
 
-[els.insEventType, els.insFrom, els.insTo].forEach((el) => {
+[els.insFormat, els.insEventType, els.insFrom, els.insTo].filter(Boolean).forEach((el) => {
   el.addEventListener('change', refreshInsightsView);
 });
 
@@ -4198,6 +4735,14 @@ els.btnApplyVouchers.addEventListener('click', () => {
   );
 });
 
+document.querySelectorAll('[data-sim-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    simMode = btn.dataset.simMode === '1v1' ? '1v1' : 'pod4';
+    simModeManualOverride = true;
+    renderCedhSimulator();
+  });
+});
+
 [
   els.cedhPlayers,
   els.cedhEntry,
@@ -4207,9 +4752,10 @@ els.btnApplyVouchers.addEventListener('click', () => {
   els.cedhDistPct,
   els.cedhMarginPct,
   els.cedhExtra,
+  els.simMaterialPerPlayer,
   els.cedhPreset,
   els.cedhRounding,
-].forEach((el) => {
+].filter(Boolean).forEach((el) => {
   el.addEventListener('input', renderCedhSimulator);
   el.addEventListener('change', renderCedhSimulator);
 });
@@ -4221,10 +4767,21 @@ els.btnCedhMatchEntry.addEventListener('click', () => {
 
 els.btnCedhImport.addEventListener('click', () => {
   const cur = calcTournament(getCalcInput());
-  els.cedhPlayers.value = String(Math.max(4, cur.basePlayers || 16));
+  const meta = getFormatMeta(state.format);
+  simMode = meta.matchMode;
+  simModeManualOverride = false;
+  const struct = calcMatchStructure(cur.basePlayers || 16, meta.id);
+  els.cedhPlayers.value = String(Math.max(meta.matchMode === '1v1' ? 2 : 4, cur.basePlayers || 16));
   els.cedhEntry.value = cur.entryFee.toFixed(2);
-  els.cedhPodPrize.value = cur.entryFee.toFixed(2);
+  els.cedhRounds.value = String(Math.max(1, struct.recommendedRounds || 3));
+  els.cedhPodPrize.value =
+    meta.matchMode === '1v1'
+      ? (cur.entryFee * 0.25).toFixed(2)
+      : cur.entryFee.toFixed(2);
   els.cedhExtra.value = String(cur.extraCosts || 0);
+  if (els.simMaterialPerPlayer) {
+    els.simMaterialPerPlayer.value = String(cur.limitedMaterialPerPlayer || 0);
+  }
   renderCedhSimulator();
   showToast('Datos importados de la calculadora.');
 });

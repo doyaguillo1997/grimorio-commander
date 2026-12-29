@@ -33,8 +33,221 @@ const ALLOWED_FORMATS = [
   'premodern',
   'draft',
   'sealed',
+  'prerelease',
   'other',
 ];
+
+export const TOURNAMENT_FORMATS = {
+  commander: {
+    id: 'commander',
+    label: 'Commander',
+    category: 'multiplayer',
+    matchMode: 'pod4',
+    isLimited: false,
+    scryfallQuery: 'f:commander',
+    hasReservedList: true,
+    defaultPlayers: 16,
+    playerPresets: [8, 12, 16, 20, 24, 32],
+    minStaplePrice: 2,
+    defaultEventType: 'weekly',
+  },
+  modern: {
+    id: 'modern',
+    label: 'Modern',
+    category: 'constructed',
+    matchMode: '1v1',
+    isLimited: false,
+    scryfallQuery: 'f:modern',
+    hasReservedList: false,
+    defaultPlayers: 16,
+    playerPresets: [8, 12, 16, 24, 32, 64],
+    minStaplePrice: 2,
+    defaultEventType: 'weekly',
+  },
+  standard: {
+    id: 'standard',
+    label: 'Standard',
+    category: 'constructed',
+    matchMode: '1v1',
+    isLimited: false,
+    scryfallQuery: 'f:standard',
+    hasReservedList: false,
+    defaultPlayers: 16,
+    playerPresets: [8, 12, 16, 24, 32, 64],
+    minStaplePrice: 1,
+    defaultEventType: 'fnm',
+  },
+  pioneer: {
+    id: 'pioneer',
+    label: 'Pioneer',
+    category: 'constructed',
+    matchMode: '1v1',
+    isLimited: false,
+    scryfallQuery: 'f:pioneer',
+    hasReservedList: false,
+    defaultPlayers: 16,
+    playerPresets: [8, 12, 16, 24, 32, 64],
+    minStaplePrice: 1,
+    defaultEventType: 'weekly',
+  },
+  pauper: {
+    id: 'pauper',
+    label: 'Pauper',
+    category: 'constructed',
+    matchMode: '1v1',
+    isLimited: false,
+    scryfallQuery: 'f:pauper',
+    hasReservedList: false,
+    defaultPlayers: 16,
+    playerPresets: [8, 12, 16, 24, 32, 64],
+    minStaplePrice: 0.5,
+    defaultEventType: 'weekly',
+  },
+  legacy: {
+    id: 'legacy',
+    label: 'Legacy',
+    category: 'constructed',
+    matchMode: '1v1',
+    isLimited: false,
+    scryfallQuery: 'f:legacy',
+    hasReservedList: true,
+    defaultPlayers: 16,
+    playerPresets: [8, 12, 16, 24, 32, 64],
+    minStaplePrice: 2,
+    defaultEventType: 'rcq',
+  },
+  vintage: {
+    id: 'vintage',
+    label: 'Vintage',
+    category: 'constructed',
+    matchMode: '1v1',
+    isLimited: false,
+    scryfallQuery: 'f:vintage',
+    hasReservedList: true,
+    defaultPlayers: 8,
+    playerPresets: [8, 12, 16, 24, 32],
+    minStaplePrice: 2,
+    defaultEventType: 'rcq',
+  },
+  premodern: {
+    id: 'premodern',
+    label: 'Premodern',
+    category: 'constructed',
+    matchMode: '1v1',
+    isLimited: false,
+    scryfallQuery: 'f:premodern',
+    hasReservedList: true,
+    defaultPlayers: 16,
+    playerPresets: [8, 12, 16, 24, 32],
+    minStaplePrice: 2,
+    defaultEventType: 'weekly',
+  },
+  draft: {
+    id: 'draft',
+    label: 'Draft',
+    category: 'limited',
+    matchMode: '1v1',
+    isLimited: true,
+    scryfallQuery: '',
+    hasReservedList: false,
+    defaultPlayers: 8,
+    playerPresets: [8, 12, 16, 24, 32],
+    minStaplePrice: 1,
+    defaultEventType: 'fnm',
+    limitedDefaults: {
+      unitsPerPlayer: 3,
+      unitCost: 3.4,
+      unitLabel: 'Sobres / jug.',
+      costLabel: 'Coste / sobre',
+    },
+  },
+  sealed: {
+    id: 'sealed',
+    label: 'Sealed',
+    category: 'limited',
+    matchMode: '1v1',
+    isLimited: true,
+    scryfallQuery: '',
+    hasReservedList: false,
+    defaultPlayers: 16,
+    playerPresets: [8, 12, 16, 24, 32, 64],
+    minStaplePrice: 1,
+    defaultEventType: 'weekly',
+    limitedDefaults: {
+      unitsPerPlayer: 6,
+      unitCost: 3.4,
+      unitLabel: 'Sobres / jug.',
+      costLabel: 'Coste / sobre',
+    },
+  },
+  prerelease: {
+    id: 'prerelease',
+    label: 'Presentación',
+    category: 'limited',
+    matchMode: '1v1',
+    isLimited: true,
+    scryfallQuery: '',
+    hasReservedList: false,
+    defaultPlayers: 16,
+    playerPresets: [8, 12, 16, 24, 32, 64],
+    minStaplePrice: 1,
+    defaultEventType: 'prerelease',
+    limitedDefaults: {
+      unitsPerPlayer: 1,
+      unitCost: 22,
+      unitLabel: 'Packs / jug.',
+      costLabel: 'Coste pack pres.',
+    },
+  },
+  other: {
+    id: 'other',
+    label: 'Otro 1v1',
+    category: 'constructed',
+    matchMode: '1v1',
+    isLimited: false,
+    scryfallQuery: '',
+    hasReservedList: true,
+    defaultPlayers: 16,
+    playerPresets: [8, 12, 16, 24, 32],
+    minStaplePrice: 1,
+    defaultEventType: 'weekly',
+  },
+};
+
+export function getFormatMeta(format = 'commander') {
+  const key = String(format ?? '').trim().toLowerCase();
+  return TOURNAMENT_FORMATS[key] || TOURNAMENT_FORMATS.commander;
+}
+
+export function calcMatchStructure(players = 0, format = 'commander') {
+  const n = Math.max(0, Math.floor(toNum(players) ?? 0));
+  const meta = getFormatMeta(format);
+  if (meta.matchMode === 'pod4') {
+    const fullTables = Math.floor(n / 4);
+    const remainder = n % 4;
+    return {
+      matchMode: 'pod4',
+      players: n,
+      tables: n > 0 ? Math.ceil(n / 4) : 0,
+      fullTables,
+      remainder,
+      byes: 0,
+      recommendedRounds: n >= 8 ? 3 : n >= 4 ? 2 : 0,
+      recommendedCut: n >= 16 ? 'Top 4' : null,
+    };
+  }
+  const tables = Math.floor(n / 2);
+  return {
+    matchMode: '1v1',
+    players: n,
+    tables,
+    fullTables: tables,
+    remainder: 0,
+    byes: n % 2,
+    recommendedRounds: n <= 1 ? 0 : Math.max(3, Math.ceil(Math.log2(n))),
+    recommendedCut: n >= 17 ? 'Top 8' : n >= 9 ? 'Top 4' : null,
+  };
+}
 
 const ALLOWED_EVENT_TYPES = ['fnm', 'weekly', 'rcq', 'prerelease', 'league', 'special'];
 
@@ -338,6 +551,141 @@ export function calcCedhDistribution(input = {}) {
   };
 }
 
+export function calcSwiss1v1Distribution(input = {}) {
+  const players = Math.max(0, Math.floor(toNum(input.players) ?? 16));
+  const entryFee = Math.max(0, toNum(input.entryFee) ?? 10);
+  const autoRounds = calcMatchStructure(players, 'modern').recommendedRounds || 4;
+  const rounds = Math.max(1, Math.floor(toNum(input.rounds) ?? autoRounds));
+  const winPrize = toNum(input.winPrize) ?? round2(entryFee * 0.25);
+  const drawRatePct = Math.min(100, Math.max(0, toNum(input.drawRatePct) ?? 10));
+  const distributePct = Math.min(200, Math.max(0, toNum(input.distributePct) ?? 100));
+  const storeMarginPct = Math.min(95, Math.max(0, toNum(input.storeMarginPct) ?? 0));
+  const extraCosts = Math.max(0, toNum(input.extraCosts) ?? 0);
+  const limitedMaterialPerPlayer = Math.max(0, toNum(input.limitedMaterialPerPlayer) ?? 0);
+  const topPreset = input.topPreset || 'swiss_top8';
+  const roundingStep = Math.max(0, toNum(input.roundingStep) ?? 1);
+
+  const grossRevenue = round2(players * entryFee);
+  const limitedMaterialTotal = round2(players * limitedMaterialPerPlayer);
+  const totalPrizePool = round2(grossRevenue * (distributePct / 100));
+  const matchesPerRound = Math.floor(players / 2);
+  const byesPerRound = players % 2;
+  const totalMatches = matchesPerRound * rounds;
+  const decidedMatches = Math.round(totalMatches * (1 - drawRatePct / 100));
+  const bountyPool = round2(decidedMatches * winPrize);
+  const bountyOverflow = round2(Math.max(0, bountyPool - totalPrizePool));
+  const positionPool = round2(Math.max(0, totalPrizePool - bountyPool));
+
+  let defs;
+  if (topPreset === 'none') {
+    defs = [];
+  } else if (topPreset === 'winner_all') {
+    defs = [{ place: '1º', from: 1, to: 1, sharePct: 100 }];
+  } else if (topPreset === 'swiss_top4') {
+    defs = [
+      { place: '1º', from: 1, to: 1, sharePct: 45 },
+      { place: '2º', from: 2, to: 2, sharePct: 25 },
+      { place: '3º-4º', from: 3, to: 4, sharePct: 30 },
+    ];
+  } else {
+    defs = [
+      { place: '1º', from: 1, to: 1, sharePct: 35 },
+      { place: '2º', from: 2, to: 2, sharePct: 20 },
+      { place: '3º-4º', from: 3, to: 4, sharePct: 25 },
+      { place: '5º-8º', from: 5, to: 8, sharePct: 20 },
+    ];
+  }
+
+  const activeDefs = [];
+  for (const d of defs) {
+    const end = Math.min(d.to, players);
+    const recipients = end - d.from + 1;
+    if (recipients <= 0) continue;
+    activeDefs.push({
+      place: d.from === end ? `${d.from}º` : `${d.from}º-${end}º`,
+      from: d.from,
+      to: end,
+      recipients,
+      sharePct: d.sharePct,
+    });
+  }
+
+  const sumPct = activeDefs.reduce((s, d) => s + d.sharePct, 0);
+  let allocatedPositionPool = 0;
+  const standingsRows = activeDefs.map((d) => {
+    const normPct = sumPct > 0 ? (d.sharePct / sumPct) * 100 : 0;
+    const rawPerPlayer = (positionPool * (normPct / 100)) / d.recipients;
+    const perPlayer =
+      roundingStep > 0
+        ? round2(Math.floor(rawPerPlayer / roundingStep + 1e-9) * roundingStep)
+        : round2(rawPerPlayer);
+    const total = round2(perPlayer * d.recipients);
+    allocatedPositionPool += total;
+    return { place: d.place, recipients: d.recipients, sharePct: round2(normPct), perPlayer, total };
+  });
+  allocatedPositionPool = round2(allocatedPositionPool);
+  const remainder = round2(positionPool - allocatedPositionPool);
+
+  const totalDistributedFace = round2(bountyPool + allocatedPositionPool);
+  const storeRealCost = round2(totalDistributedFace * (1 - storeMarginPct / 100));
+  const storeNetProfit = round2(grossRevenue - storeRealCost - extraCosts - limitedMaterialTotal);
+  const storeMarginOnRevenuePct =
+    grossRevenue > 0 ? round2((storeNetProfit / grossRevenue) * 100) : 0;
+
+  const firstBonus = standingsRows[0]?.perPlayer ?? 0;
+  const topCutBonus =
+    standingsRows.length > 2
+      ? standingsRows[2].perPlayer
+      : standingsRows.length > 1
+        ? standingsRows[1].perPlayer
+        : null;
+  const recordMatrix = [];
+  for (let wins = 0; wins <= rounds; wins += 1) {
+    const bounty = round2(wins * winPrize);
+    recordMatrix.push({
+      wins,
+      record: `${wins}-${rounds - wins}`,
+      bounty,
+      noTop: { total: bounty, net: round2(bounty - entryFee) },
+      topCut:
+        topCutBonus !== null
+          ? { total: round2(bounty + topCutBonus), net: round2(bounty + topCutBonus - entryFee) }
+          : null,
+      champion:
+        standingsRows.length > 0
+          ? { total: round2(bounty + firstBonus), net: round2(bounty + firstBonus - entryFee) }
+          : null,
+    });
+  }
+
+  return {
+    players,
+    entryFee,
+    rounds,
+    winPrize,
+    drawRatePct,
+    grossRevenue,
+    limitedMaterialPerPlayer,
+    limitedMaterialTotal,
+    totalPrizePool,
+    matchesPerRound,
+    byesPerRound,
+    totalMatches,
+    decidedMatches,
+    bountyPool,
+    bountyOverflow,
+    positionPool,
+    standingsRows,
+    allocatedPositionPool,
+    remainder,
+    totalDistributedFace,
+    storeRealCost,
+    storeNetProfit,
+    storeMarginOnRevenuePct,
+    recordMatrix,
+  };
+}
+
 export function calcPayouts(prizeItems = [], players = 0, entryFee = 0) {
   const nPlayers = Math.max(0, Math.floor(toNum(players) ?? 0));
   const fee = Math.max(0, Number.isFinite(entryFee) ? entryFee : 0);
@@ -467,10 +815,16 @@ export function calcBreakEvenSeries({ totalCost = 0, entryFees = [], maxPlayers 
   });
 }
 
-export function calcCostAtPlayers(prizeItems = [], extraCosts = 0, players = 0) {
+export function calcCostAtPlayers(
+  prizeItems = [],
+  extraCosts = 0,
+  players = 0,
+  perPlayerMaterialCost = 0
+) {
   const n = Math.max(0, Math.floor(toNum(players) ?? 0));
   const extra = toNum(extraCosts) ?? 0;
-  let sum = extra;
+  const material = Math.max(0, toNum(perPlayerMaterialCost) ?? 0);
+  let sum = extra + round2(material * n);
   for (const item of Array.isArray(prizeItems) ? prizeItems : []) {
     const mp = Math.max(0, Math.floor(toNum(item?.minPlayers) ?? 0));
     if (mp <= n) {
@@ -701,6 +1055,27 @@ export function calcVoucherDistribution(input = {}) {
         { place: '1º', from: 1, to: 1, sharePct: 50 },
         { place: '2º', from: 2, to: 2, sharePct: 30 },
         { place: '3º', from: 3, to: 3, sharePct: 20 },
+      ];
+    } else if (preset === 'swiss_podium') {
+      defs = [
+        { place: '1º', from: 1, to: 1, sharePct: 50 },
+        { place: '2º', from: 2, to: 2, sharePct: 30 },
+        { place: '3º-4º', from: 3, to: 4, sharePct: 20 },
+      ];
+    } else if (preset === 'swiss_top8_rcq') {
+      defs = [
+        { place: '1º', from: 1, to: 1, sharePct: 35 },
+        { place: '2º', from: 2, to: 2, sharePct: 20 },
+        { place: '3º-4º', from: 3, to: 4, sharePct: 25 },
+        { place: '5º-8º', from: 5, to: 8, sharePct: 20 },
+      ];
+    } else if (preset === 'swiss_top16') {
+      defs = [
+        { place: '1º', from: 1, to: 1, sharePct: 28 },
+        { place: '2º', from: 2, to: 2, sharePct: 16 },
+        { place: '3º-4º', from: 3, to: 4, sharePct: 18 },
+        { place: '5º-8º', from: 5, to: 8, sharePct: 20 },
+        { place: '9º-16º', from: 9, to: 16, sharePct: 18 },
       ];
     } else if (preset === 'top8') {
       defs = [
@@ -1063,24 +1438,37 @@ export function calcExampleCardCost(card, currency = 'eur') {
   };
 }
 
-export function buildCommanderExampleLists({
+export function buildFormatExampleLists({
+  format = 'commander',
   cards = [],
   cedhCards = null,
+  metaMap = null,
   revenue = 0,
   players = 16,
   entryFee = 15,
   budgetPct = 85,
   includeReserved = false,
   extraCosts = 0,
+  limitedMaterialTotal = 0,
   currency = 'eur',
   variantSeed = 0,
 } = {}) {
+  const formatMeta = getFormatMeta(format);
+  const allowRl = formatMeta.hasReservedList && !!includeReserved;
   const pct = Math.min(200, Math.max(0, toNum(budgetPct) ?? 85));
   const rev = Math.max(0, toNum(revenue) ?? 0);
   const extra = Math.max(0, toNum(extraCosts) ?? 0);
+  const matTotal = Math.max(0, toNum(limitedMaterialTotal) ?? 0);
   const nPlayers = Math.max(0, Math.floor(toNum(players) ?? 16));
   const seed = Math.max(0, Math.floor(toNum(variantSeed) ?? 0));
   const targetBudget = round2(rev * (pct / 100));
+
+  const lookupMetaPct = (cardName) => {
+    if (!(metaMap instanceof Map) || !metaMap.size) return null;
+    const fullKey = String(cardName || '').trim().toLowerCase();
+    const hit = metaMap.get(fullKey) || metaMap.get(fullKey.split(' // ')[0].trim());
+    return hit && Number.isFinite(Number(hit.metaPct)) ? Number(hit.metaPct) : null;
+  };
 
   const buildPool = (rawList) => {
     const seenNames = new Set();
@@ -1091,9 +1479,9 @@ export function buildCommanderExampleLists({
       if (!key || seenNames.has(key)) continue;
       const costInfo = calcExampleCardCost(card, currency);
       if (costInfo.marketPrice <= 0) continue;
-      if (!includeReserved && costInfo.isReserved) continue;
+      if (!allowRl && costInfo.isReserved) continue;
       seenNames.add(key);
-      out.push({ card, ...costInfo });
+      out.push({ card, ...costInfo, metaPct: lookupMetaPct(card.name) });
     }
     return out;
   };
@@ -1114,8 +1502,12 @@ export function buildCommanderExampleLists({
 
     const scored = eligible.map((c) => {
       const dist = Math.abs(c.effectiveCost - targetUnit) / Math.max(1, targetUnit);
-      const rlBonus = preferReserved && includeReserved && c.isReserved ? -0.35 : 0;
-      return { c, score: dist + rlBonus };
+      const rlBonus = preferReserved && allowRl && c.isReserved ? -0.35 : 0;
+      const metaBonus =
+        formatMeta.matchMode === '1v1' && c.metaPct > 0
+          ? -Math.min(0.45, (c.metaPct / 100) * 0.9)
+          : 0;
+      return { c, score: dist + rlBonus + metaBonus };
     });
     scored.sort((a, b) => a.score - b.score);
 
@@ -1127,70 +1519,124 @@ export function buildCommanderExampleLists({
     return scored[idx].c;
   };
 
-  const templates = [
-    {
-      id: 'pod_final',
-      category: 'commander',
-      isCedh: false,
-      name: 'Pod Final · Top 4',
-      subtitle: 'Alta recompensa en la mesa final',
-      slots: [
-        { place: '1º', weight: 0.45, qty: 1, maxRecipients: 1, preferRl: true },
-        { place: '2º', weight: 0.25, qty: 1, maxRecipients: 2, preferRl: true },
-        { place: '3º-4º', weight: 0.3, qty: 1, maxRecipients: 4, preferRl: false },
-      ],
-    },
-    {
-      id: 'balanced_raffle',
-      category: 'commander',
-      isCedh: false,
-      name: 'Equilibrada · Top 4 + Sorteo',
-      subtitle: 'Mesa final + incentivo para todos',
-      slots: [
-        { place: '1º', weight: 0.36, qty: 1, maxRecipients: 1, preferRl: true },
-        { place: '2º', weight: 0.22, qty: 1, maxRecipients: 2, preferRl: true },
-        { place: '3º-4º', weight: 0.24, qty: 1, maxRecipients: 4, preferRl: false },
-        { place: 'Sorteo', weight: 0.18, qty: 2, maxRecipients: 1, preferRl: false },
-      ],
-    },
-    {
-      id: 'wide_pods',
-      category: 'commander',
-      isCedh: false,
-      name: 'Reparto Amplio · Top 8',
-      subtitle: 'Premia dos mesas completas',
-      slots: [
-        { place: '1º', weight: 0.28, qty: 1, maxRecipients: 1, preferRl: true },
-        { place: '2º', weight: 0.18, qty: 1, maxRecipients: 2, preferRl: true },
-        { place: '3º-4º', weight: 0.22, qty: 1, maxRecipients: 4, preferRl: false },
-        { place: '5º-8º', weight: 0.32, qty: 1, maxRecipients: 8, preferRl: false },
-      ],
-    },
-    {
-      id: 'cedh_pod_final',
-      category: 'cedh',
-      isCedh: true,
-      name: 'cEDH · Mesa Final (55/15/15/15)',
-      subtitle: 'Staple top al campeón y 3 staples iguales para 2º-4º',
-      slots: [
-        { place: '1º', weight: 0.55, qty: 1, maxRecipients: 1, preferRl: true },
-        { place: '2º-4º', weight: 0.45, qty: 1, maxRecipients: 4, preferRl: false },
-      ],
-    },
-    {
-      id: 'cedh_top8_meta',
-      category: 'cedh',
-      isCedh: true,
-      name: 'cEDH · Pod Final + Semifinalistas',
-      subtitle: 'Premios meta cEDH para Top 4 y staples jugables en 5º-8º',
-      slots: [
-        { place: '1º', weight: 0.34, qty: 1, maxRecipients: 1, preferRl: true },
-        { place: '2º', weight: 0.22, qty: 1, maxRecipients: 2, preferRl: true },
-        { place: '3º-4º', weight: 0.24, qty: 1, maxRecipients: 4, preferRl: false },
-        { place: '5º-8º', weight: 0.2, qty: 1, maxRecipients: 8, preferRl: false },
-      ],
-    },
-  ];
+  const templates =
+    formatMeta.matchMode === 'pod4'
+      ? [
+          {
+            id: 'pod_final',
+            category: 'commander',
+            isCedh: false,
+            name: 'Pod Final · Top 4',
+            subtitle: 'Alta recompensa en la mesa final',
+            slots: [
+              { place: '1º', weight: 0.45, qty: 1, maxRecipients: 1, preferRl: true },
+              { place: '2º', weight: 0.25, qty: 1, maxRecipients: 2, preferRl: true },
+              { place: '3º-4º', weight: 0.3, qty: 1, maxRecipients: 4, preferRl: false },
+            ],
+          },
+          {
+            id: 'balanced_raffle',
+            category: 'commander',
+            isCedh: false,
+            name: 'Equilibrada · Top 4 + Sorteo',
+            subtitle: 'Mesa final + incentivo para todos',
+            slots: [
+              { place: '1º', weight: 0.36, qty: 1, maxRecipients: 1, preferRl: true },
+              { place: '2º', weight: 0.22, qty: 1, maxRecipients: 2, preferRl: true },
+              { place: '3º-4º', weight: 0.24, qty: 1, maxRecipients: 4, preferRl: false },
+              { place: 'Sorteo', weight: 0.18, qty: 2, maxRecipients: 1, preferRl: false },
+            ],
+          },
+          {
+            id: 'wide_pods',
+            category: 'commander',
+            isCedh: false,
+            name: 'Reparto Amplio · Top 8',
+            subtitle: 'Premia dos mesas completas',
+            slots: [
+              { place: '1º', weight: 0.28, qty: 1, maxRecipients: 1, preferRl: true },
+              { place: '2º', weight: 0.18, qty: 1, maxRecipients: 2, preferRl: true },
+              { place: '3º-4º', weight: 0.22, qty: 1, maxRecipients: 4, preferRl: false },
+              { place: '5º-8º', weight: 0.32, qty: 1, maxRecipients: 8, preferRl: false },
+            ],
+          },
+          {
+            id: 'cedh_pod_final',
+            category: 'cedh',
+            isCedh: true,
+            name: 'cEDH · Mesa Final (55/15/15/15)',
+            subtitle: 'Staple top al campeón y 3 staples iguales para 2º-4º',
+            slots: [
+              { place: '1º', weight: 0.55, qty: 1, maxRecipients: 1, preferRl: true },
+              { place: '2º-4º', weight: 0.45, qty: 1, maxRecipients: 4, preferRl: false },
+            ],
+          },
+          {
+            id: 'cedh_top8_meta',
+            category: 'cedh',
+            isCedh: true,
+            name: 'cEDH · Pod Final + Semifinalistas',
+            subtitle: 'Premios meta cEDH para Top 4 y staples jugables en 5º-8º',
+            slots: [
+              { place: '1º', weight: 0.34, qty: 1, maxRecipients: 1, preferRl: true },
+              { place: '2º', weight: 0.22, qty: 1, maxRecipients: 2, preferRl: true },
+              { place: '3º-4º', weight: 0.24, qty: 1, maxRecipients: 4, preferRl: false },
+              { place: '5º-8º', weight: 0.2, qty: 1, maxRecipients: 8, preferRl: false },
+            ],
+          },
+        ]
+      : [
+          {
+            id: 'top4_classic',
+            category: '1v1',
+            isCedh: false,
+            name: 'Top 4 Semanal (45/25/15/15)',
+            subtitle: `Ideal para FNM o semanal ${formatMeta.label} de 8–16 jug.`,
+            slots: [
+              { place: '1º', weight: 0.45, qty: 1, maxRecipients: 1, preferRl: true },
+              { place: '2º', weight: 0.25, qty: 1, maxRecipients: 2, preferRl: true },
+              { place: '3º-4º', weight: 0.3, qty: 1, maxRecipients: 4, preferRl: false },
+            ],
+          },
+          {
+            id: 'top8_rcq',
+            category: '1v1',
+            isCedh: false,
+            name: 'Top 8 Competitivo / RCQ (35/20/25/20)',
+            subtitle: `Reparto estándar de eliminatoria Top 8 en ${formatMeta.label}`,
+            slots: [
+              { place: '1º', weight: 0.35, qty: 1, maxRecipients: 1, preferRl: true },
+              { place: '2º', weight: 0.2, qty: 1, maxRecipients: 2, preferRl: true },
+              { place: '3º-4º', weight: 0.25, qty: 1, maxRecipients: 4, preferRl: false },
+              { place: '5º-8º', weight: 0.2, qty: 1, maxRecipients: 8, preferRl: false },
+            ],
+          },
+          {
+            id: 'top4_raffle',
+            category: '1v1',
+            isCedh: false,
+            name: 'Top 4 + Sorteo',
+            subtitle: 'Premia al Top 4 y añade dos incentivos al sorteo',
+            slots: [
+              { place: '1º', weight: 0.36, qty: 1, maxRecipients: 1, preferRl: true },
+              { place: '2º', weight: 0.22, qty: 1, maxRecipients: 2, preferRl: true },
+              { place: '3º-4º', weight: 0.24, qty: 1, maxRecipients: 4, preferRl: false },
+              { place: 'Sorteo', weight: 0.18, qty: 2, maxRecipients: 1, preferRl: false },
+            ],
+          },
+          {
+            id: 'podium_8',
+            category: '1v1',
+            isCedh: false,
+            name: 'Podio 8 Jugadores (50/30/20)',
+            subtitle: 'Reparto concentrado para eventos compactos 1v1',
+            slots: [
+              { place: '1º', weight: 0.5, qty: 1, maxRecipients: 1, preferRl: true },
+              { place: '2º', weight: 0.3, qty: 1, maxRecipients: 2, preferRl: false },
+              { place: '3º', weight: 0.2, qty: 1, maxRecipients: 3, preferRl: false },
+            ],
+          },
+        ];
 
   const lists = templates.map((tpl, tIdx) => {
     const activePool = tpl.isCedh ? cedhPool : generalPool;
@@ -1249,6 +1695,7 @@ export function buildCommanderExampleLists({
         isReserved: picked.isReserved,
         isOld: picked.isOld,
         hasSurcharge: picked.hasSurcharge,
+        metaPct: picked.metaPct ?? null,
       });
     }
 
@@ -1263,23 +1710,30 @@ export function buildCommanderExampleLists({
       totalEffectiveCost,
       surchargeTotal,
       remainingBudget: round2(Math.max(0, targetBudget - totalEffectiveCost)),
-      storeNetProfit: round2(rev - totalEffectiveCost - extra),
+      storeNetProfit: round2(rev - totalEffectiveCost - extra - matTotal),
       hasReserved,
       hasOld,
     };
   });
 
   return {
+    format: formatMeta.id,
+    matchMode: formatMeta.matchMode,
     targetBudget,
     budgetPct: pct,
-    includeReserved: !!includeReserved,
+    includeReserved: allowRl,
     revenue: rev,
     entryFee: round2(Math.max(0, toNum(entryFee) ?? 0)),
     lists,
   };
 }
 
+export function buildCommanderExampleLists(opts = {}) {
+  return buildFormatExampleLists({ format: 'commander', ...opts });
+}
+
 export function calcTournament(input = {}) {
+  const formatMeta = getFormatMeta(input.format);
   const players = Math.max(0, Math.floor(toNum(input.players) ?? 0));
   const basePlayers =
     toNum(input.basePlayers) !== null ? Math.max(0, Math.floor(toNum(input.basePlayers))) : players;
@@ -1292,6 +1746,21 @@ export function calcTournament(input = {}) {
   const roundingStep = toNum(input.roundingStep) ?? 0;
   const prizeBudget = toNum(input.prizeBudget) ?? 0;
   const rawPrizes = Array.isArray(input.prizes) ? input.prizes : [];
+
+  const limitedUnitsPerPlayer = formatMeta.isLimited
+    ? toNum(input.limitedUnitsPerPlayer) ?? formatMeta.limitedDefaults.unitsPerPlayer
+    : 0;
+  const limitedUnitCost = formatMeta.isLimited
+    ? toNum(input.limitedUnitCost) ?? formatMeta.limitedDefaults.unitCost
+    : 0;
+  const limitedExtraPerPlayer = formatMeta.isLimited
+    ? toNum(input.limitedExtraPerPlayer) ?? 0
+    : 0;
+  const limitedMaterialPerPlayer = formatMeta.isLimited
+    ? round2(limitedUnitsPerPlayer * limitedUnitCost + limitedExtraPerPlayer)
+    : 0;
+  const baseLimitedMaterialTotal = round2(limitedMaterialPerPlayer * basePlayers);
+  const limitedMaterialTotal = round2(limitedMaterialPerPlayer * players);
 
   let prizeTotal = 0;
   let prizeMarketTotal = 0;
@@ -1371,7 +1840,7 @@ export function calcTournament(input = {}) {
   const costAtBaseOf = (item) =>
     round2(item.unitPrice * item.qty * getPlaceMultiplier(item.place, basePlayers));
   const basePrizeTotal = round2(basePrizeItems.reduce((s, item) => s + costAtBaseOf(item), 0));
-  const baseTotalCost = round2(basePrizeTotal + extraCosts);
+  const baseTotalCost = round2(basePrizeTotal + extraCosts + baseLimitedMaterialTotal);
 
   const extraTierTargets = Array.isArray(input.tierTargets)
     ? input.tierTargets.map((n) => Math.floor(toNum(n) ?? 0)).filter((n) => n > 0)
@@ -1388,7 +1857,7 @@ export function calcTournament(input = {}) {
   prizeTotal = round2(prizeTotal);
   prizeMarketTotal = round2(prizeMarketTotal);
   const acquisitionSavings = round2(prizeMarketTotal - prizeTotal);
-  const totalCost = round2(prizeTotal + extraCosts);
+  const totalCost = round2(prizeTotal + extraCosts + limitedMaterialTotal);
 
   let requiredRevenue = totalCost;
   let rawEntryFee = 0;
@@ -1408,13 +1877,13 @@ export function calcTournament(input = {}) {
       basePrizeItems.reduce(
         (s, item) => s + costAtBaseOf(item) / (1 - item.marginPct / 100),
         0
-      ) + extraCosts
+      ) + extraCosts + baseLimitedMaterialTotal
     );
     requiredRevenue = round2(
       activePrizeItems.reduce(
         (s, item) => s + item.lineTotal / (1 - item.marginPct / 100),
         0
-      ) + extraCosts
+      ) + extraCosts + limitedMaterialTotal
     );
     rawEntryFee = basePlayers > 0 ? round2(baseRequired / basePlayers) : 0;
     entryFee = basePlayers > 0 ? roundUpToStep(baseRequired / basePlayers, roundingStep) : 0;
@@ -1445,13 +1914,18 @@ export function calcTournament(input = {}) {
       const activeAtN = prizeItems.filter((i) => i.minPlayers <= n);
       const tierPrizeCost = round2(activeAtN.reduce((s, i) => s + itemCostAtN(i), 0));
       const tierPrizeMarket = round2(activeAtN.reduce((s, i) => s + itemMarketAtN(i), 0));
-      const tierTotalCost = round2(tierPrizeCost + extraCosts);
+      const tierLimitedCost = round2(limitedMaterialPerPlayer * n);
+      const tierTotalCost = round2(tierPrizeCost + extraCosts + tierLimitedCost);
       const deltaPlayers = Math.max(0, n - prevPlayers);
+      const addedLimitedCost = round2(limitedMaterialPerPlayer * deltaPlayers);
       const incrementalRevenue = round2(deltaPlayers * entryFee);
-      const incrementalBalance = round2(incrementalRevenue - addedCost);
+      const incrementalBalance = round2(incrementalRevenue - addedCost - addedLimitedCost);
       const totalRevenue = round2(n * entryFee);
       const netProfit = round2(totalRevenue - tierTotalCost);
-      const coveredByIncrement = n > prevPlayers ? addedCost <= incrementalRevenue + 1e-9 : addedCost <= 1e-9;
+      const coveredByIncrement =
+        n > prevPlayers
+          ? addedCost + addedLimitedCost <= incrementalRevenue + 1e-9
+          : addedCost + addedLimitedCost <= 1e-9;
       const coversTotalCost = netProfit >= -1e-9;
       const isCovered = coversTotalCost && coveredByIncrement;
 
@@ -1484,8 +1958,21 @@ export function calcTournament(input = {}) {
   const revenueSharePct = actualRevenue > 0 ? round2((prizeTotal / actualRevenue) * 100) : 0;
   const playerReturnPct = actualRevenue > 0 ? round2((prizeMarketTotal / actualRevenue) * 100) : 0;
   const profitPerPlayer = players > 0 ? round2(actualProfit / players) : 0;
-  const breakEvenPlayers =
-    totalCost <= 0 ? 0 : entryFee > 0 ? Math.ceil(totalCost / entryFee - 1e-9) : null;
+  let breakEvenPlayers;
+  if (limitedMaterialPerPlayer > 0) {
+    const nonMaterialCost = round2(prizeTotal + extraCosts);
+    const netPerPlayer = round2(entryFee - limitedMaterialPerPlayer);
+    if (nonMaterialCost <= 0 && netPerPlayer >= -1e-9) {
+      breakEvenPlayers = 0;
+    } else if (netPerPlayer <= 1e-9) {
+      breakEvenPlayers = null;
+    } else {
+      breakEvenPlayers = Math.ceil(nonMaterialCost / netPerPlayer - 1e-9);
+    }
+  } else {
+    breakEvenPlayers =
+      totalCost <= 0 ? 0 : entryFee > 0 ? Math.ceil(totalCost / entryFee - 1e-9) : null;
+  }
   const budgetUsedPct = prizeBudget > 0 ? round2((prizeTotal / prizeBudget) * 100) : null;
   const payouts = calcPayouts(activePrizeItems, players, entryFee);
   const deadStockLiquidatedCost = costMix.raffleStock.cost;
@@ -1508,6 +1995,15 @@ export function calcTournament(input = {}) {
   });
 
   return {
+    format: formatMeta.id,
+    matchMode: formatMeta.matchMode,
+    isLimited: formatMeta.isLimited,
+    limitedUnitsPerPlayer,
+    limitedUnitCost,
+    limitedExtraPerPlayer,
+    limitedMaterialPerPlayer,
+    limitedMaterialTotal,
+    baseLimitedMaterialTotal,
     players,
     basePlayers,
     basePrizeTotal,
@@ -1620,6 +2116,16 @@ export function buildTournamentRecord(payload = {}) {
     prizeBudget: toNum(rawConfig.prizeBudget) ?? 0,
     roundingStep: toNum(rawConfig.roundingStep) ?? 0,
     format,
+    ...(getFormatMeta(format).isLimited
+      ? {
+          limitedUnitsPerPlayer:
+            toNum(rawConfig.limitedUnitsPerPlayer) ??
+            getFormatMeta(format).limitedDefaults.unitsPerPlayer,
+          limitedUnitCost:
+            toNum(rawConfig.limitedUnitCost) ?? getFormatMeta(format).limitedDefaults.unitCost,
+          limitedExtraPerPlayer: toNum(rawConfig.limitedExtraPerPlayer) ?? 0,
+        }
+      : {}),
     prizes,
   };
 
@@ -1630,6 +2136,8 @@ export function buildTournamentRecord(payload = {}) {
     prizeCost: res.prizeTotal,
     prizeMarket: res.prizeMarketTotal,
     extraCosts: res.extraCosts,
+    limitedMaterialCost: res.limitedMaterialTotal,
+    limitedMaterialPerPlayer: res.limitedMaterialPerPlayer,
     totalCost: res.totalCost,
     netProfit: res.actualProfit,
     profitMarginPct: res.profitMarginPct,

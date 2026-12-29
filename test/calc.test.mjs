@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import {
   CEDH_TOP_STAPLE_NAMES,
   MAX_PRIZE_MARGIN_PCT,
+  TOURNAMENT_FORMATS,
   buildCommanderExampleLists,
+  buildFormatExampleLists,
   buildCreditPrizeItems,
   buildTournamentRecord,
   calcBreakEvenSeries,
@@ -12,14 +14,17 @@ import {
   calcCostAtPlayers,
   calcCreditPotAvailable,
   calcExampleCardCost,
+  calcMatchStructure,
   calcPayouts,
   calcPrizeMarginContribution,
   calcPrizeUnitPrice,
   calcProfitTargetAdvice,
+  calcSwiss1v1Distribution,
   calcTemporalInsights,
   calcTournament,
   calcVoucherDistribution,
   copyTierPrizes,
+  getFormatMeta,
   getMarketPrice,
   getPlaceMultiplier,
   isCedhStaple,
@@ -33,6 +38,14 @@ import {
   getCardSaltScore,
   sortCardsBySalt,
 } from '../public/salt-scores.mjs';
+import {
+  buildMetaStaplesMap,
+  extractMtgTop8MetaId,
+  getCardMetaInfo,
+  getTopMetaNames,
+  parseMtgTop8TopCardsHtml,
+  sortCardsByMeta,
+} from '../public/meta-staples.mjs';
 
 test('getMarketPrice picks currency & finish with opposite-finish fallback', () => {
   const prices = { eur: '12.50', eur_foil: null, usd: '14.00', usd_foil: '25.00' };
@@ -1339,6 +1352,15 @@ test('R5 & UI contracts: modes, no forbidden strings/inputs, themes, guest gatin
   assert.match(stylesCss, /Chaos/);
   assert.match(stylesCss, /:root\[data-theme="space-marines"\]/);
 
+  // Multi-format, limited material costs, Ligas Beta & TopCut branding
+  assert.match(html, /id="select-format"/);
+  assert.match(html, /id="select-event-type"/);
+  assert.match(html, /id="limited-cost-section"/);
+  assert.match(html, /id="view-leagues-beta"/);
+  assert.match(html, /data-view="leagues-beta"/);
+  assert.match(html, /TopCut/);
+  assert.equal(/Commander Calc/i.test(html), false, 'Old brand "Commander Calc" should be replaced by TopCut');
+
   // Gate 2 UI contracts: effectivePlayers in buildCreditPrizeItems, fixed-prizes cleanup, static vouchers
   const buildCreditCalls = appJs.match(/buildCreditPrizeItems\([\s\S]*?\)/g) || [];
   assert.ok(buildCreditCalls.length >= 2, 'Expected buildCreditPrizeItems calls in syncCreditAutoPrizes and btnApplyVouchers');
@@ -1385,4 +1407,305 @@ test('Gate 2: buildCreditPrizeItems keeps qty=1 for Participación/Todos and avo
       assert.equal(tour.prizeMarketTotal, 60);
     }
   }
+});
+
+test('TOURNAMENT_FORMATS & getFormatMeta expose Commander, 1v1 constructed, and 3 limited formats', () => {
+  assert.equal(TOURNAMENT_FORMATS.commander.matchMode, 'pod4');
+  assert.equal(TOURNAMENT_FORMATS.commander.hasReservedList, true);
+  assert.equal(TOURNAMENT_FORMATS.modern.matchMode, '1v1');
+  assert.equal(TOURNAMENT_FORMATS.modern.hasReservedList, false);
+  assert.equal(TOURNAMENT_FORMATS.pauper.minStaplePrice, 0.5);
+  assert.equal(TOURNAMENT_FORMATS.legacy.hasReservedList, true);
+
+  for (const id of ['draft', 'sealed', 'prerelease']) {
+    const meta = getFormatMeta(id);
+    assert.equal(meta.isLimited, true);
+    assert.equal(meta.matchMode, '1v1');
+    assert.equal(meta.hasReservedList, false);
+    assert.ok(meta.limitedDefaults.unitsPerPlayer > 0);
+    assert.ok(meta.limitedDefaults.unitCost > 0);
+  }
+  assert.equal(getFormatMeta('unknown-format').id, 'commander');
+});
+
+test('calcMatchStructure handles Commander pods and 1v1 Swiss tables, byes, rounds & cut', () => {
+  const pod16 = calcMatchStructure(16, 'commander');
+  assert.equal(pod16.matchMode, 'pod4');
+  assert.equal(pod16.tables, 4);
+  assert.equal(pod16.remainder, 0);
+  assert.equal(pod16.byes, 0);
+  assert.equal(pod16.recommendedCut, 'Top 4');
+
+  const pod14 = calcMatchStructure(14, 'commander');
+  assert.equal(pod14.tables, 4);
+  assert.equal(pod14.fullTables, 3);
+  assert.equal(pod14.remainder, 2);
+
+  const s8 = calcMatchStructure(8, 'modern');
+  assert.equal(s8.matchMode, '1v1');
+  assert.equal(s8.tables, 4);
+  assert.equal(s8.byes, 0);
+  assert.equal(s8.recommendedRounds, 3);
+  assert.equal(s8.recommendedCut, null);
+
+  const s9 = calcMatchStructure(9, 'standard');
+  assert.equal(s9.tables, 4);
+  assert.equal(s9.byes, 1);
+  assert.equal(s9.recommendedRounds, 4);
+  assert.equal(s9.recommendedCut, 'Top 4');
+
+  const s17 = calcMatchStructure(17, 'pioneer');
+  assert.equal(s17.tables, 8);
+  assert.equal(s17.byes, 1);
+  assert.equal(s17.recommendedRounds, 5);
+  assert.equal(s17.recommendedCut, 'Top 8');
+});
+
+test('Limited formats account for per-player material cost in calcTournament, break-even, tiers & record', () => {
+  const draft = calcTournament({
+    format: 'draft',
+    players: 8,
+    currency: 'eur',
+    profitMode: 'entry',
+    fixedEntryFee: 15,
+    extraCosts: 10,
+    limitedUnitsPerPlayer: 3,
+    limitedUnitCost: 3.5,
+    limitedExtraPerPlayer: 0.5,
+    prizes: [{ kind: 'sealed', place: '1º', qty: 2, manualCost: 3.5, marketValue: 5.5 }],
+  });
+  assert.equal(draft.isLimited, true);
+  assert.equal(draft.limitedMaterialPerPlayer, 11);
+  assert.equal(draft.limitedMaterialTotal, 88);
+  assert.equal(draft.prizeTotal, 7);
+  assert.equal(draft.totalCost, 105);
+  assert.equal(draft.actualRevenue, 120);
+  assert.equal(draft.actualProfit, 15);
+  // nonMaterialCost = 17, netPerPlayer = 15 - 11 = 4 -> ceil(17 / 4) = 5
+  assert.equal(draft.breakEvenPlayers, 5);
+  assert.equal(calcCostAtPlayers(draft.prizeItems, 10, 12, 11), 7 + 10 + 132);
+
+  // Impossible break-even when entry fee <= material per player
+  const underwater = calcTournament({
+    format: 'prerelease',
+    players: 16,
+    profitMode: 'entry',
+    fixedEntryFee: 20,
+    limitedUnitsPerPlayer: 1,
+    limitedUnitCost: 22,
+  });
+  assert.equal(underwater.breakEvenPlayers, null);
+
+  // Constructed ignores limited inputs
+  const modern = calcTournament({
+    format: 'modern',
+    players: 16,
+    profitMode: 'entry',
+    fixedEntryFee: 10,
+    limitedUnitsPerPlayer: 3,
+    limitedUnitCost: 10,
+  });
+  assert.equal(modern.isLimited, false);
+  assert.equal(modern.limitedMaterialPerPlayer, 0);
+  assert.equal(modern.limitedMaterialTotal, 0);
+
+  // Record preserves limited config & metrics
+  const rec = buildTournamentRecord({
+    name: 'FNM Draft',
+    format: 'draft',
+    eventType: 'fnm',
+    plannedPlayers: 8,
+    actualPlayers: 8,
+    config: {
+      currency: 'eur',
+      profitMode: 'entry',
+      fixedEntryFee: 15,
+      limitedUnitsPerPlayer: 3,
+      limitedUnitCost: 3.5,
+      limitedExtraPerPlayer: 0,
+      prizes: [],
+    },
+  });
+  assert.equal(rec.config.limitedUnitsPerPlayer, 3);
+  assert.equal(rec.metrics.limitedMaterialPerPlayer, 10.5);
+  assert.equal(rec.metrics.limitedMaterialCost, 84);
+});
+
+test('calcVoucherDistribution supports 1v1 Swiss presets', () => {
+  const rcq = calcVoucherDistribution({
+    revenue: 320,
+    players: 32,
+    entryFee: 10,
+    distributePct: 100,
+    storeMarginPct: 40,
+    preset: 'swiss_top8_rcq',
+    roundingStep: 0,
+  });
+  assert.equal(rcq.rows.length, 4);
+  assert.equal(rcq.rows[0].sharePct, 35);
+  assert.equal(rcq.rows[3].place, '5º-8º');
+
+  const top16 = calcVoucherDistribution({
+    revenue: 640,
+    players: 32,
+    entryFee: 20,
+    distributePct: 100,
+    storeMarginPct: 40,
+    preset: 'swiss_top16',
+    roundingStep: 0,
+  });
+  assert.equal(top16.rows.length, 5);
+  assert.equal(top16.rows[4].place, '9º-16º');
+
+  const pod = calcVoucherDistribution({
+    revenue: 160,
+    players: 16,
+    entryFee: 10,
+    distributePct: 100,
+    storeMarginPct: 40,
+    preset: 'swiss_podium',
+    roundingStep: 0,
+  });
+  assert.equal(pod.rows.length, 3);
+  assert.equal(pod.rows[0].sharePct, 50);
+});
+
+test('calcSwiss1v1Distribution computes matches, draws, overflow, material cost & record matrix', () => {
+  const res = calcSwiss1v1Distribution({
+    players: 17,
+    entryFee: 15,
+    rounds: 4,
+    winPrize: 3,
+    drawRatePct: 10,
+    distributePct: 100,
+    storeMarginPct: 20,
+    extraCosts: 5,
+    limitedMaterialPerPlayer: 2,
+    topPreset: 'swiss_top8',
+    roundingStep: 1,
+  });
+  assert.equal(res.matchesPerRound, 8);
+  assert.equal(res.byesPerRound, 1);
+  assert.equal(res.totalMatches, 32);
+  assert.equal(res.decidedMatches, 29);
+  assert.equal(res.bountyPool, 87);
+  assert.equal(res.bountyOverflow, 0);
+  assert.equal(res.grossRevenue, 255);
+  assert.equal(res.positionPool, 168);
+  assert.equal(res.limitedMaterialTotal, 34);
+  assert.equal(res.recordMatrix.length, 5);
+  assert.equal(res.recordMatrix[0].record, '0-4');
+  assert.equal(res.recordMatrix[4].record, '4-0');
+});
+
+test('buildFormatExampleLists produces 1v1 lists without RL for Modern and keeps Commander alias', () => {
+  const sample = [
+    { id: '1', name: 'Thoughtseize', releasedAt: '2020-08-07', reserved: false, prices: { eur: '15' } },
+    { id: '2', name: 'Fatal Push', releasedAt: '2020-08-07', reserved: false, prices: { eur: '3' } },
+    { id: '3', name: 'Ragavan', releasedAt: '2021-06-18', reserved: false, prices: { eur: '35' } },
+    { id: '4', name: 'Force of Negation', releasedAt: '2022-07-08', reserved: false, prices: { eur: '42' } },
+    { id: '5', name: 'Black Lotus', releasedAt: '1993-08-05', reserved: true, prices: { eur: '50' } },
+  ];
+  const mod = buildFormatExampleLists({
+    format: 'modern',
+    cards: sample,
+    revenue: 240,
+    players: 16,
+    entryFee: 15,
+    includeReserved: true,
+    limitedMaterialTotal: 40,
+  });
+  assert.equal(mod.format, 'modern');
+  assert.equal(mod.matchMode, '1v1');
+  assert.equal(mod.includeReserved, false);
+  assert.equal(mod.lists.length, 4);
+  assert.ok(mod.lists.every((l) => l.items.every((i) => !i.isReserved)));
+
+  const cmd = buildCommanderExampleLists({
+    cards: sample,
+    revenue: 240,
+    players: 16,
+    entryFee: 15,
+    includeReserved: true,
+  });
+  assert.equal(cmd.lists.length, 5);
+});
+
+test('meta-staples parses MTGTop8 HTML, skips basics, resolves DFC front faces & sorts by metaPct', () => {
+  const metaHtml = `
+    <select id=meta_MO name=metagame_sel[MO]>
+      <option value=44 >Last 2 Weeks</option>
+      <option value=51 >Last 2 Months</option>
+    </select>`;
+  assert.equal(extractMtgTop8MetaId(metaHtml, 'MO'), '51');
+
+  const cardsHtml = `
+    <tr id=md1 class=hover_tr onclick="AffCard('1','10','','');">
+      <td class=L14>Mishra&apos;s Bauble</td>
+      <td class=L14 align=center>23.2 %</td>
+      <td class=L14 align=center>4.0</td>
+    </tr>
+    <tr id=md2 class=hover_tr onclick="AffCard('2','20','','');">
+      <td class=L14>Island</td>
+      <td class=L14 align=center>50.0 %</td>
+      <td class=L14 align=center>2.0</td>
+    </tr>
+    <tr id=md3 class=hover_tr onclick="AffCard('3','30','','');">
+      <td class=L14>Sink into Stupor</td>
+      <td class=L14 align=center>20.7 %</td>
+      <td class=L14 align=center>1.6</td>
+    </tr>
+    <tr id=md4 class=hover_tr onclick="AffCard('4','40','','');">
+      <td class=L14>Thoughtseize</td>
+      <td class=L14 align=center>25.4 %</td>
+      <td class=L14 align=center>3.8</td>
+    </tr>`;
+  const parsed = parseMtgTop8TopCardsHtml(cardsHtml);
+  assert.deepEqual(parsed, [
+    ['Thoughtseize', 25.4, 3.8],
+    ["Mishra's Bauble", 23.2, 4],
+    ['Sink into Stupor', 20.7, 1.6],
+  ]);
+
+  const map = buildMetaStaplesMap(parsed);
+  assert.equal(getCardMetaInfo('Sink into Stupor // Soporific Springs', map)?.metaPct, 20.7);
+  assert.deepEqual(getTopMetaNames(map, 2), ['Thoughtseize', "Mishra's Bauble"]);
+
+  const sorted = sortCardsByMeta(
+    [
+      { name: 'Obscure Card' },
+      { name: 'Sink into Stupor // Soporific Springs' },
+      { name: 'Thoughtseize' },
+    ],
+    map
+  );
+  assert.deepEqual(
+    sorted.map((c) => c.name),
+    ['Thoughtseize', 'Sink into Stupor // Soporific Springs', 'Obscure Card']
+  );
+});
+
+test('buildFormatExampleLists prioritizes higher MTGTop8 metaPct cards and exposes metaPct', () => {
+  const metaMap = buildMetaStaplesMap([
+    ['Ragavan, Nimble Pilferer', 45.0, 4.0],
+    ['Thoughtseize', 35.0, 4.0],
+  ]);
+  const pool = [
+    { id: '1', name: 'Random Rare A', releasedAt: '2022-01-01', reserved: false, prices: { eur: '35' } },
+    { id: '2', name: 'Ragavan, Nimble Pilferer', releasedAt: '2021-06-18', reserved: false, prices: { eur: '35' } },
+    { id: '3', name: 'Thoughtseize', releasedAt: '2020-08-07', reserved: false, prices: { eur: '15' } },
+    { id: '4', name: 'Fatal Push', releasedAt: '2020-08-07', reserved: false, prices: { eur: '3' } },
+  ];
+  const out = buildFormatExampleLists({
+    format: 'modern',
+    cards: pool,
+    metaMap,
+    revenue: 160,
+    players: 16,
+    entryFee: 10,
+    budgetPct: 100,
+    variantSeed: 0,
+  });
+  const top4 = out.lists.find((l) => l.id === 'top4_classic');
+  assert.ok(top4.items.some((i) => i.card.name === 'Ragavan, Nimble Pilferer' && i.metaPct === 45));
 });

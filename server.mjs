@@ -5,6 +5,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createMongoStore } from './db/mongo.mjs';
 import * as calc from './public/calc.mjs';
 import { SALT_SCORES_SNAPSHOT } from './public/salt-scores.mjs';
+import {
+  META_STAPLES_SNAPSHOT,
+  MTGTOP8_FORMATS,
+  extractMtgTop8MetaId,
+  parseMtgTop8TopCardsHtml,
+} from './public/meta-staples.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -79,6 +85,120 @@ async function getSaltScores() {
     clearTimeout(timer);
   }
   return SALT_SCORES_SNAPSHOT;
+}
+
+const META_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+const META_FALLBACK_TTL_MS = 15 * 60 * 1000;
+const META_ID_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const metaStaplesCache = new Map();
+const mtgTop8MetaIdCache = { ids: null, expiresAt: 0 };
+const win1252Decoder = new TextDecoder('windows-1252');
+
+async function getMtgTop8MetaId(formatCode, fallbackId) {
+  if (mtgTop8MetaIdCache.ids && Date.now() < mtgTop8MetaIdCache.expiresAt) {
+    return mtgTop8MetaIdCache.ids[formatCode] || fallbackId;
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 3500);
+  try {
+    const resp = await fetch('https://www.mtgtop8.com/topcards', {
+      signal: ctrl.signal,
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+    });
+    if (resp.ok) {
+      const html = win1252Decoder.decode(await resp.arrayBuffer());
+      const ids = {};
+      for (const cfg of Object.values(MTGTOP8_FORMATS)) {
+        const found = extractMtgTop8MetaId(html, cfg.code);
+        if (found) ids[cfg.code] = found;
+      }
+      mtgTop8MetaIdCache.ids = ids;
+      mtgTop8MetaIdCache.expiresAt = Date.now() + META_ID_CACHE_TTL_MS;
+      return ids[formatCode] || fallbackId;
+    }
+  } catch {
+    // Fallback cleanly to default MTGTop8 meta ID
+  } finally {
+    clearTimeout(timer);
+  }
+  return fallbackId;
+}
+
+export async function getMetaStaples(format) {
+  const fmt = String(format || '').trim().toLowerCase();
+  const cfg = MTGTOP8_FORMATS[fmt];
+  if (!cfg) return null;
+
+  const cached = metaStaplesCache.get(fmt);
+  if (cached && Date.now() < cached.expiresAt) {
+    return { format: fmt, source: cached.source, items: cached.items };
+  }
+
+  try {
+    const metaId = await getMtgTop8MetaId(cfg.code, cfg.defaultMetaId);
+    const pages = [1, 2, 3, 4];
+    const htmlPages = await Promise.all(
+      pages.map(async (page) => {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 4500);
+        try {
+          const body = new URLSearchParams({
+            data: '1',
+            format: cfg.code,
+            [`metagame_sel[${cfg.code}]`]: metaId,
+            maindeck: 'MD',
+            lands: '1',
+            current_page: String(page),
+          });
+          const resp = await fetch('https://www.mtgtop8.com/topcards', {
+            method: 'POST',
+            signal: ctrl.signal,
+            headers: {
+              'User-Agent': 'Mozilla/5.0',
+              'Content-Type': 'application/x-www-form-urlencoded',
+            },
+            body,
+          });
+          if (!resp.ok) return '';
+          return win1252Decoder.decode(await resp.arrayBuffer());
+        } catch {
+          return '';
+        } finally {
+          clearTimeout(timer);
+        }
+      })
+    );
+
+    const byName = new Map();
+    for (const html of htmlPages) {
+      for (const [name, metaPct, avgCopies] of parseMtgTop8TopCardsHtml(html)) {
+        const key = name.toLowerCase();
+        const prev = byName.get(key);
+        if (!prev || metaPct > prev[1]) {
+          byName.set(key, [name, metaPct, avgCopies]);
+        }
+      }
+    }
+    const items = Array.from(byName.values()).sort((a, b) => b[1] - a[1]);
+    if (items.length >= 10) {
+      metaStaplesCache.set(fmt, {
+        items,
+        source: 'mtgtop8',
+        expiresAt: Date.now() + META_CACHE_TTL_MS,
+      });
+      return { format: fmt, source: 'mtgtop8', items };
+    }
+  } catch {
+    // Fallback cleanly to built-in snapshot
+  }
+
+  const fallbackItems = META_STAPLES_SNAPSHOT[fmt] || [];
+  metaStaplesCache.set(fmt, {
+    items: fallbackItems,
+    source: 'snapshot',
+    expiresAt: Date.now() + META_FALLBACK_TTL_MS,
+  });
+  return { format: fmt, source: 'snapshot', items: fallbackItems };
 }
 
 function buildSecurityHeaders(req, { isApi = false } = {}) {
@@ -520,6 +640,29 @@ export async function createAppServer({
             res,
             200,
             { ok: true, items },
+            { corsHeaders, extraHeaders: { 'Cache-Control': 'public, max-age=3600' } }
+          );
+          return;
+        }
+
+        if (req.method === 'GET' && pathname === '/api/meta-staples') {
+          const fmt = String(url.searchParams.get('format') || '').trim().toLowerCase();
+          if (!MTGTOP8_FORMATS[fmt]) {
+            sendJson(
+              req,
+              res,
+              400,
+              { ok: false, error: 'Formato 1v1 no soportado para metajuego' },
+              { corsHeaders }
+            );
+            return;
+          }
+          const data = await getMetaStaples(fmt);
+          sendJson(
+            req,
+            res,
+            200,
+            { ok: true, ...data },
             { corsHeaders, extraHeaders: { 'Cache-Control': 'public, max-age=3600' } }
           );
           return;

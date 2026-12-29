@@ -3,14 +3,14 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Commander Calc · Gestión y Rentabilidad de Torneos</title>
+    <title>TopCut · Gestión y Rentabilidad de Torneos MTG</title>
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <link rel="apple-touch-icon" href="./favicon.svg" />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
     <div class="realm-stage">
-      <div class="codex-frame app-shell" role="application" aria-label="Commander Calc">
+      <div class="codex-frame app-shell" role="application" aria-label="TopCut">
         <!-- Fixed Left Vertical Navigation Rail -->
         <aside class="app-rail" aria-label="Menú principal">
           <div class="rail-brand">
@@ -23,8 +23,8 @@
               </svg>
             </div>
             <div class="guild-title">
-              <h1>Commander Calc</h1>
-              <span class="guild-sub">Torneos y rentabilidad</span>
+              <h1>TopCut</h1>
+              <span class="guild-sub">Torneos MTG y rentabilidad</span>
             </div>
           </div>
 
@@ -41,11 +41,12 @@
               <button type="button" class="rail-nav-btn active" data-module="tournaments" role="tab" aria-selected="true">Torneos y premios</button>
               <div id="subnav-tournaments" class="workspace-subnav rail-subnav hidden" role="tablist" aria-label="Herramientas de torneos">
                 <button type="button" class="subnav-tab active" data-view="designer" role="tab" aria-selected="true">Calculadora</button>
-                <button type="button" class="subnav-tab" data-view="cedh" role="tab" aria-selected="false">Simulador cEDH</button>
+                <button type="button" class="subnav-tab" data-view="cedh" role="tab" aria-selected="false">Simulador rondas</button>
                 <button type="button" class="subnav-tab" data-view="history" role="tab" aria-selected="false">Historial <span class="count-pill" id="history-count">0</span></button>
                 <button type="button" class="subnav-tab" data-view="insights" role="tab" aria-selected="false">Analítica</button>
               </div>
             </div>
+            <button type="button" class="rail-nav-btn" data-view="leagues-beta" role="tab" aria-selected="false">Ligas <span class="beta-pill">Beta</span></button>
             <button type="button" class="rail-nav-btn" data-view="stock-beta" role="tab" aria-selected="false">Inventario <span class="beta-pill">Beta</span></button>
             <button type="button" class="rail-nav-btn" data-view="zone-beta" role="tab" aria-selected="false">Torneos en tu zona <span class="beta-pill">Beta</span></button>
             <button type="button" class="rail-nav-btn" data-view="tutorial" role="tab" aria-selected="false">Tutorial</button>
@@ -74,7 +75,7 @@
           </header>
 
         <!-- View 0: Guest Landing Page -->
-        <section id="view-landing" class="page-view landing-view" aria-label="Bienvenido a Commander Calc">
+        <section id="view-landing" class="page-view landing-view" aria-label="Bienvenido a TopCut">
           <div class="landing-hero surface-card">
             <div class="landing-hero-badge">Herramienta para tiendas y organizadores</div>
             <h2 class="landing-title">Planifica torneos rentables y claros en minutos</h2>
@@ -112,9 +113,9 @@
               <ul class="landing-feature-list">
                 <li>Modo <strong>Entrada fija</strong> con entrada invariante al añadir tramos</li>
                 <li>Buscador de cartas con precios actuales de mercado, ediciones y estados</li>
-                <li>Propuestas automáticas de premios para Commander y cEDH</li>
-                <li><strong>Tramos por asistencia</strong>, producto sellado y sorteos de stock parado</li>
-                <li><strong>Simulador cEDH</strong>, <strong>Historial</strong> y <strong>Analítica</strong> privados en tu cuenta</li>
+                <li>Propuestas automáticas de premios para Commander, cEDH y 1v1</li>
+                <li><strong>Tramos por asistencia</strong>, sellado (Draft/Sealed/Pres.) y sorteos</li>
+                <li><strong>Simulador de rondas</strong>, <strong>Historial</strong> y <strong>Analítica</strong> privados en tu cuenta</li>
               </ul>
             </article>
           </div>
@@ -170,15 +171,77 @@
           <div class="window-body designer-workspace">
             <aside class="sidebar" aria-label="Parámetros del torneo">
               <div class="sidebar-section">
+              <h2 class="section-heading">Tipo de torneo</h2>
+              <div class="inset-group">
+                <div class="inset-row format-select-row">
+                  <label for="select-format">Formato</label>
+                  <select id="select-format" class="mac-select compact-sel">
+                    <optgroup label="Multijugador (Mesas de 4)">
+                      <option value="commander" selected>Commander</option>
+                    </optgroup>
+                    <optgroup label="Construido (1 contra 1)">
+                      <option value="modern">Modern</option>
+                      <option value="standard">Standard</option>
+                      <option value="pioneer">Pioneer</option>
+                      <option value="pauper">Pauper</option>
+                      <option value="legacy">Legacy</option>
+                      <option value="vintage">Vintage</option>
+                      <option value="premodern">Premodern</option>
+                      <option value="other">Otro 1v1</option>
+                    </optgroup>
+                    <optgroup label="Limitado / Sellado (1 contra 1)">
+                      <option value="draft">Draft</option>
+                      <option value="sealed">Sealed</option>
+                      <option value="prerelease">Presentación</option>
+                    </optgroup>
+                  </select>
+                </div>
+                <div class="inset-row format-select-row">
+                  <label for="select-event-type">Modalidad</label>
+                  <select id="select-event-type" class="mac-select compact-sel">
+                    <option value="weekly" selected>Semanal / Casual</option>
+                    <option value="fnm">FNM</option>
+                    <option value="rcq">Competitivo / RCQ / cEDH</option>
+                    <option value="league">Liga</option>
+                    <option value="prerelease">Presentación</option>
+                    <option value="special">Especial</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="sidebar-section hidden" id="limited-cost-section">
+              <h2 class="section-heading">Material por jugador</h2>
+              <div class="inset-group">
+                <div class="inset-row">
+                  <label id="lbl-limited-units" for="input-limited-units">Sobres / jug.</label>
+                  <input id="input-limited-units" class="mac-input compact" type="number" min="0" max="36" step="1" value="3" />
+                </div>
+                <div class="inset-row">
+                  <label id="lbl-limited-unit-cost" for="input-limited-unit-cost">Coste / sobre (<span class="cur-symbol">€</span>)</label>
+                  <input id="input-limited-unit-cost" class="mac-input compact" type="number" min="0" step="0.1" value="3.4" />
+                </div>
+                <div class="inset-row">
+                  <label for="input-limited-extra">Extra / jug. (<span class="cur-symbol">€</span>)</label>
+                  <input id="input-limited-extra" class="mac-input compact" type="number" min="0" step="0.1" value="0" />
+                </div>
+                <div class="inset-row inset-row-stack">
+                  <span id="limited-cost-summary" class="limited-cost-summary">10,20 € / jug. · Total: 163,20 €</span>
+                </div>
+              </div>
+              <p class="section-footnote">Se suma al coste variable por participante (sobres, pack de presentación o fundas).</p>
+            </div>
+
+              <div class="sidebar-section">
               <h2 class="section-heading">Asistencia</h2>
               <div class="inset-group">
                 <div class="inset-row">
                   <label for="input-players">Jugadores previstos</label>
-                  <input id="input-players" class="mac-input compact" type="number" min="4" max="1000" step="1" value="16" />
+                  <input id="input-players" class="mac-input compact" type="number" min="2" max="1000" step="1" value="16" />
                 </div>
                 <div class="inset-row inset-row-stack">
                   <span id="pods-hint" class="pods-hint">4 mesas de 4 jugadores</span>
-                  <div class="chip-row" aria-label="Presets de mesas Commander">
+                  <div id="player-chips" class="chip-row" aria-label="Presets de jugadores">
                     <button type="button" class="chip" data-players="8">8</button>
                     <button type="button" class="chip" data-players="12">12</button>
                     <button type="button" class="chip active" data-players="16">16</button>
@@ -261,11 +324,13 @@
                   </div>
                   <div class="bar-track" aria-hidden="true">
                     <div class="bar-seg bar-prizes" id="bar-prizes" style="width: 0%"></div>
+                    <div class="bar-seg bar-material" id="bar-material" style="width: 0%"></div>
                     <div class="bar-seg bar-extra" id="bar-extra" style="width: 0%"></div>
                     <div class="bar-seg bar-profit" id="bar-profit" style="width: 0%"></div>
                   </div>
                   <div class="legend">
                     <span><i class="dot dot-prizes"></i>Premios <strong id="leg-prizes">0%</strong></span>
+                    <span id="leg-material-wrap" class="hidden"><i class="dot dot-material"></i>Material <strong id="leg-material">0%</strong></span>
                     <span><i class="dot dot-extra"></i>Extras <strong id="leg-extra">0%</strong></span>
                     <span><i class="dot dot-profit"></i>Beneficio <strong id="leg-profit">0%</strong></span>
                   </div>
@@ -308,7 +373,7 @@
                     <button type="button" class="seg-btn active" data-example-pct="85">85%</button>
                     <button type="button" class="seg-btn" data-example-pct="75">75%</button>
                   </div>
-                  <label class="mac-switch-wrap">
+                  <label id="toggle-example-rl-wrap" class="mac-switch-wrap">
                     <input id="toggle-example-rl" type="checkbox" class="mac-switch-input" />
                     <span class="mac-switch" aria-hidden="true"></span>
                     <span>Incluir Reserved List</span>
@@ -364,6 +429,9 @@
                       <option value="top4" selected>Top 4</option>
                       <option value="top8">Top 8</option>
                       <option value="top3">Top 3</option>
+                      <option value="swiss_podium">Podio 1v1 (50/30/20)</option>
+                      <option value="swiss_top8_rcq">Top 8 RCQ (35/20/25/20)</option>
+                      <option value="swiss_top16">Top 16 (≥24 jug.)</option>
                       <option value="topHalf">Mitad superior</option>
                       <option value="custom">Personalizado</option>
                     </select>
@@ -461,7 +529,7 @@
                 <h2>Añadir premios</h2>
                 <div class="segmented" role="group" aria-label="Tipo de premio">
                   <button type="button" class="seg-btn active" data-add-tab="card">Buscar carta</button>
-                  <button type="button" class="seg-btn" data-add-tab="staples">Staples Commander</button>
+                  <button type="button" class="seg-btn" data-add-tab="staples" id="tab-btn-staples">Staples Commander</button>
                   <button type="button" class="seg-btn" data-add-tab="voucher">Vales y sellado</button>
                   <button type="button" class="seg-btn" data-add-tab="raffle">Sorteo y stock</button>
                 </div>
@@ -608,7 +676,7 @@
                     <label for="staples-max">Precio máx (<span class="cur-symbol">€</span>, 0=∞)</label>
                     <input id="staples-max" class="mac-input" type="number" min="0" step="1" value="0" />
                   </div>
-                  <div class="field-stack">
+                  <div class="field-stack" id="staples-rl-wrap">
                     <label for="staples-rl-filter">Reserved List</label>
                     <select id="staples-rl-filter" class="mac-select">
                       <option value="all" selected>Todas las cartas</option>
@@ -803,17 +871,17 @@
           </div>
         </div>
 
-        <!-- View 2: cEDH External Prize Simulator -->
-        <section id="view-cedh" class="page-view hidden" aria-label="Simulador de entrega de premios cEDH">
+        <!-- View 2: Dual Round Prize Simulator (cEDH Pod4 / Swiss 1v1) -->
+        <section id="view-cedh" class="page-view hidden" aria-label="Simulador de rondas y premios">
           <div class="kpi-sticky-dock">
-            <section class="summary-strip" aria-label="Resumen simulador cEDH">
+            <section class="summary-strip" aria-label="Resumen simulador de rondas">
               <div class="summary-cell summary-accent">
                 <span class="kpi-label">Recaudación bruta</span>
                 <strong class="kpi-value" id="cedh-kpi-rev">0,00 €</strong>
                 <span class="kpi-meta" id="cedh-kpi-rev-meta">0 mesas totales</span>
               </div>
               <div class="summary-cell">
-                <span class="kpi-label">Por mesas ganadas</span>
+                <span class="kpi-label" id="cedh-kpi-bounty-label">Por mesas ganadas</span>
                 <strong class="kpi-value" id="cedh-kpi-bounty">0,00 €</strong>
                 <span class="kpi-meta" id="cedh-kpi-bounty-meta">0 mesas decididas</span>
               </div>
@@ -833,16 +901,22 @@
           <div class="surface-card">
             <div class="card-head">
               <div>
-                <h2>Simulador cEDH</h2>
-                <span class="field-hint">Premio fijo por mesa ganada y el resto repartido según clasificación final</span>
+                <h2 id="sim-title">Simulador cEDH</h2>
+                <span id="sim-subtitle" class="field-hint">Premio fijo por mesa ganada y el resto repartido según clasificación final</span>
               </div>
-              <button type="button" id="btn-cedh-import" class="mac-btn mac-btn-secondary mac-btn-sm">Importar de la calculadora</button>
+              <div class="sim-head-actions">
+                <div class="segmented" id="sim-mode-seg" role="group" aria-label="Modalidad del simulador">
+                  <button type="button" class="seg-btn active" data-sim-mode="pod4">cEDH (Mesas de 4)</button>
+                  <button type="button" class="seg-btn" data-sim-mode="1v1">Suizo 1v1</button>
+                </div>
+                <button type="button" id="btn-cedh-import" class="mac-btn mac-btn-secondary mac-btn-sm">Importar de la calculadora</button>
+              </div>
             </div>
 
             <div class="cedh-controls">
               <div class="field-stack">
                 <label for="cedh-players">Jugadores</label>
-                <input id="cedh-players" class="mac-input" type="number" min="4" max="256" step="1" value="16" />
+                <input id="cedh-players" class="mac-input" type="number" min="2" max="256" step="1" value="16" />
               </div>
               <div class="field-stack">
                 <label for="cedh-entry">Entrada (<span class="cur-symbol">€</span>)</label>
@@ -853,7 +927,7 @@
                 <input id="cedh-rounds" class="mac-input" type="number" min="1" max="12" step="1" value="3" />
               </div>
               <div class="field-stack">
-                <label for="cedh-pod-prize">Premio / mesa (<span class="cur-symbol">€</span>)</label>
+                <label id="lbl-cedh-pod-prize" for="cedh-pod-prize">Premio / mesa (<span class="cur-symbol">€</span>)</label>
                 <div class="cedh-pod-wrap">
                   <input id="cedh-pod-prize" class="mac-input" type="number" min="0" step="0.5" value="15" />
                   <button type="button" id="btn-cedh-match-entry" class="mac-btn mac-btn-secondary mac-btn-sm">= Entrada</button>
@@ -874,6 +948,10 @@
               <div class="field-stack">
                 <label for="cedh-extra">Costes extra (<span class="cur-symbol">€</span>)</label>
                 <input id="cedh-extra" class="mac-input" type="number" min="0" step="0.5" value="0" />
+              </div>
+              <div class="field-stack hidden" id="sim-material-group">
+                <label for="sim-material-per-player">Material / jug. (<span class="cur-symbol">€</span>)</label>
+                <input id="sim-material-per-player" class="mac-input" type="number" min="0" step="0.1" value="0" />
               </div>
               <div class="field-stack">
                 <label for="cedh-preset">Reparto resto</label>
@@ -902,7 +980,7 @@
             <article class="surface-card">
               <div class="card-head">
                 <h2>Reparto por Posición</h2>
-                <span class="field-hint">Adicional a lo ganado por mesa</span>
+                <span id="sim-standings-sub" class="field-hint">Adicional a lo ganado por mesa</span>
               </div>
               <div class="table-wrap">
                 <table class="data-table">
@@ -922,16 +1000,16 @@
 
             <article class="surface-card">
               <div class="card-head">
-                <h2>Premio Total por Mesas Ganadas</h2>
-                <span class="field-hint">Mesa + bono final (neto vs entrada)</span>
+                <h2 id="sim-matrix-title">Premio Total por Mesas Ganadas</h2>
+                <span id="sim-matrix-sub" class="field-hint">Mesa + bono final (neto vs entrada)</span>
               </div>
               <div class="table-wrap">
                 <table class="data-table">
                   <thead>
                     <tr>
-                      <th>Mesas ganadas</th>
+                      <th id="sim-matrix-col0">Mesas ganadas</th>
                       <th class="num">Sin Top</th>
-                      <th class="num">Finalista (2º-4º)</th>
+                      <th class="num" id="sim-matrix-col2">Finalista (2º-4º)</th>
                       <th class="num">Campeón (1º)</th>
                     </tr>
                   </thead>
@@ -942,19 +1020,36 @@
           </section>
         </section>
 
-        <!-- View 3: History (Commander-only events) -->
+        <!-- View 3: History (All formats) -->
         <section id="view-history" class="page-view hidden" aria-label="Historial de torneos">
           <div class="surface-card">
             <div class="filter-bar">
               <div class="filter-group">
-                <label class="sr-only" for="hist-event-type">Tipo de evento Commander</label>
+                <label class="sr-only" for="hist-format">Formato</label>
+                <select id="hist-format" class="mac-select" aria-label="Filtrar formato">
+                  <option value="all" selected>Todos los formatos</option>
+                  <option value="commander">Commander</option>
+                  <option value="modern">Modern</option>
+                  <option value="standard">Standard</option>
+                  <option value="pioneer">Pioneer</option>
+                  <option value="pauper">Pauper</option>
+                  <option value="legacy">Legacy</option>
+                  <option value="vintage">Vintage</option>
+                  <option value="premodern">Premodern</option>
+                  <option value="draft">Draft</option>
+                  <option value="sealed">Sealed</option>
+                  <option value="prerelease">Presentación</option>
+                  <option value="other">Otro 1v1</option>
+                </select>
+                <label class="sr-only" for="hist-event-type">Modalidad</label>
                 <select id="hist-event-type" class="mac-select">
-                  <option value="all">Todos los eventos Commander</option>
+                  <option value="all">Todas las modalidades</option>
                   <option value="weekly">Semanal / Casual</option>
-                  <option value="rcq">cEDH / Competitivo</option>
-                  <option value="league">Liga Commander</option>
-                  <option value="fnm">FNM Commander</option>
-                  <option value="special">Especial / Precon</option>
+                  <option value="fnm">FNM</option>
+                  <option value="rcq">Competitivo / RCQ / cEDH</option>
+                  <option value="league">Liga</option>
+                  <option value="prerelease">Presentación</option>
+                  <option value="special">Especial</option>
                 </select>
                 <input id="hist-from" class="mac-input" type="text" data-datepicker readonly placeholder="Desde (AAAA-MM-DD)" aria-label="Desde fecha" />
                 <input id="hist-to" class="mac-input" type="text" data-datepicker readonly placeholder="Hasta (AAAA-MM-DD)" aria-label="Hasta fecha" />
@@ -975,7 +1070,7 @@
                 <thead>
                   <tr>
                     <th>Fecha</th>
-                    <th>Torneo Commander</th>
+                    <th>Torneo</th>
                     <th>Asistencia</th>
                     <th class="num">Entrada</th>
                     <th class="num">Coste vs PVP</th>
@@ -989,19 +1084,36 @@
           </div>
         </section>
 
-        <!-- View 4: Insights (Commander-only analytics) -->
+        <!-- View 4: Insights (Multi-format analytics) -->
         <section id="view-insights" class="page-view hidden" aria-label="Analítica y evolución temporal">
           <div class="surface-card">
             <div class="filter-bar">
               <div class="filter-group">
-                <label class="sr-only" for="ins-event-type">Tipo de evento Commander</label>
-                <select id="ins-event-type" class="mac-select" aria-label="Filtrar tipo de evento Commander">
-                  <option value="all">Todos los eventos Commander</option>
+                <label class="sr-only" for="ins-format">Formato</label>
+                <select id="ins-format" class="mac-select" aria-label="Filtrar formato en analítica">
+                  <option value="all" selected>Todos los formatos</option>
+                  <option value="commander">Commander</option>
+                  <option value="modern">Modern</option>
+                  <option value="standard">Standard</option>
+                  <option value="pioneer">Pioneer</option>
+                  <option value="pauper">Pauper</option>
+                  <option value="legacy">Legacy</option>
+                  <option value="vintage">Vintage</option>
+                  <option value="premodern">Premodern</option>
+                  <option value="draft">Draft</option>
+                  <option value="sealed">Sealed</option>
+                  <option value="prerelease">Presentación</option>
+                  <option value="other">Otro 1v1</option>
+                </select>
+                <label class="sr-only" for="ins-event-type">Modalidad</label>
+                <select id="ins-event-type" class="mac-select" aria-label="Filtrar modalidad">
+                  <option value="all">Todas las modalidades</option>
                   <option value="weekly">Semanal / Casual</option>
-                  <option value="rcq">cEDH / Competitivo</option>
-                  <option value="league">Liga Commander</option>
-                  <option value="fnm">FNM Commander</option>
-                  <option value="special">Especial / Precon</option>
+                  <option value="fnm">FNM</option>
+                  <option value="rcq">Competitivo / RCQ / cEDH</option>
+                  <option value="league">Liga</option>
+                  <option value="prerelease">Presentación</option>
+                  <option value="special">Especial</option>
                 </select>
                 <input id="ins-from" class="mac-input" type="text" data-datepicker readonly placeholder="Desde (AAAA-MM-DD)" aria-label="Desde fecha" />
                 <input id="ins-to" class="mac-input" type="text" data-datepicker readonly placeholder="Hasta (AAAA-MM-DD)" aria-label="Hasta fecha" />
@@ -1084,6 +1196,37 @@
             </article>
           </div>
         </section>
+        <!-- View 4b (Beta / Under Construction): Magic Leagues -->
+        <section id="view-leagues-beta" class="page-view hidden" aria-label="Ligas de Magic (Beta en desarrollo)">
+          <div class="surface-card beta-hero">
+            <div class="beta-hero-head">
+              <div>
+                <span class="beta-pill beta-pill-lg">Beta · En desarrollo</span>
+                <h2>Ligas de Magic</h2>
+                <p class="field-hint">Este módulo está en desarrollo. Permitirá organizar temporadas con torneos recurrentes (Commander o 1v1), controlar el bote acumulado y gestionar la entrega de premios finales.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="beta-grid">
+            <article class="surface-card beta-card">
+              <span class="badge badge-neutral">Próximamente</span>
+              <h3>Torneos recurrentes y temporadas</h3>
+              <p>Agrupa jornadas semanales o mensuales de Commander, Modern, Standard, Pioneer o Pauper dentro de una misma temporada.</p>
+            </article>
+            <article class="surface-card beta-card">
+              <span class="badge badge-neutral">Próximamente</span>
+              <h3>Bote acumulado de la liga</h3>
+              <p>Reserva automáticamente una parte de cada entrada en un bote de temporada separado de los premios entregados en cada jornada.</p>
+            </article>
+            <article class="surface-card beta-card">
+              <span class="badge badge-scryfall">Próximamente</span>
+              <h3>Clasificación y entrega de premios finales</h3>
+              <p>Lleva el seguimiento de puntos por jornada y reparte el bote final en cartas, crédito o sellado con cierre contable completo.</p>
+            </article>
+          </div>
+        </section>
+
         <!-- View 5 (Beta / Under Construction): Stock Management -->
         <section id="view-stock-beta" class="page-view hidden" aria-label="Inventario de cartas (Beta en desarrollo)">
           <div class="surface-card beta-hero">
@@ -1147,7 +1290,7 @@
         </section>
 
         <!-- View 7: Native Interactive Simulated Tutorial -->
-        <section id="view-tutorial" class="page-view hidden" aria-label="Tutorial interactivo de Commander Calc">
+        <section id="view-tutorial" class="page-view hidden" aria-label="Tutorial interactivo de TopCut">
           <div class="surface-card tutorial-head-card">
             <div class="card-head">
               <div>
@@ -1186,6 +1329,10 @@
       <option value="5º-8º"></option>
       <option value="Top 4"></option>
       <option value="Top 8"></option>
+      <option value="9º-16º"></option>
+      <option value="Top 16"></option>
+      <option value="X-0"></option>
+      <option value="X-1"></option>
       <option value="Sorteo"></option>
       <option value="Participación"></option>
     </datalist>
@@ -1289,13 +1436,31 @@
             <input id="save-date" class="mac-input" type="text" data-datepicker readonly required placeholder="AAAA-MM-DD" />
           </div>
           <div class="field-stack">
-            <label for="save-event-type">Modalidad Commander</label>
+            <label for="save-format">Formato</label>
+            <select id="save-format" class="mac-select">
+              <option value="commander">Commander</option>
+              <option value="modern">Modern</option>
+              <option value="standard">Standard</option>
+              <option value="pioneer">Pioneer</option>
+              <option value="pauper">Pauper</option>
+              <option value="legacy">Legacy</option>
+              <option value="vintage">Vintage</option>
+              <option value="premodern">Premodern</option>
+              <option value="draft">Draft</option>
+              <option value="sealed">Sealed</option>
+              <option value="prerelease">Presentación</option>
+              <option value="other">Otro 1v1</option>
+            </select>
+          </div>
+          <div class="field-stack">
+            <label for="save-event-type">Modalidad</label>
             <select id="save-event-type" class="mac-select">
               <option value="weekly">Semanal / Casual</option>
-              <option value="rcq">cEDH / Competitivo</option>
-              <option value="league">Liga Commander</option>
-              <option value="fnm">FNM Commander</option>
-              <option value="special">Especial / Precon</option>
+              <option value="fnm">FNM</option>
+              <option value="rcq">Competitivo / RCQ / cEDH</option>
+              <option value="league">Liga</option>
+              <option value="prerelease">Presentación</option>
+              <option value="special">Especial</option>
             </select>
           </div>
           <div class="field-stack">
