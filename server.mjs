@@ -58,7 +58,7 @@ function isStaticPathAllowed(normalized, enabledModules) {
   if (lower === '/admin' || lower.startsWith('/admin/')) {
     return enabledModules.has('admin');
   }
-  if (lower === '/play' || lower.startsWith('/play/')) {
+  if (lower === '/play' || lower.startsWith('/play/') || lower === '/player' || lower.startsWith('/player/')) {
     return enabledModules.has('player');
   }
   if (enabledModules.has('store')) {
@@ -288,13 +288,26 @@ function sanitizeHttpsUrl(val) {
 function serveStatic(req, reqPath, res, enabledModules = new Set(VALID_SERVICE_MODULES)) {
   let normalized = path.posix.normalize(reqPath);
   const lowerBeforeRewrite = normalized.toLowerCase();
-  if (normalized === '/') normalized = '/index.html';
-  else if (lowerBeforeRewrite === '/admin' || lowerBeforeRewrite === '/admin/') normalized = '/admin/index.html';
-  else if (lowerBeforeRewrite === '/play' || lowerBeforeRewrite === '/play/') normalized = '/play/index.html';
+  if (normalized === '/' || lowerBeforeRewrite === '/store' || lowerBeforeRewrite === '/store/') {
+    normalized = '/index.html';
+  } else if (lowerBeforeRewrite === '/admin' || lowerBeforeRewrite === '/admin/') {
+    normalized = '/admin/index.html';
+  } else if (
+    lowerBeforeRewrite === '/play' ||
+    lowerBeforeRewrite === '/play/' ||
+    lowerBeforeRewrite === '/player' ||
+    lowerBeforeRewrite === '/player/'
+  ) {
+    normalized = '/play/index.html';
+  }
 
   const lowerNormalized = normalized.toLowerCase();
   const isAdminPath = lowerNormalized === '/admin' || lowerNormalized.startsWith('/admin/');
-  const isPlayPath = lowerNormalized === '/play' || lowerNormalized.startsWith('/play/');
+  const isPlayPath =
+    lowerNormalized === '/play' ||
+    lowerNormalized.startsWith('/play/') ||
+    lowerNormalized === '/player' ||
+    lowerNormalized.startsWith('/player/');
   const extraHeaders = isAdminPath || isPlayPath ? { 'X-Robots-Tag': 'noindex, nofollow' } : {};
 
   const segments = normalized.split('/').filter(Boolean);

@@ -325,7 +325,7 @@ describe('Multi-Portal Runtime, /play Coming-Soon & /api/player/* Contracts', ()
   });
 
   it('serves /play minimal coming-soon landing page with zero auth UI and zero cross-links', async () => {
-    for (const route of ['/play', '/play/']) {
+    for (const route of ['/play', '/play/', '/player', '/player/']) {
       const res = await fetch(`${baseUrl}${route}`);
       assert.equal(res.status, 200, `${route} must return 200`);
       assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow');
@@ -339,6 +339,14 @@ describe('Multi-Portal Runtime, /play Coming-Soon & /api/player/* Contracts', ()
       assert.equal(html.includes('/admin'), false);
       assert.equal(/href=["']\/["']/.test(html), false);
       assert.equal(/<script(?![^>]*src=)/i.test(html), false);
+    }
+
+    for (const storeRoute of ['/store', '/store/']) {
+      const res = await fetch(`${baseUrl}${storeRoute}`);
+      assert.equal(res.status, 200, `${storeRoute} must return 200`);
+      const html = await res.text();
+      assert.ok(html.includes('/app.js'));
+      assert.ok(html.includes('/styles.css'));
     }
 
     assert.equal((await fetch(`${baseUrl}/play/play.css`)).status, 200);

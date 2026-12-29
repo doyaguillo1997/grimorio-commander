@@ -47,12 +47,21 @@ export function detectPortalFromPath(pathname = '/') {
   if (p === '/admin' || p.startsWith('/admin/') || p === '/api/admin' || p.startsWith('/api/admin/')) {
     return 'admin';
   }
-  if (p === '/play' || p.startsWith('/play/') || p === '/api/player' || p.startsWith('/api/player/')) {
+  if (
+    p === '/play' ||
+    p.startsWith('/play/') ||
+    p === '/player' ||
+    p.startsWith('/player/') ||
+    p === '/api/player' ||
+    p.startsWith('/api/player/')
+  ) {
     return 'player';
   }
   if (
     p === '/' ||
     p === '/index.html' ||
+    p === '/store' ||
+    p.startsWith('/store/') ||
     p === '/api/tournaments' ||
     p.startsWith('/api/tournaments/') ||
     p === '/api/insights' ||
