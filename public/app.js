@@ -54,6 +54,9 @@ import {
   updateSavedCardMeta,
 } from './card-cache.js';
 
+import { initCustomDatepickers } from './datepicker.js';
+import { createTutorialPlayer } from './tutorial-player.js';
+
 const STORAGE_KEY = 'mtg-commander-calc:v2';
 const SCRYFALL_CACHE_TTL_MS = 10 * 60 * 1000;
 const scryfallCache = new Map();
@@ -746,11 +749,11 @@ function applyAuthModeUI() {
   els.tutorialGuestCta?.classList.toggle('hidden', authed);
   els.tutorialAuthSection?.classList.toggle('hidden', !authed);
 
-  if (els.tutorialScopeLabel) {
-    els.tutorialScopeLabel.textContent = authed
-      ? 'Guía completa de todas las calculadoras y herramientas de tu cuenta'
-      : 'Guía rápida de la Calculadora en Crédito (sin registro)';
-  }
+  els.tutorialScopeLabel && (els.tutorialScopeLabel.textContent = authed
+    ? 'Recorrido animado completo (8 escenas: calculadora, cartas, tramos e historial)'
+    : 'Recorrido animado de la calculadora de crédito (sin registro)');
+
+  tutorialPlayer?.refreshAuthMode();
 
   // Hide Entry mode & full Prize Forge in guest mode
   const entryBtn = document.querySelector('[data-mode="entry"]');
@@ -3098,19 +3101,36 @@ function switchView(view) {
   els.subnavTournaments?.classList.toggle('hidden', !(authed && isTournamentModule));
   els.btnReset?.classList.toggle('hidden', view !== 'designer');
 
-  els.viewLanding?.classList.toggle('hidden', view !== 'landing');
-  els.viewDesigner?.classList.toggle('hidden', view !== 'designer');
-  els.viewCedh?.classList.toggle('hidden', view !== 'cedh');
-  els.viewHistory?.classList.toggle('hidden', view !== 'history');
-  els.viewInsights?.classList.toggle('hidden', view !== 'insights');
-  els.viewStockBeta?.classList.toggle('hidden', view !== 'stock-beta');
-  els.viewZoneBeta?.classList.toggle('hidden', view !== 'zone-beta');
-  els.viewTutorial?.classList.toggle('hidden', view !== 'tutorial');
+  const viewMap = {
+    landing: els.viewLanding,
+    designer: els.viewDesigner,
+    cedh: els.viewCedh,
+    history: els.viewHistory,
+    insights: els.viewInsights,
+    'stock-beta': els.viewStockBeta,
+    'zone-beta': els.viewZoneBeta,
+    tutorial: els.viewTutorial,
+  };
+  for (const [k, node] of Object.entries(viewMap)) {
+    if (!node) continue;
+    const show = k === view;
+    node.classList.toggle('hidden', !show);
+    if (show) {
+      node.classList.remove('view-animate');
+      void node.offsetWidth;
+      node.classList.add('view-animate');
+    }
+  }
 
   if (view === 'designer') render();
   if (view === 'cedh') renderCedhSimulator();
   if (view === 'history') refreshHistoryView();
   if (view === 'insights') refreshInsightsView();
+  if (view === 'tutorial') {
+    tutorialPlayer?.start();
+  } else {
+    tutorialPlayer?.stop();
+  }
 }
 
 document.querySelectorAll('[data-view]').forEach((btn) => {
@@ -3694,49 +3714,81 @@ function setAuthFormMode(isRegister) {
   showAuthError('');
 }
 
-const VALID_THEMES = new Set(['light', 'space-marines', 'chaos', 'orks', 'necrons', 'eldar']);
-const THEME_LABELS = {
-  light: 'Estándar',
-  'space-marines': 'Marines Espaciales',
-  chaos: 'El Caos',
-  orks: 'Orkos',
-  necrons: 'Necrones',
-  eldar: 'Eldar',
-};
+const THEME_STORAGE_KEY = 'commander-calc-theme';
+let tutorialPlayer = null;
+const btnThemeToggle = $('btn-theme-toggle');
+const themeToggleLabel = $('theme-toggle-label');
 
-function applyTheme(themeName = 'light') {
-  const safeTheme = VALID_THEMES.has(themeName) ? themeName : 'light';
-  if (safeTheme === 'light') {
+function normalizeTheme(themeName) {
+  if (themeName === 'space-marines' || themeName === 'light' || themeName === 'eldar') {
+    return 'space-marines';
+  }
+  return 'chaos';
+}
+
+function getCurrentTheme() {
+  return document.documentElement.dataset.theme === 'space-marines' ? 'space-marines' : 'chaos';
+}
+
+function applyTheme(themeName = 'chaos') {
+  const safeTheme = normalizeTheme(themeName);
+  if (safeTheme === 'chaos') {
     delete document.documentElement.dataset.theme;
   } else {
-    document.documentElement.dataset.theme = safeTheme;
+    document.documentElement.dataset.theme = 'space-marines';
   }
-  document.querySelectorAll('[data-theme-opt]').forEach((btn) => {
-    const active = btn.dataset.themeOpt === safeTheme;
-    btn.classList.toggle('active', active);
-    btn.setAttribute('aria-checked', active ? 'true' : 'false');
-  });
+  const isDark = safeTheme === 'chaos';
+  if (btnThemeToggle) {
+    btnThemeToggle.setAttribute('aria-pressed', isDark ? 'true' : 'false');
+    btnThemeToggle.title = isDark
+      ? 'Cambiar a modo claro (Marines Espaciales)'
+      : 'Cambiar a modo oscuro (El Caos)';
+  }
+  if (themeToggleLabel) {
+    themeToggleLabel.textContent = isDark ? 'Oscuro' : 'Claro';
+  }
+}
+
+function loadLocalTheme() {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    applyTheme(saved || 'chaos');
+  } catch {
+    applyTheme('chaos');
+  }
 }
 
 async function loadUserTheme() {
   if (!getCurrentUser()) {
-    applyTheme('light');
+    loadLocalTheme();
     return;
   }
   const profile = await fetchProfile();
-  const savedTheme = profile?.preferences?.theme || 'light';
-  applyTheme(savedTheme);
+  const savedTheme = profile?.preferences?.theme;
+  if (savedTheme) {
+    const next = normalizeTheme(savedTheme);
+    applyTheme(next);
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  } else {
+    loadLocalTheme();
+  }
 }
 
-document.querySelectorAll('[data-theme-opt]').forEach((btn) => {
-  btn.addEventListener('click', async () => {
-    const theme = btn.dataset.themeOpt || 'light';
-    applyTheme(theme);
-    if (getCurrentUser()) {
-      await saveProfile({ preferences: { theme } });
-      showToast(`Estilo actualizado: ${THEME_LABELS[theme] || theme}`);
-    }
-  });
+btnThemeToggle?.addEventListener('click', async () => {
+  const next = getCurrentTheme() === 'chaos' ? 'space-marines' : 'chaos';
+  applyTheme(next);
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, next);
+  } catch {
+    // ignore storage errors
+  }
+  if (getCurrentUser()) {
+    await saveProfile({ preferences: { theme: next } });
+  }
 });
 
 async function setupCloudAuth() {
@@ -3766,7 +3818,7 @@ async function setupCloudAuth() {
       els.historyCount.textContent = '0';
       state = { ...defaultState(), profitMode: 'fixed' };
       activeView = 'landing';
-      applyTheme('light');
+      loadLocalTheme();
     } else if (!prevUid && nextUid) {
       if (activeView === 'landing') activeView = 'designer';
       loadUserTheme();
@@ -3833,6 +3885,13 @@ async function setupCloudAuth() {
 }
 
 // Boot
+loadLocalTheme();
+initCustomDatepickers();
+tutorialPlayer = createTutorialPlayer({
+  isAuthenticatedFn: () => isUserAuthenticated(),
+  onGoCalculator: () => switchView('designer'),
+  onOpenRegister: () => openAuthDialog(true),
+});
 applyAuthModeUI();
 updateVoucherLiveHint();
 updateRaffleLiveHint();

@@ -354,5 +354,15 @@ describe('Security, Auth & Strict Per-User Isolation', () => {
         );
       }
     }
+
+    const html = fs.readFileSync('public/index.html', 'utf8');
+    assert.equal(
+      html.includes('type="date"'),
+      false,
+      'All date inputs must use the custom themed datepicker instead of native type="date"'
+    );
+    assert.equal(fs.existsSync('public/favicon.svg'), true);
+    assert.equal(fs.existsSync('public/datepicker.js'), true);
+    assert.equal(fs.existsSync('public/tutorial-player.js'), true);
   });
 });
