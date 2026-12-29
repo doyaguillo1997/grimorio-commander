@@ -20,7 +20,13 @@ import {
   isOldOrReservedCard,
   parsePlace,
   roundUpToStep,
+  solveCreditTournamentEquilibrium,
 } from '../public/calc.mjs';
+import {
+  buildSaltMap,
+  getCardSaltScore,
+  sortCardsBySalt,
+} from '../public/salt-scores.mjs';
 
 test('getMarketPrice picks currency & finish with opposite-finish fallback', () => {
   const prices = { eur: '12.50', eur_foil: null, usd: '14.00', usd_foil: '25.00' };
@@ -838,4 +844,117 @@ test('buildCommanderExampleLists generates 2 cEDH meta lists from cedhCards with
   assert.equal(top8.items[top8.items.length - 1].place, '5º-8º');
   assert.equal(top8.items[top8.items.length - 1].totalQty, 4);
   assert.ok(top8.totalEffectiveCost <= 240.01);
+});
+
+test('solveCreditTournamentEquilibrium matches 100% collected revenue and solves profit modes', () => {
+  // Business example: 40 € desired profit, 0 € fixed cost, 40% store margin =>
+  // revenue = 100 €, credit prizes = 100 € PVP, real store cost = 60 €, net profit = 40 €.
+  const fixedEq = solveCreditTournamentEquilibrium({
+    players: 10,
+    basePlayers: 10,
+    profitMode: 'fixed',
+    targetProfit: 40,
+    fixedBaseCost: 0,
+    fixedActiveCost: 0,
+    storeMarginPct: 40,
+    entryRoundingStep: 0.5,
+    voucherRoundingStep: 0,
+    preset: 'top4',
+  });
+  assert.equal(fixedEq.feasible, true);
+  assert.equal(fixedEq.entryFee, 10);
+  assert.equal(fixedEq.actualRevenue, 100);
+  assert.equal(fixedEq.poolFaceValue, 100);
+  assert.equal(fixedEq.sim.allocatedFace, 100);
+  assert.equal(fixedEq.sim.storeRealCost, 60);
+  assert.equal(fixedEq.sim.storeNetProfit, 40);
+
+  // Entry mode always distributes 100% of collected revenue
+  const entryEq = solveCreditTournamentEquilibrium({
+    players: 8,
+    basePlayers: 8,
+    profitMode: 'entry',
+    fixedEntryFee: 15,
+    storeMarginPct: 40,
+    voucherRoundingStep: 0,
+    preset: 'top4',
+  });
+  assert.equal(entryEq.actualRevenue, 120);
+  assert.equal(entryEq.poolFaceValue, 120);
+  assert.equal(entryEq.sim.allocatedFace, 120);
+
+  // Percent mode with fixed cost solves closed-form equilibrium
+  const pctEq = solveCreditTournamentEquilibrium({
+    players: 10,
+    basePlayers: 10,
+    profitMode: 'percent',
+    targetProfitPct: 25,
+    fixedBaseCost: 20,
+    fixedActiveCost: 20,
+    storeMarginPct: 40,
+    entryRoundingStep: 0,
+    voucherRoundingStep: 0,
+    preset: 'top4',
+  });
+  assert.equal(pctEq.feasible, true);
+  assert.equal(pctEq.actualRevenue, 100);
+  assert.equal(pctEq.poolFaceValue, 100);
+  assert.equal(pctEq.sim.storeRealCost, 60);
+  assert.equal(pctEq.sim.storeNetProfit, 20); // 100 - (60 + 20) = 20 = 25% of 80 total cost
+
+  // Zero store margin cannot produce positive profit when giving 100% revenue in credit
+  const zeroEq = solveCreditTournamentEquilibrium({
+    players: 10,
+    profitMode: 'fixed',
+    targetProfit: 30,
+    storeMarginPct: 0,
+  });
+  assert.equal(zeroEq.feasible, false);
+  assert.equal(zeroEq.reason, 'zero_store_margin');
+
+  // Margin exceeding cap in percent mode reports infeasible
+  const overEq = solveCreditTournamentEquilibrium({
+    players: 10,
+    profitMode: 'percent',
+    targetProfitPct: 80,
+    fixedBaseCost: 20,
+    storeMarginPct: 40,
+  });
+  assert.equal(overEq.feasible, false);
+  assert.equal(overEq.reason, 'margin_exceeds_cap');
+});
+
+test('calcTournament respects lockedEntryFee to preserve exact credit equilibrium', () => {
+  const res = calcTournament({
+    players: 16,
+    basePlayers: 16,
+    profitMode: 'fixed',
+    targetProfit: 48,
+    lockedEntryFee: 8,
+    lockedRawEntryFee: 7.5,
+    prizes: [
+      { id: 'v1', kind: 'voucher', place: '1º', qty: 1, faceValue: 56, storeMarginPct: 40 },
+      { id: 'v2', kind: 'voucher', place: '2º', qty: 1, faceValue: 32, storeMarginPct: 40 },
+      { id: 'v3', kind: 'voucher', place: '3º-4º', qty: 1, faceValue: 18, storeMarginPct: 40 },
+    ],
+  });
+  assert.equal(res.entryFee, 8);
+  assert.equal(res.rawEntryFee, 7.5);
+  assert.equal(res.actualRevenue, 128);
+});
+
+test('salt-scores sorts known salty cards descending and preserves EDHREC order for others', () => {
+  const map = buildSaltMap();
+  assert.equal(getCardSaltScore('Stasis', map), 3.05);
+  assert.equal(getCardSaltScore('Rhystic Study', map), 2.82);
+  assert.equal(getCardSaltScore('Totally Unknown Card', map), null);
+  const input = [
+    { name: 'Sol Ring' },
+    { name: 'Rhystic Study' },
+    { name: 'Arcane Signet' },
+    { name: 'Stasis' },
+    { name: 'Armageddon' },
+  ];
+  const sorted = sortCardsBySalt(input, map).map((c) => c.name);
+  assert.deepEqual(sorted, ['Stasis', 'Armageddon', 'Rhystic Study', 'Sol Ring', 'Arcane Signet']);
 });

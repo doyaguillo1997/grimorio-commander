@@ -1,7 +1,7 @@
 // Native Interactive Walkthrough Simulator (no video files required)
-// Accurate in-canvas SVG mask spotlight, floating explanatory callout,
-// real Red>Yellow>Green break-even chart, theme-matched virtual cursor,
-// calm human pacing with speed & prev/next controls.
+// Box-shadow cutout spotlight, non-overlapping interactive callout,
+// real Red>Yellow>Green break-even chart with smooth drag animation,
+// theme-matched virtual cursor, proper pause/resume, and ResizeObserver sync.
 
 function el(tag, attrs = {}, text = '') {
   const node = document.createElement(tag);
@@ -16,7 +16,9 @@ function el(tag, attrs = {}, text = '') {
 function svgEl(tag, attrs = {}) {
   const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
   for (const [k, v] of Object.entries(attrs)) {
-    if (v !== undefined && v !== null) node.setAttribute(k, String(v));
+    if (v === undefined || v === null) continue;
+    if (k === 'className') node.setAttribute('class', String(v));
+    else node.setAttribute(k, String(v));
   }
   return node;
 }
@@ -26,7 +28,7 @@ const GUEST_SCENES = [
     id: 'mode',
     title: '1. Modo de cálculo arriba',
     caption:
-      'El selector superior agrupa la calculadora como aplicaciones distintas: Beneficio fijo (€) o % Margen. Siempre fijo junto a los KPIs.',
+      'El selector superior agrupa la calculadora en modos claros: Beneficio fijo o % Margen. Siempre fijo junto a los KPIs.',
     duration: 7800,
     target: '[data-tut-target="mode"]',
     calloutPos: 'bottom',
@@ -35,7 +37,7 @@ const GUEST_SCENES = [
     id: 'attendance',
     title: '2. Asistencia y mesas',
     caption:
-      'Ajusta el número de jugadores previstos en la barra derecha. Los KPIs de arriba se actualizan solos y agrupan mesas de 4.',
+      'Ajusta los jugadores previstos en la barra derecha. Los KPIs de arriba se actualizan al instante y agrupan mesas de 4.',
     duration: 7800,
     target: '[data-tut-target="players"]',
     calloutPos: 'left',
@@ -44,7 +46,7 @@ const GUEST_SCENES = [
     id: 'credit',
     title: '3. Premios en crédito de tienda',
     caption:
-      'El bote parte de la recaudación. Puedes editar cada puesto, cambiar su % a mano o añadir nuevos puestos según tu margen.',
+      'El bote es siempre el 100% de lo recaudado: si pagan 128 €, entregas 128 € en vales. Edita puestos, % y añade los que necesites.',
     duration: 8800,
     target: '[data-tut-target="credit"]',
     calloutPos: 'top',
@@ -53,8 +55,8 @@ const GUEST_SCENES = [
     id: 'breakeven',
     title: '4. Gráfica de equilibrio',
     caption:
-      'Amarillo marca el coste bajo la línea discontinua, rojo es pérdida y verde es ganancia (Rojo > Amarillo > Verde). Arrastra la línea azul.',
-    duration: 9200,
+      'Amarillo es coste bajo la línea discontinua, rojo es pérdida y verde es ganancia. El orden visual es Rojo > Amarillo > Verde.',
+    duration: 9400,
     target: '[data-tut-target="chart"]',
     calloutPos: 'top',
   },
@@ -65,16 +67,16 @@ const AUTH_EXTRA_SCENES = [
     id: 'entry-mode',
     title: '5. Entrada fija y propuestas',
     caption:
-      'Con cuenta gratuita desbloqueas el modo Entrada fija y propuestas automáticas de cartas Commander y cEDH (+20% en RL/≤2003).',
+      'Con cuenta gratuita desbloqueas el modo Entrada fija y propuestas automáticas de cartas Commander y cEDH.',
     duration: 8400,
     target: '[data-tut-target="proposals"]',
     calloutPos: 'bottom',
   },
   {
     id: 'cards',
-    title: '6. Cartas y stock parado',
+    title: '6. Cartas, staples y stock parado',
     caption:
-      'Añade singles con precios reales de mercado, sellado de distribuidor y artículos de sorteo para dar salida a stock sin rotación.',
+      'Añade singles con precios de mercado, staples ordenados por Salt Score, sellado y sorteos para dar salida a stock parado.',
     duration: 8400,
     target: '[data-tut-target="cards"]',
     calloutPos: 'top',
@@ -83,7 +85,7 @@ const AUTH_EXTRA_SCENES = [
     id: 'tiers',
     title: '7. Tramos colapsables',
     caption:
-      'Crea tramos (+24, +32 jug.) y colapsa cada bloque cuando quieras. La entrada base no cambia y ves si cada escalón se cubre.',
+      'Crea tramos por asistencia y colapsa cada bloque cuando quieras. La entrada base no cambia y ves si cada escalón se cubre.',
     duration: 8600,
     target: '[data-tut-target="tiers"]',
     calloutPos: 'top',
@@ -92,39 +94,12 @@ const AUTH_EXTRA_SCENES = [
     id: 'history',
     title: '8. Guardar y Reiniciar abajo',
     caption:
-      'Al final de la barra lateral tienes Guardar torneo y Reiniciar. Tus torneos se guardan privados para ver evolución en Analítica.',
+      'Al final de la barra lateral tienes Guardar torneo y Reiniciar. Tu historial se guarda privado para analizar tu evolución.',
     duration: 8200,
     target: '[data-tut-target="save"]',
     calloutPos: 'left',
   },
 ];
-
-function getRelativeRect(target, ancestor) {
-  let left = 0;
-  let top = 0;
-  let node = target;
-  while (node && node !== ancestor) {
-    left += node.offsetLeft || 0;
-    top += node.offsetTop || 0;
-    node = node.offsetParent;
-  }
-  if (node !== ancestor) {
-    const tRect = target.getBoundingClientRect();
-    const aRect = ancestor.getBoundingClientRect();
-    return {
-      left: tRect.left - aRect.left,
-      top: tRect.top - aRect.top,
-      width: tRect.width,
-      height: tRect.height,
-    };
-  }
-  return {
-    left,
-    top,
-    width: target.offsetWidth,
-    height: target.offsetHeight,
-  };
-}
 
 function getActiveTheme() {
   return document.documentElement.dataset.theme === 'space-marines' ? 'space-marines' : 'chaos';
@@ -143,10 +118,13 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
   let speed = 1;
   let timers = [];
   let progressRaf = null;
+  let dragRaf = null;
   let sceneStartedAt = 0;
+  let elapsedBeforePause = 0;
   let activeSceneDuration = GUEST_SCENES[0].duration;
   let currentTargetSelector = null;
   let currentCalloutPos = 'bottom';
+  let actionsStartedForScene = -1;
 
   mount.textContent = '';
   const root = el('div', { className: 'tut-player surface-card' });
@@ -168,7 +146,8 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
     b.addEventListener('click', () => {
       speed = spd;
       speedButtons.forEach((x) => x.classList.toggle('active', x === b));
-      if (playing) runScene(currentIdx);
+      elapsedBeforePause = 0;
+      if (playing) runScene(currentIdx, { resetElapsed: true });
     });
     return b;
   });
@@ -192,7 +171,7 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
   const viewport = el('div', { className: 'tut-viewport' });
   const canvas = el('div', { className: 'tut-canvas' });
 
-  // Top mode bar + sticky 80% asymmetric KPI dock (mirrors real app)
+  // Top mode bar + 80% asymmetric KPI dock (mirrors real app)
   const dock = el('div', { className: 'tut-kpi-dock' });
   const modeSwitcher = el('div', { className: 'tut-mode-bar', 'data-tut-target': 'mode' });
   const mEntry = el('span', { className: 'tut-mode-pill tut-auth-only' }, 'Entrada fija');
@@ -203,9 +182,9 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
   const kpiStrip = el('div', { className: 'tut-kpi-strip' });
   const kpiEntryVal = el('strong', { className: 'tut-kpi-val' }, '8,00 €');
   const kpiEntryMeta = el('span', { className: 'tut-kpi-meta' }, '16 jug. · 4 mesas');
-  const kpiCostVal = el('strong', { className: 'tut-kpi-val' }, '72,00 €');
-  const kpiProfitVal = el('strong', { className: 'tut-kpi-val' }, '56,00 €');
-  const kpiBeVal = el('strong', { className: 'tut-kpi-val' }, '9 jug.');
+  const kpiCostVal = el('strong', { className: 'tut-kpi-val' }, '76,80 €');
+  const kpiProfitVal = el('strong', { className: 'tut-kpi-val' }, '51,20 €');
+  const kpiBeVal = el('strong', { className: 'tut-kpi-val' }, '10 jug.');
 
   const mkKpi = (label, valNode, meta, isHero = false) => {
     const cell = el('div', { className: `tut-kpi-cell${isHero ? ' is-hero' : ''}` });
@@ -216,7 +195,7 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
   kpiEntryCell.append(el('span', { className: 'tut-kpi-lbl' }, 'Entrada por jugador'), kpiEntryVal, kpiEntryMeta);
   kpiStrip.append(
     kpiEntryCell,
-    mkKpi('Coste premios', kpiCostVal, 'PVP: 120,00 €'),
+    mkKpi('Coste premios', kpiCostVal, 'PVP = 100% recaudado'),
     mkKpi('Beneficio neto', kpiProfitVal, 'Margen real'),
     mkKpi('Equilibrio', kpiBeVal, 'Mínimo para cubrir')
   );
@@ -231,22 +210,21 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
   const propCard = el('div', { className: 'tut-card tut-auth-only', 'data-tut-target': 'proposals' });
   propCard.appendChild(el('div', { className: 'tut-card-title' }, 'Propuestas automáticas · Commander & cEDH'));
   const propRow = el('div', { className: 'tut-chip-row' });
+  const propChip = el('span', { className: 'tut-chip is-active' }, '85% bote');
   propRow.append(
-    el('span', { className: 'tut-chip is-active' }, '85% bote'),
+    propChip,
     el('span', { className: 'tut-chip' }, 'Commander equilibrada'),
     el('span', { className: 'tut-chip' }, 'cEDH Mesa Final')
   );
   propCard.appendChild(propRow);
 
-  // Credit prizes card (redesigned editable table)
+  // Credit prizes card (100% recaudado model)
   const creditCard = el('div', { className: 'tut-card', 'data-tut-target': 'credit' });
   const creditHead = el('div', { className: 'tut-card-head' });
-  creditHead.append(
-    el('span', { className: 'tut-card-title' }, '▾ Premios en crédito de tienda'),
-    el('span', { className: 'tut-chip is-active' }, '+ Añadir puesto')
-  );
-  const creditPool = el('div', { className: 'tut-fake-input' }, 'Bote PVP: ');
-  const creditPoolVal = el('span', { className: 'tut-typed' }, '128,00 € (= Recaudado)');
+  const creditAddBtn = el('span', { className: 'tut-chip is-active' }, '+ Añadir puesto');
+  creditHead.append(el('span', { className: 'tut-card-title' }, '▾ Premios en crédito de tienda'), creditAddBtn);
+  const creditPool = el('div', { className: 'tut-fake-input' }, 'Bote 100% recaudado: ');
+  const creditPoolVal = el('span', { className: 'tut-typed' }, '128,00 € en vales');
   creditPool.appendChild(creditPoolVal);
   const creditTable = el('div', { className: 'tut-mini-table' });
   const mkCreditRow = (place, pct, val) => {
@@ -280,37 +258,35 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
   const cyOf = (v) => CM.top + cPlotH - (Math.max(0, Math.min(cYMax, v)) / cYMax) * cPlotH;
 
   const chartSvg = svgEl('svg', { viewBox: `0 0 ${CW} ${CH}`, className: 'tut-svg tut-be-svg' });
-  // Grid lines & Y ticks
   for (let v = 0; v <= cYMax; v += 70) {
     const yy = cyOf(v);
     chartSvg.appendChild(svgEl('line', { x1: CM.left, x2: CW - CM.right, y1: yy, y2: yy, className: 'chart-grid-line' }));
-    const t = svgEl('text', { x: CM.left - 6, y: yy + 3.5, class: 'chart-tick', 'text-anchor': 'end' });
+    const t = svgEl('text', { x: CM.left - 6, y: yy + 3.5, className: 'chart-tick', 'text-anchor': 'end' });
     t.textContent = `${v} €`;
     chartSvg.appendChild(t);
   }
   for (let n = 0; n <= cMaxN; n += 8) {
-    const t = svgEl('text', { x: cxOf(n), y: CH - 10, class: 'chart-tick', 'text-anchor': 'middle' });
+    const t = svgEl('text', { x: cxOf(n), y: CH - 10, className: 'chart-tick', 'text-anchor': 'middle' });
     t.textContent = String(n);
     chartSvg.appendChild(t);
   }
 
-  // Stepped cost segments: 0..24 cost 72€, 24..32 cost 128€
   const tutSegments = [
     { x0: 0, x1: 24, cost: 72 },
     { x0: 24, x1: 32, cost: 128 },
   ];
   const tutCostAt = (n) => (n >= 24 ? 128 : 72);
-  const tutAreas = svgEl('g', { class: 'tut-areas' });
+  const tutAreas = svgEl('g', { className: 'tut-areas' });
   const costPathD = `M${cxOf(0)},${cyOf(72)} L${cxOf(24)},${cyOf(72)} L${cxOf(24)},${cyOf(128)} L${cxOf(32)},${cyOf(128)}`;
-  const costLine = svgEl('path', { d: costPathD, fill: 'none', class: 'chart-line-cost' });
-  const tierLine = svgEl('line', { x1: cxOf(24), x2: cxOf(24), y1: CM.top, y2: cyOf(0), class: 'chart-tier-line' });
-  const tierTxt = svgEl('text', { x: cxOf(24) + 3, y: CM.top + 10, class: 'chart-tier-label' });
+  const costLine = svgEl('path', { d: costPathD, fill: 'none', className: 'chart-line-cost' });
+  const tierLine = svgEl('line', { x1: cxOf(24), x2: cxOf(24), y1: CM.top, y2: cyOf(0), className: 'chart-tier-line' });
+  const tierTxt = svgEl('text', { x: cxOf(24) + 3, y: CM.top + 10, className: 'chart-tier-label' });
   tierTxt.textContent = '+24j';
-  const revLine = svgEl('line', { x1: cxOf(0), y1: cyOf(0), x2: cxOf(32), y2: cyOf(256), class: 'chart-line-rev-current' });
-  const beDot = svgEl('circle', { cx: cxOf(9), cy: cyOf(72), r: 4.5, class: 'chart-dot-current' });
-  const beLbl = svgEl('text', { x: cxOf(9) + 6, y: cyOf(72) - 8, class: 'chart-be-label' });
+  const revLine = svgEl('line', { x1: cxOf(0), y1: cyOf(0), x2: cxOf(32), y2: cyOf(256), className: 'chart-line-rev-current' });
+  const beDot = svgEl('circle', { cx: cxOf(9), cy: cyOf(72), r: 4.5, className: 'chart-dot-current' });
+  const beLbl = svgEl('text', { x: cxOf(9) + 6, y: cyOf(72) - 8, className: 'chart-be-label' });
   beLbl.textContent = '9 jug.';
-  const revHandle = svgEl('circle', { cx: cxOf(16), cy: cyOf(128), r: 7, class: 'chart-slope-handle' });
+  const revHandle = svgEl('circle', { cx: cxOf(16), cy: cyOf(128), r: 7, className: 'chart-slope-handle' });
   chartSvg.append(tutAreas, costLine, tierLine, tierTxt, revLine, beDot, beLbl, revHandle);
 
   const chartLegend = el('div', { className: 'chart-region-legend tut-legend' });
@@ -346,11 +322,16 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
         }
       }
     }
-    profitPolys.forEach((p) => tutAreas.appendChild(svgEl('polygon', { points: p, class: 'chart-area-profit' })));
-    costPolys.forEach((p) => tutAreas.appendChild(svgEl('polygon', { points: p, class: 'chart-area-cost' })));
-    lossPolys.forEach((p) => tutAreas.appendChild(svgEl('polygon', { points: p, class: 'chart-area-loss' })));
+    profitPolys.forEach((p) => tutAreas.appendChild(svgEl('polygon', { points: p, className: 'chart-area-profit' })));
+    costPolys.forEach((p) => tutAreas.appendChild(svgEl('polygon', { points: p, className: 'chart-area-cost' })));
+    lossPolys.forEach((p) => tutAreas.appendChild(svgEl('polygon', { points: p, className: 'chart-area-loss' })));
 
-    revLine.setAttribute('y2', String(cyOf(fee * cMaxN)));
+    revLine.setAttribute('y2', String(cyOf(Math.min(cYMax, fee * cMaxN))));
+    if (fee * cMaxN > cYMax) {
+      revLine.setAttribute('x2', String(cxOf(cYMax / fee)));
+    } else {
+      revLine.setAttribute('x2', String(cxOf(cMaxN)));
+    }
     revHandle.setAttribute('cy', String(cyOf(fee * 16)));
     const be = Math.max(1, Math.min(cMaxN, Math.ceil(tutCostAt(0) / Math.max(0.5, fee))));
     beDot.setAttribute('cx', String(cxOf(be)));
@@ -363,26 +344,24 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
 
   // Auth-only cards
   const cardsCard = el('div', { className: 'tut-card tut-auth-only', 'data-tut-target': 'cards' });
-  cardsCard.appendChild(el('div', { className: 'tut-card-title' }, 'Añadir premios · Cartas y stock parado'));
+  cardsCard.appendChild(el('div', { className: 'tut-card-title' }, 'Añadir premios · Cartas, Salt y stock parado'));
   const searchBar = el('div', { className: 'tut-fake-input' }, 'Buscar carta: ');
   const typedText = el('span', { className: 'tut-typed' }, '');
   searchBar.appendChild(typedText);
   const searchBadge = el('div', { className: 'tut-mini-row' });
-  searchBadge.append(el('span', {}, 'Rhystic Study · WOT'), el('strong', {}, '38,00 € · Añadida'));
+  searchBadge.append(el('span', {}, 'Rhystic Study · WOT'), el('span', { className: 'badge badge-salt' }, 'Salt 2,82'), el('strong', {}, '38,00 €'));
   cardsCard.append(searchBar, searchBadge);
 
   const tiersCard = el('div', { className: 'tut-card tut-auth-only', 'data-tut-target': 'tiers' });
-  tiersCard.appendChild(el('div', { className: 'tut-card-title' }, '▾ Premios por tramos (colapsables)'));
+  tiersCard.appendChild(el('div', { className: 'tut-card-title' }, '▾ Premios por tramos'));
   const tierChips = el('div', { className: 'tut-chip-row' });
-  tierChips.append(
-    el('span', { className: 'tut-chip is-active' }, '▾ Base (16 jug.) · 8,00 €'),
-    el('span', { className: 'tut-chip' }, '▸ ≥24 jug. · Cubierto')
-  );
+  const tierChip = el('span', { className: 'tut-chip is-active' }, '▾ Base (16 jug.) · 8,00 €');
+  tierChips.append(tierChip, el('span', { className: 'tut-chip' }, '▸ ≥24 jug. · Cubierto'));
   tiersCard.appendChild(tierChips);
 
   simMain.append(propCard, creditCard, chartCard, cardsCard, tiersCard);
 
-  // Right sidebar inside simulation (Save/Reset at bottom!)
+  // Right sidebar inside simulation
   const playersCard = el('div', { className: 'tut-card', 'data-tut-target': 'players' });
   playersCard.appendChild(el('div', { className: 'tut-card-title' }, 'Asistencia prevista'));
   const playerChipRow = el('div', { className: 'tut-chip-row' });
@@ -394,15 +373,15 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
 
   const paramsCard = el('div', { className: 'tut-card' });
   paramsCard.appendChild(el('div', { className: 'tut-card-title' }, 'Parámetros del modo'));
-  const marginVal = el('div', { className: 'tut-fake-input' }, 'Beneficio: 48 €');
+  const marginVal = el('div', { className: 'tut-fake-input' }, 'Beneficio: 51 €');
   paramsCard.appendChild(marginVal);
 
   const breakdownCard = el('div', { className: 'tut-card' });
   breakdownCard.appendChild(el('div', { className: 'tut-card-title' }, 'Desglose económico'));
   const brTrack = el('div', { className: 'bar-track' });
   brTrack.append(
-    el('div', { className: 'bar-seg bar-prizes', style: 'width:56%' }),
-    el('div', { className: 'bar-seg bar-profit', style: 'width:44%' })
+    el('div', { className: 'bar-seg bar-prizes', style: 'width:60%' }),
+    el('div', { className: 'bar-seg bar-profit', style: 'width:40%' })
   );
   breakdownCard.appendChild(brTrack);
 
@@ -415,30 +394,20 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
   simBody.append(simMain, simSide);
   canvas.append(dock, simBody);
 
-  // --- In-canvas Dimmed SVG Mask Overlay + Spotlight + Callout + Ripple + Cursor ---
-  const dimSvg = svgEl('svg', { className: 'tut-dim-svg hidden', 'aria-hidden': 'true' });
-  const defs = svgEl('defs');
-  const mask = svgEl('mask', { id: 'tut-spotlight-mask' });
-  const maskBg = svgEl('rect', { x: 0, y: 0, width: '100%', height: '100%', fill: 'white' });
-  const maskHole = svgEl('rect', { x: 0, y: 0, width: 0, height: 0, rx: 4, ry: 4, fill: 'black' });
-  mask.append(maskBg, maskHole);
-  defs.appendChild(mask);
-  const dimRect = svgEl('rect', {
-    x: 0,
-    y: 0,
-    width: '100%',
-    height: '100%',
-    mask: 'url(#tut-spotlight-mask)',
-    class: 'tut-dim-fill',
-  });
-  dimSvg.append(defs, dimRect);
-
+  // Box-shadow cutout spotlight + interactive non-overlapping callout + ripple + themed cursor
   const spotlight = el('div', { className: 'tut-spotlight hidden', 'aria-hidden': 'true' });
+
   const callout = el('div', { className: 'tut-callout hidden', role: 'status', 'aria-live': 'polite' });
+  const calloutHead = el('div', { className: 'tut-callout-head' });
   const calloutBadge = el('span', { className: 'badge badge-leverage' }, '');
+  const calloutNav = el('div', { className: 'tut-callout-nav' });
+  const coPrev = el('button', { type: 'button', className: 'tut-co-btn', 'aria-label': 'Anterior' }, '←');
+  const coNext = el('button', { type: 'button', className: 'tut-co-btn', 'aria-label': 'Siguiente' }, '→');
+  calloutNav.append(coPrev, coNext);
+  calloutHead.append(calloutBadge, calloutNav);
   const calloutTitle = el('strong', { className: 'tut-callout-title' }, '');
   const calloutText = el('p', { className: 'tut-callout-text' }, '');
-  callout.append(calloutBadge, calloutTitle, calloutText);
+  callout.append(calloutHead, calloutTitle, calloutText);
 
   const ripple = el('div', { className: 'tut-ripple hidden', 'aria-hidden': 'true' });
   const cursor = el('div', { className: 'tut-cursor hidden', 'aria-hidden': 'true' });
@@ -447,7 +416,7 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
   cursorSvg.appendChild(cursorPath);
   cursor.appendChild(cursorSvg);
 
-  canvas.append(dimSvg, spotlight, callout, ripple, cursor);
+  canvas.append(spotlight, callout, ripple, cursor);
   viewport.appendChild(canvas);
   stage.appendChild(viewport);
 
@@ -470,12 +439,35 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
   const themeObserver = new MutationObserver(syncCursorTheme);
   themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
+  function relBox(node) {
+    if (!node) return null;
+    const cRect = canvas.getBoundingClientRect();
+    const nRect = node.getBoundingClientRect();
+    if (nRect.width === 0 && nRect.height === 0) return null;
+    return {
+      left: nRect.left - cRect.left,
+      top: nRect.top - cRect.top,
+      width: nRect.width,
+      height: nRect.height,
+    };
+  }
+
+  function centerOf(node) {
+    const b = relBox(node);
+    if (!b) return null;
+    return { x: b.left + b.width / 2, y: b.top + b.height / 2, box: b };
+  }
+
   function clearTimers() {
     for (const id of timers) clearTimeout(id);
     timers = [];
     if (progressRaf) {
       cancelAnimationFrame(progressRaf);
       progressRaf = null;
+    }
+    if (dragRaf) {
+      cancelAnimationFrame(dragRaf);
+      dragRaf = null;
     }
   }
 
@@ -499,43 +491,38 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
         currentIdx = idx;
         playing = true;
         btnPlay.textContent = '⏸ Pausar';
-        runScene(currentIdx);
+        elapsedBeforePause = 0;
+        runScene(currentIdx, { resetElapsed: true });
       });
       chapters.appendChild(btn);
     });
-    modeBadge.textContent = isAuthed ? 'Modo completo (8 pasos)' : 'Modo sin registro (4 pasos)';
+    modeBadge.textContent = isAuthed ? 'Modo completo' : 'Modo sin registro';
     mount.querySelectorAll('.tut-auth-only').forEach((node) => {
       node.classList.toggle('hidden', !isAuthed);
     });
   }
 
-  function positionSpotlightAndCallout(selector, calloutPos = 'bottom', scrollIntoView = false) {
+  function rectsOverlap(a, b) {
+    return a.left < b.left + b.width && a.left + a.width > b.left && a.top < b.top + b.height && a.top + a.height > b.top;
+  }
+
+  function positionSpotlightAndCallout(selector, preferredPos = 'bottom', scrollIntoView = false) {
     const target = selector ? canvas.querySelector(selector) : null;
-    if (!target || target.offsetParent === null) {
-      dimSvg.classList.add('hidden');
+    const r = relBox(target);
+    if (!target || !r) {
       spotlight.classList.add('hidden');
       callout.classList.add('hidden');
       return null;
     }
 
-    const cW = Math.max(canvas.scrollWidth, canvas.clientWidth);
-    const cH = Math.max(canvas.scrollHeight, canvas.clientHeight);
-    dimSvg.setAttribute('viewBox', `0 0 ${cW} ${cH}`);
-    dimSvg.setAttribute('width', String(cW));
-    dimSvg.setAttribute('height', String(cH));
-
-    const r = getRelativeRect(target, canvas);
+    const cW = canvas.clientWidth || 700;
+    const cH = canvas.scrollHeight || 760;
     const pad = 6;
     const x = Math.max(2, r.left - pad);
     const y = Math.max(2, r.top - pad);
-    const w = r.width + pad * 2;
+    const w = Math.min(cW - x - 2, r.width + pad * 2);
     const h = r.height + pad * 2;
-
-    maskHole.setAttribute('x', String(x));
-    maskHole.setAttribute('y', String(y));
-    maskHole.setAttribute('width', String(w));
-    maskHole.setAttribute('height', String(h));
-    dimSvg.classList.remove('hidden');
+    const spotRect = { left: x, top: y, width: w, height: h };
 
     spotlight.style.left = `${x}px`;
     spotlight.style.top = `${y}px`;
@@ -543,45 +530,64 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
     spotlight.style.height = `${h}px`;
     spotlight.classList.remove('hidden');
 
-    // Place explanatory callout neatly without leaving canvas
-    const coW = Math.min(290, cW - 24);
-    let coLeft = x;
-    let coTop = y + h + 12;
-
-    if (calloutPos === 'top' && y > 130) {
-      coTop = Math.max(8, y - 122);
-    } else if (calloutPos === 'left' && x > coW + 24) {
-      coLeft = x - coW - 14;
-      coTop = Math.max(8, Math.min(cH - 126, y));
-    } else if (calloutPos === 'bottom' || coTop + 120 > cH) {
-      coTop = y + h + 12;
-      if (coTop + 120 > cH) coTop = Math.max(8, y - 124);
-    }
-    coLeft = Math.max(12, Math.min(cW - coW - 12, coLeft));
-
+    // Measure actual callout dimensions before placing
+    const coW = Math.min(300, Math.max(220, cW - 28));
     callout.style.width = `${coW}px`;
-    callout.style.left = `${coLeft}px`;
-    callout.style.top = `${coTop}px`;
     callout.classList.remove('hidden');
+    const coH = callout.offsetHeight || 110;
+    const gap = 14;
+    const margin = 12;
+
+    const candidates = {
+      bottom: { left: Math.max(margin, Math.min(cW - coW - margin, x + w / 2 - coW / 2)), top: y + h + gap },
+      top: { left: Math.max(margin, Math.min(cW - coW - margin, x + w / 2 - coW / 2)), top: y - coH - gap },
+      left: { left: x - coW - gap, top: Math.max(margin, Math.min(cH - coH - margin, y + h / 2 - coH / 2)) },
+      right: { left: x + w + gap, top: Math.max(margin, Math.min(cH - coH - margin, y + h / 2 - coH / 2)) },
+    };
+
+    const order = [preferredPos, 'bottom', 'top', 'left', 'right'].filter((p, i, arr) => arr.indexOf(p) === i);
+    let chosen = null;
+    for (const pos of order) {
+      const c = candidates[pos];
+      if (!c) continue;
+      const box = { left: c.left, top: c.top, width: coW, height: coH };
+      const inBounds = box.left >= margin && box.top >= margin && box.left + box.width <= cW - margin && box.top + box.height <= cH - margin;
+      if (inBounds && !rectsOverlap(box, spotRect)) {
+        chosen = c;
+        break;
+      }
+    }
+    if (!chosen) {
+      chosen = {
+        left: Math.max(margin, Math.min(cW - coW - margin, x)),
+        top: Math.max(margin, Math.min(cH - coH - margin, y + h + gap <= cH - coH - margin ? y + h + gap : y - coH - gap)),
+      };
+    }
+
+    callout.style.left = `${Math.round(chosen.left)}px`;
+    callout.style.top = `${Math.round(chosen.top)}px`;
 
     if (scrollIntoView) {
-      const vpH = viewport.clientHeight || 430;
-      const topMost = Math.min(y, coTop);
-      const bottomMost = Math.max(y + h, coTop + 115);
+      const vpH = viewport.clientHeight || 470;
+      const topMost = Math.min(y, chosen.top);
+      const bottomMost = Math.max(y + h, chosen.top + coH);
       const centerTarget = (topMost + bottomMost) / 2 - vpH / 2;
       viewport.scrollTo({ top: Math.max(0, centerTarget), behavior: 'smooth' });
     }
 
-    return {
-      x: r.left + r.width * 0.5,
-      y: r.top + r.height * 0.5,
-      rect: r,
-    };
+    return spotRect;
   }
 
-  function moveCursor(x, y) {
+  function moveCursor(x, y, instant = false) {
     cursor.classList.remove('hidden');
-    cursor.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
+    if (instant) {
+      cursor.style.transition = 'none';
+      cursor.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
+      void cursor.offsetWidth;
+      cursor.style.transition = '';
+    } else {
+      cursor.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
+    }
   }
 
   function triggerRipple(x, y) {
@@ -592,6 +598,13 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
     ripple.classList.add('is-anim');
   }
 
+  function clickElement(node) {
+    const pt = centerOf(node);
+    if (!pt) return null;
+    moveCursor(pt.x, pt.y);
+    return pt;
+  }
+
   function resetSimVisuals() {
     p12.classList.remove('is-active');
     p16.classList.add('is-active');
@@ -599,17 +612,42 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
     mFixed.classList.add('is-active');
     mPct.classList.remove('is-active');
     mEntry.classList.remove('is-active');
-    creditPoolVal.textContent = '128,00 € (= Recaudado)';
+    creditPoolVal.textContent = '128,00 € en vales';
     creditRowExtra.classList.add('hidden');
     kpiEntryVal.textContent = '8,00 €';
     kpiEntryMeta.textContent = '16 jug. · 4 mesas';
-    kpiCostVal.textContent = '72,00 €';
-    kpiProfitVal.textContent = '56,00 €';
-    kpiBeVal.textContent = '9 jug.';
-    marginVal.textContent = 'Beneficio: 48 €';
+    kpiCostVal.textContent = '76,80 €';
+    kpiProfitVal.textContent = '51,20 €';
+    kpiBeVal.textContent = '10 jug.';
+    marginVal.textContent = 'Beneficio: 51 €';
     typedText.textContent = '';
     saveBtn.textContent = 'Guardar torneo';
     updateTutChart(8);
+  }
+
+  function animateChartDrag(keyframes) {
+    const startTs = performance.now();
+    const totalMs = Math.max(1200, Math.round(5200 / speed));
+    const step = (now) => {
+      if (!playing) return;
+      const t = Math.min(1, (now - startTs) / totalMs);
+      const segCount = keyframes.length - 1;
+      const scaled = t * segCount;
+      const segIdx = Math.min(segCount - 1, Math.floor(scaled));
+      const localT = scaled - segIdx;
+      const ease = localT < 0.5 ? 2 * localT * localT : 1 - Math.pow(-2 * localT + 2, 2) / 2;
+      const fee = keyframes[segIdx] + (keyframes[segIdx + 1] - keyframes[segIdx]) * ease;
+      updateTutChart(fee);
+      const pt = centerOf(revHandle);
+      if (pt) moveCursor(pt.x, pt.y, true);
+      kpiEntryVal.textContent = `${fee.toFixed(2).replace('.', ',')} €`;
+      kpiProfitVal.textContent = `${(fee * 16 - 72).toFixed(2).replace('.', ',')} €`;
+      kpiBeVal.textContent = `${Math.max(1, Math.min(32, Math.ceil(72 / Math.max(0.5, fee))))} jug.`;
+      if (t < 1) {
+        dragRaf = requestAnimationFrame(step);
+      }
+    };
+    dragRaf = requestAnimationFrame(step);
   }
 
   function runSceneActions(scene) {
@@ -617,75 +655,52 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
 
     if (scene.id === 'mode') {
       later(() => {
-        const pt = positionSpotlightAndCallout(scene.target, scene.calloutPos, false);
+        const pt = clickElement(mPct);
         if (!pt) return;
-        const px = pt.rect.left + pt.rect.width * 0.78;
-        const py = pt.rect.top + pt.rect.height * 0.55;
-        moveCursor(px, py);
         later(() => {
-          triggerRipple(px, py);
+          triggerRipple(pt.x, pt.y);
           mFixed.classList.remove('is-active');
           mPct.classList.add('is-active');
           marginVal.textContent = 'Margen: 50%';
           kpiEntryVal.textContent = '7,00 €';
-          kpiProfitVal.textContent = '40,00 €';
-        }, 1600);
+          kpiProfitVal.textContent = '44,80 €';
+        }, 1200);
       }, 900);
     } else if (scene.id === 'attendance') {
       later(() => {
-        const pt = positionSpotlightAndCallout(scene.target, scene.calloutPos, false);
+        const pt = clickElement(p24);
         if (!pt) return;
-        const px = pt.rect.left + pt.rect.width * 0.72;
-        const py = pt.rect.top + pt.rect.height * 0.65;
-        moveCursor(px, py);
         later(() => {
-          triggerRipple(px, py);
+          triggerRipple(pt.x, pt.y);
           p16.classList.remove('is-active');
           p24.classList.add('is-active');
-          kpiEntryVal.textContent = '5,00 €';
+          kpiEntryVal.textContent = '5,50 €';
           kpiEntryMeta.textContent = '24 jug. · 6 mesas';
-          kpiBeVal.textContent = '15 jug.';
-        }, 1500);
+          kpiBeVal.textContent = '14 jug.';
+        }, 1200);
       }, 900);
     } else if (scene.id === 'credit') {
       later(() => {
-        const pt = positionSpotlightAndCallout(scene.target, scene.calloutPos, false);
+        const pt = clickElement(creditAddBtn);
         if (!pt) return;
-        const px = pt.rect.left + pt.rect.width * 0.82;
-        const py = pt.rect.top + 22;
-        moveCursor(px, py);
         later(() => {
-          triggerRipple(px, py);
+          triggerRipple(pt.x, pt.y);
           creditRowExtra.classList.remove('hidden');
-          creditPoolVal.textContent = '160,00 € (personalizado)';
+          creditPoolVal.textContent = '160,00 € en vales (100% recaudado)';
           kpiCostVal.textContent = '96,00 €';
-          kpiEntryVal.textContent = '9,00 €';
-          kpiBeVal.textContent = '11 jug.';
+          kpiEntryVal.textContent = '10,00 €';
+          kpiBeVal.textContent = '10 jug.';
           positionSpotlightAndCallout(scene.target, scene.calloutPos, false);
-        }, 1700);
+        }, 1300);
       }, 950);
     } else if (scene.id === 'breakeven') {
       later(() => {
-        const pt = positionSpotlightAndCallout(scene.target, scene.calloutPos, false);
+        const pt = clickElement(revHandle);
         if (!pt) return;
-        const handleX = pt.rect.left + pt.rect.width * 0.52;
-        const handleY = pt.rect.top + pt.rect.height * 0.56;
-        moveCursor(handleX, handleY);
         later(() => {
-          triggerRipple(handleX, handleY);
-          updateTutChart(11);
-          moveCursor(handleX, handleY - 26);
-          kpiEntryVal.textContent = '11,00 €';
-          kpiProfitVal.textContent = '104,00 €';
-          kpiBeVal.textContent = '7 jug.';
-        }, 1800);
-        later(() => {
-          updateTutChart(6);
-          moveCursor(handleX, handleY + 20);
-          kpiEntryVal.textContent = '6,00 €';
-          kpiProfitVal.textContent = '24,00 €';
-          kpiBeVal.textContent = '12 jug.';
-        }, 4200);
+          triggerRipple(pt.x, pt.y);
+          animateChartDrag([8, 11.5, 6.2, 9.5]);
+        }, 1100);
       }, 900);
     } else if (scene.id === 'entry-mode') {
       mFixed.classList.remove('is-active');
@@ -694,39 +709,35 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
       kpiCostVal.textContent = '204,00 €';
       kpiProfitVal.textContent = '36,00 €';
       later(() => {
-        const pt = positionSpotlightAndCallout(scene.target, scene.calloutPos, false);
-        if (pt) moveCursor(pt.x, pt.y);
+        clickElement(propChip);
       }, 900);
     } else if (scene.id === 'cards') {
       const word = 'Rhystic Study';
       later(() => {
-        const pt = positionSpotlightAndCallout(scene.target, scene.calloutPos, false);
-        if (pt) moveCursor(pt.x - 20, pt.y);
-        for (let i = 0; i < word.length; i += 1) {
-          later(() => {
-            typedText.textContent = word.slice(0, i + 1);
-          }, i * 160);
+        const pt = clickElement(searchBar);
+        if (pt) {
+          for (let i = 0; i < word.length; i += 1) {
+            later(() => {
+              typedText.textContent = word.slice(0, i + 1);
+            }, i * 140);
+          }
         }
       }, 900);
     } else if (scene.id === 'tiers') {
       kpiEntryVal.textContent = '15,00 €';
       kpiEntryMeta.textContent = 'Entrada invariante · +24 jug.';
       later(() => {
-        const pt = positionSpotlightAndCallout(scene.target, scene.calloutPos, false);
-        if (pt) {
-          moveCursor(pt.x + 28, pt.y);
-          later(() => triggerRipple(pt.x + 28, pt.y), 1400);
-        }
+        const pt = clickElement(tierChip);
+        if (pt) later(() => triggerRipple(pt.x, pt.y), 1200);
       }, 900);
     } else if (scene.id === 'history') {
       later(() => {
-        const pt = positionSpotlightAndCallout(scene.target, scene.calloutPos, false);
+        const pt = clickElement(saveBtn);
         if (pt) {
-          moveCursor(pt.x, pt.rect.top + 26);
           later(() => {
-            triggerRipple(pt.x, pt.rect.top + 26);
+            triggerRipple(pt.x, pt.y);
             saveBtn.textContent = '✓ Guardado en Historial';
-          }, 1600);
+          }, 1200);
         }
       }, 900);
     }
@@ -735,7 +746,7 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
   function tickProgress(duration) {
     const step = () => {
       if (!playing) return;
-      const elapsed = Date.now() - sceneStartedAt;
+      const elapsed = elapsedBeforePause + (Date.now() - sceneStartedAt);
       const pct = Math.min(100, (elapsed / duration) * 100);
       progressFill.style.width = `${pct.toFixed(1)}%`;
       if (elapsed < duration) {
@@ -745,12 +756,17 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
     progressRaf = requestAnimationFrame(step);
   }
 
-  function runScene(idx) {
+  function runScene(idx, { resetElapsed = true } = {}) {
     clearTimers();
     const scene = scenes[idx] || scenes[0];
     currentTargetSelector = scene.target;
     currentCalloutPos = scene.calloutPos || 'bottom';
     activeSceneDuration = Math.max(2500, Math.round(scene.duration / speed));
+
+    if (resetElapsed) {
+      elapsedBeforePause = 0;
+      progressFill.style.width = '0%';
+    }
 
     calloutBadge.textContent = `Paso ${idx + 1} de ${scenes.length}`;
     calloutTitle.textContent = scene.title;
@@ -764,20 +780,25 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
       b.setAttribute('aria-selected', act ? 'true' : 'false');
     });
 
-    progressFill.style.width = '0%';
     sceneStartedAt = Date.now();
 
     requestAnimationFrame(() => {
-      positionSpotlightAndCallout(currentTargetSelector, currentCalloutPos, true);
+      positionSpotlightAndCallout(currentTargetSelector, currentCalloutPos, resetElapsed);
     });
-    runSceneActions(scene);
+
+    if (resetElapsed || actionsStartedForScene !== idx) {
+      actionsStartedForScene = idx;
+      runSceneActions(scene);
+    }
 
     if (playing) {
+      const remaining = Math.max(250, activeSceneDuration - elapsedBeforePause);
       tickProgress(activeSceneDuration);
       const nextId = setTimeout(() => {
+        elapsedBeforePause = 0;
         currentIdx = (currentIdx + 1) % scenes.length;
-        runScene(currentIdx);
-      }, activeSceneDuration);
+        runScene(currentIdx, { resetElapsed: true });
+      }, remaining);
       timers.push(nextId);
     }
   }
@@ -788,28 +809,44 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
     }
   };
   window.addEventListener('resize', syncLayout);
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(syncLayout);
+    ro.observe(canvas);
+  }
 
-  btnPrev.addEventListener('click', () => {
+  const goPrev = () => {
     currentIdx = (currentIdx - 1 + scenes.length) % scenes.length;
     playing = true;
     btnPlay.textContent = '⏸ Pausar';
-    runScene(currentIdx);
-  });
-
-  btnNext.addEventListener('click', () => {
+    runScene(currentIdx, { resetElapsed: true });
+  };
+  const goNext = () => {
     currentIdx = (currentIdx + 1) % scenes.length;
     playing = true;
     btnPlay.textContent = '⏸ Pausar';
-    runScene(currentIdx);
-  });
+    runScene(currentIdx, { resetElapsed: true });
+  };
+
+  btnPrev.addEventListener('click', goPrev);
+  coPrev.addEventListener('click', goPrev);
+  btnNext.addEventListener('click', goNext);
+  coNext.addEventListener('click', goNext);
 
   btnPlay.addEventListener('click', () => {
-    playing = !playing;
-    btnPlay.textContent = playing ? '⏸ Pausar' : '▶ Reproducir';
     if (playing) {
-      runScene(currentIdx);
-    } else {
+      elapsedBeforePause = Math.min(activeSceneDuration, elapsedBeforePause + (Date.now() - sceneStartedAt));
+      playing = false;
+      btnPlay.textContent = '▶ Reproducir';
       clearTimers();
+    } else {
+      playing = true;
+      btnPlay.textContent = '⏸ Pausar';
+      if (elapsedBeforePause >= activeSceneDuration - 200) {
+        elapsedBeforePause = 0;
+        runScene(currentIdx, { resetElapsed: true });
+      } else {
+        runScene(currentIdx, { resetElapsed: false });
+      }
     }
   });
 
@@ -817,7 +854,7 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
     currentIdx = 0;
     playing = true;
     btnPlay.textContent = '⏸ Pausar';
-    runScene(0);
+    runScene(0, { resetElapsed: true });
   });
 
   function refreshAuthMode() {
@@ -833,7 +870,9 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
     syncCursorTheme();
     playing = true;
     btnPlay.textContent = '⏸ Pausar';
-    runScene(currentIdx);
+    runScene(currentIdx, { resetElapsed: true });
+    // Re-sync after #view-tutorial's 240ms viewEnter animation finishes
+    later(syncLayout, 300);
   }
 
   function stop() {

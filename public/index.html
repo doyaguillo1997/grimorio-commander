@@ -96,8 +96,8 @@
               </div>
               <p class="landing-tier-desc">Ideal para comprobar al instante la viabilidad de un torneo usando vales de tienda.</p>
               <ul class="landing-feature-list">
-                <li>Modos <strong>Beneficio fijo (€)</strong> y <strong>% Margen</strong> sobre costes reales</li>
-                <li>Reparto automático en <strong>crédito de tienda</strong> (Top 3, Top 4, Top 8, mitad superior o personalizado)</li>
+                <li>Modos <strong>Beneficio fijo</strong> y <strong>% Margen</strong> sobre costes reales</li>
+                <li>Reparto editable en <strong>crédito de tienda</strong> por el total recaudado</li>
                 <li>Diferencia clara entre PVP percibido y coste real según margen</li>
                 <li>Gráficas interactivas de <strong>punto de equilibrio</strong> y retorno por jugador</li>
               </ul>
@@ -112,8 +112,8 @@
               <ul class="landing-feature-list">
                 <li>Modo <strong>Entrada fija</strong> con entrada invariante al añadir tramos</li>
                 <li>Buscador de cartas con precios actuales de mercado, ediciones y estados</li>
-                <li>Propuestas automáticas Commander y cEDH (+20% RL/≤2003)</li>
-                <li><strong>Tramos por asistencia</strong> (+24, +32, +48), sellado y sorteos de stock parado</li>
+                <li>Propuestas automáticas de premios para Commander y cEDH</li>
+                <li><strong>Tramos por asistencia</strong>, producto sellado y sorteos de stock parado</li>
                 <li><strong>Simulador cEDH</strong>, <strong>Historial</strong> y <strong>Analítica</strong> privados en tu cuenta</li>
               </ul>
             </article>
@@ -336,7 +336,7 @@
                     </svg>
                     <h2>Premios en crédito de tienda</h2>
                   </button>
-                  <span id="vsim-subtitle" class="field-hint">Parte del bote recaudado, edita los puestos o añade más y ajusta el % de cada uno.</span>
+                  <span id="vsim-subtitle" class="field-hint">Reparte siempre el 100% de lo recaudado en crédito de tienda; edita puestos, % y añade los que necesites.</span>
                 </div>
                 <span id="vsim-collapsed-summary" class="badge badge-neutral"></span>
               </div>
@@ -344,16 +344,9 @@
               <div id="vsim-body" class="collapsible-body">
                 <div class="vsim-controls">
                   <div class="field-stack vsim-pool-field" id="vsim-pool-group">
-                    <label for="vsim-pool-face">Bote del premio PVP (<span class="cur-symbol">€</span>)</label>
-                    <div class="vsim-pct-wrap">
-                      <input id="vsim-pool-face" class="mac-input" type="number" min="0" max="50000" step="5" value="240" />
-                      <button type="button" id="btn-vsim-match-rev" class="mac-btn mac-btn-secondary mac-btn-sm" title="Igualar al valor recaudado en el torneo">= Recaudado</button>
-                    </div>
-                    <div class="vsim-pct-chips" id="vsim-pct-group" role="group" aria-label="Porcentaje de recaudación">
-                      <button type="button" class="chip" data-vsim-pct="75">75%</button>
-                      <button type="button" class="chip" data-vsim-pct="85">85%</button>
-                      <button type="button" class="chip active" data-vsim-pct="100">100%</button>
-                    </div>
+                    <span class="vsim-static-label">Bote a repartir · 100% recaudado</span>
+                    <div class="vsim-auto-pool" id="vsim-auto-pool">0,00 €</div>
+                    <span class="vsim-field-note" id="vsim-pool-note">Si pagan 100, entregas 100 en crédito</span>
                   </div>
                   <div class="field-stack">
                     <label for="vsim-margin">Margen tienda (%)</label>
@@ -380,6 +373,8 @@
                     </select>
                   </div>
                 </div>
+
+                <div id="vsim-alert" class="alert hidden" role="status"></div>
 
                 <div class="vsim-summary" id="vsim-summary"></div>
 
@@ -411,7 +406,10 @@
 
                 <div class="preview-footer vsim-foot">
                   <span class="field-hint" id="vsim-remainder"></span>
-                  <button type="button" id="btn-apply-vouchers" class="mac-btn mac-btn-primary">Aplicar vales al torneo</button>
+                  <div class="vsim-foot-actions">
+                    <button type="button" id="btn-clear-auto-vouchers" class="mac-btn mac-btn-secondary mac-btn-sm hidden">Quitar vales automáticos</button>
+                    <button type="button" id="btn-apply-vouchers" class="mac-btn mac-btn-primary">Aplicar vales al torneo</button>
+                  </div>
                 </div>
               </div>
             </section>
@@ -590,7 +588,7 @@
                 </div>
               </div>
 
-              <!-- Commander Staples Tab (Full paginated 175/page + version picker) -->
+              <!-- Commander Staples Tab (Paginated 24/click + Salt Score sort + version picker) -->
               <div id="tab-staples" class="add-box hidden">
                 <div class="form-grid form-grid-5">
                   <div class="field-stack">
@@ -619,7 +617,7 @@
                   </div>
                 </div>
                 <div class="staples-count-bar">
-                  <span id="staples-count-label" class="field-hint">Catálogo completo de staples de Commander ordenado por EDHREC (175 por página).</span>
+                  <span id="staples-count-label" class="field-hint">Catálogo de staples de Commander ordenado por Salt Score.</span>
                   <span class="field-hint">Pulsa «Elegir versión…» para seleccionar edición, acabado y estado.</span>
                 </div>
                 <div id="staples-error" class="alert hidden" role="alert"></div>
@@ -627,7 +625,6 @@
                 <div id="staples-grid" class="staples-grid"></div>
                 <div id="staples-pager" class="staples-pager hidden">
                   <button type="button" id="btn-staples-more" class="mac-btn mac-btn-secondary">Cargar más staples</button>
-                  <div id="staples-sentinel" class="staples-sentinel" aria-hidden="true"></div>
                 </div>
               </div>
 
@@ -1163,7 +1160,7 @@
             <div class="upgrade-cta-body">
               <div>
                 <span class="badge badge-scryfall">Guía completa al registrarte</span>
-                <h3>Desbloquea todas las herramientas y el tutorial completo (8 escenas)</h3>
+                <h3>Desbloquea todas las herramientas y el tutorial completo</h3>
                 <p class="field-hint">Crea una cuenta gratuita para ver y usar el modo Entrada fija, selección de cartas, propuestas automáticas Commander/cEDH, premios por tramos, Simulador cEDH, Historial privado y Analítica.</p>
               </div>
               <div class="upgrade-cta-actions">

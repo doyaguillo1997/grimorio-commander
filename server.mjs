@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createMongoStore } from './db/mongo.mjs';
 import * as calc from './public/calc.mjs';
+import { SALT_SCORES_SNAPSHOT } from './public/salt-scores.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -36,6 +37,49 @@ const CSP_VALUE = [
   "base-uri 'self'",
   "frame-ancestors 'none'",
 ].join('; ');
+
+const SALT_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+const saltCache = { items: null, expiresAt: 0 };
+
+async function getSaltScores() {
+  if (saltCache.items && Date.now() < saltCache.expiresAt) {
+    return saltCache.items;
+  }
+  const merged = new Map();
+  for (const [name, score] of SALT_SCORES_SNAPSHOT) {
+    merged.set(String(name).trim().toLowerCase(), [name, score]);
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 3500);
+  try {
+    const resp = await fetch('https://json.edhrec.com/pages/top/salt.json', {
+      signal: ctrl.signal,
+      headers: { Accept: 'application/json' },
+    });
+    if (resp.ok) {
+      const json = await resp.json();
+      const lists = json?.container?.json_dict?.cardlists || [];
+      for (const list of lists) {
+        for (const cv of list?.cardviews || []) {
+          const name = String(cv?.name || '').trim();
+          const score = Number(cv?.salt);
+          if (!name || !Number.isFinite(score)) continue;
+          const key = name.toLowerCase();
+          merged.set(key, [name, Math.round(score * 100) / 100]);
+        }
+      }
+      const items = Array.from(merged.values()).sort((a, b) => b[1] - a[1]);
+      saltCache.items = items;
+      saltCache.expiresAt = Date.now() + SALT_CACHE_TTL_MS;
+      return items;
+    }
+  } catch {
+    // Fallback cleanly to built-in EDHREC snapshot
+  } finally {
+    clearTimeout(timer);
+  }
+  return SALT_SCORES_SNAPSHOT;
+}
 
 function buildSecurityHeaders(req, { isApi = false } = {}) {
   const headers = {
@@ -465,6 +509,18 @@ export async function createAppServer({
               firebase: getPublicFirebaseConfig(),
             },
             { corsHeaders }
+          );
+          return;
+        }
+
+        if (req.method === 'GET' && pathname === '/api/salt-scores') {
+          const items = await getSaltScores();
+          sendJson(
+            req,
+            res,
+            200,
+            { ok: true, items },
+            { corsHeaders, extraHeaders: { 'Cache-Control': 'public, max-age=3600' } }
           );
           return;
         }

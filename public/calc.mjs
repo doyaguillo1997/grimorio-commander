@@ -623,6 +623,94 @@ export function calcVoucherDistribution(input = {}) {
   };
 }
 
+export function solveCreditTournamentEquilibrium(input = {}) {
+  const players = Math.max(0, Math.floor(toNum(input.players) ?? 16));
+  const basePlayers =
+    toNum(input.basePlayers) !== null ? Math.max(0, Math.floor(toNum(input.basePlayers))) : players;
+  const profitMode = ['fixed', 'percent', 'entry'].includes(input.profitMode)
+    ? input.profitMode
+    : 'fixed';
+  const targetProfit = Math.max(0, toNum(input.targetProfit) ?? 0);
+  const targetProfitPct = Math.max(0, toNum(input.targetProfitPct) ?? 0);
+  const fixedEntryFee = Math.max(0, toNum(input.fixedEntryFee) ?? 0);
+  const fixedBaseCost = Math.max(0, toNum(input.fixedBaseCost) ?? 0);
+  const fixedActiveCost = Math.max(0, toNum(input.fixedActiveCost) ?? 0);
+  const storeMarginPct = Math.min(95, Math.max(0, toNum(input.storeMarginPct) ?? 40));
+  const entryRoundingStep = Math.max(0, toNum(input.entryRoundingStep) ?? 1);
+  const voucherRoundingStep = Math.max(0, toNum(input.voucherRoundingStep) ?? 1);
+  const preset = input.preset || 'top4';
+  const customShares = Array.isArray(input.customShares) ? input.customShares : null;
+
+  const m = storeMarginPct / 100;
+  const c = 1 - m;
+  const maxProfitPct = c > 0 ? round2((m / c) * 100) : 9999;
+
+  let feasible = true;
+  let reason = null;
+  let rawEntryFee = 0;
+  let entryFee = 0;
+
+  if (profitMode === 'entry') {
+    rawEntryFee = round2(fixedEntryFee);
+    entryFee = rawEntryFee;
+  } else if (profitMode === 'fixed') {
+    if (m <= 0) {
+      feasible = false;
+      reason = 'zero_store_margin';
+      rawEntryFee = basePlayers > 0 ? round2((fixedBaseCost + targetProfit) / basePlayers) : 0;
+      entryFee = basePlayers > 0 ? roundUpToStep(rawEntryFee, entryRoundingStep) : 0;
+    } else {
+      const reqBaseRev = (fixedBaseCost + targetProfit) / m;
+      rawEntryFee = basePlayers > 0 ? round2(reqBaseRev / basePlayers) : 0;
+      entryFee = basePlayers > 0 ? roundUpToStep(reqBaseRev / basePlayers, entryRoundingStep) : 0;
+    }
+  } else {
+    const p = targetProfitPct / 100;
+    const denom = 1 - c * (1 + p);
+    if (denom <= 1e-6) {
+      feasible = false;
+      reason = 'margin_exceeds_cap';
+      rawEntryFee = round2(fixedEntryFee || 10);
+      entryFee = basePlayers > 0 ? roundUpToStep(rawEntryFee, entryRoundingStep) : 0;
+    } else if (fixedBaseCost <= 0) {
+      feasible = true;
+      reason = 'zero_fixed_cost';
+      rawEntryFee = round2(fixedEntryFee || 10);
+      entryFee = basePlayers > 0 ? roundUpToStep(rawEntryFee, entryRoundingStep) : 0;
+    } else {
+      const reqBaseRev = (fixedBaseCost * (1 + p)) / denom;
+      rawEntryFee = basePlayers > 0 ? round2(reqBaseRev / basePlayers) : 0;
+      entryFee = basePlayers > 0 ? roundUpToStep(reqBaseRev / basePlayers, entryRoundingStep) : 0;
+    }
+  }
+
+  const actualRevenue = round2(entryFee * players);
+  const poolFaceValue = actualRevenue;
+  const sim = calcVoucherDistribution({
+    revenue: actualRevenue,
+    directPoolFace: actualRevenue,
+    players,
+    entryFee,
+    storeMarginPct,
+    extraCosts: fixedActiveCost,
+    roundingStep: voucherRoundingStep,
+    preset,
+    customShares,
+  });
+
+  return {
+    feasible,
+    reason,
+    maxProfitPct,
+    rawEntryFee,
+    entryFee,
+    actualRevenue,
+    poolFaceValue,
+    storeMarginPct,
+    sim,
+  };
+}
+
 export function buildCreditPrizeItems(rows = [], storeMarginPct = 40, currency = 'eur') {
   const safeMargin = Math.min(95, Math.max(0, toNum(storeMarginPct) ?? 40));
   return rows
@@ -1098,7 +1186,12 @@ export function calcTournament(input = {}) {
   let rawEntryFee = 0;
   let entryFee = 0;
 
-  if (profitMode === 'entry') {
+  if (toNum(input.lockedEntryFee) !== null) {
+    entryFee = round2(toNum(input.lockedEntryFee));
+    rawEntryFee =
+      toNum(input.lockedRawEntryFee) !== null ? round2(toNum(input.lockedRawEntryFee)) : entryFee;
+    requiredRevenue = round2(entryFee * players);
+  } else if (profitMode === 'entry') {
     entryFee = round2(fixedEntryFee);
     rawEntryFee = entryFee;
     requiredRevenue = round2(entryFee * players);

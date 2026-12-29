@@ -4,13 +4,21 @@ import {
   buildCreditPrizeItems,
   calcCedhDistribution,
   calcExampleCardCost,
+  calcPrizeUnitPrice,
   calcTournament,
   calcVoucherDistribution,
   formatMoney,
   getMarketPrice,
   getPlaceMultiplier,
   isOldOrReservedCard,
+  solveCreditTournamentEquilibrium,
 } from './calc.mjs';
+import {
+  buildSaltMap,
+  getCardSaltScore,
+  getTopSaltyNames,
+  sortCardsBySalt,
+} from './salt-scores.mjs';
 import {
   renderBreakEvenChart,
   renderFormatRanking,
@@ -149,19 +157,24 @@ let activeAddTab = 'card';
 let activeVsKind = 'voucher';
 let activeView = 'landing';
 let firebaseAuthEnabled = false;
-let guestCreditPoolFace = 120;
-let vsimPoolManual = false;
-let vsimPoolPct = 100;
+let creditAutoApplied = false;
+let lastCreditEq = null;
 let vsimCollapsed = false;
 let tiersSectionCollapsed = false;
 let collapsedTierPanels = new Set();
+const STAPLES_PAGE_SIZE = 24;
 let staplesTimer = null;
 let staplesAbort = null;
-let staplesPage = 1;
-let staplesHasMore = false;
+let staplesQueue = [];
+let staplesShownCount = 0;
+let staplesSeenNames = new Set();
+let staplesRemotePage = 1;
+let staplesRemoteHasMore = false;
 let staplesTotalCards = 0;
-let staplesLoadedCards = [];
-let staplesObserver = null;
+let staplesReqSeq = 0;
+let liveSaltMap = buildSaltMap();
+let saltScoresLoaded = false;
+let saltScoresLoading = false;
 let exampleBudgetPct = 85;
 let exampleIncludeRl = false;
 let exampleVariantSeed = 0;
@@ -217,22 +230,51 @@ function suggestNextPlaceLabel() {
   return `${next}º`;
 }
 
-function getTargetVoucherPoolFace(result = null) {
-  if (vsimPoolManual) {
-    const val = parseNumInput(els.vsimPoolFace);
-    return Math.max(0, val !== null ? val : guestCreditPoolFace);
+function getFixedNonSimCosts(effectivePlayers) {
+  const nonSim = state.prizes.filter((p) => !p.fromSimulator);
+  let basePrizeCost = 0;
+  let activePrizeCost = 0;
+  for (const prize of nonSim) {
+    const qty = Math.max(1, Math.floor(Number(prize?.qty) || 1));
+    const totalQty = qty * getPlaceMultiplier(prize?.place);
+    const minPlayers = Math.max(0, Math.floor(Number(prize?.minPlayers) || 0));
+    const { unitPrice } = calcPrizeUnitPrice(prize, state.currency);
+    const line = unitPrice * totalQty;
+    if (minPlayers <= 0) basePrizeCost += line;
+    if (minPlayers <= 0 || effectivePlayers >= minPlayers) activePrizeCost += line;
   }
-  // In Entry mode revenue is exogenous (players * fixedEntryFee), so pool tracks it live.
-  if (state.profitMode === 'entry') {
-    const baseRevenue = result
-      ? Math.max(0, state.players * result.entryFee)
-      : Math.max(0, state.players * state.fixedEntryFee);
-    return baseRevenue > 0
-      ? Math.round(baseRevenue * (vsimPoolPct / 100) * 100) / 100
-      : Math.max(0, guestCreditPoolFace);
+  return {
+    nonSimPrizes: nonSim,
+    fixedBaseCost: Math.round((basePrizeCost + (Number(state.extraCosts) || 0)) * 100) / 100,
+    fixedActiveCost: Math.round((activePrizeCost + (Number(state.extraCosts) || 0)) * 100) / 100,
+  };
+}
+
+function computeCreditEquilibrium() {
+  const effectivePlayers = simulatedPlayers !== null ? simulatedPlayers : state.players;
+  const { nonSimPrizes, fixedBaseCost, fixedActiveCost } = getFixedNonSimCosts(effectivePlayers);
+  const storeMarginPct = Math.min(95, Math.max(0, parseNumInput(els.vsimMargin) ?? 40));
+  const preset = els.vsimPreset?.value || 'top4';
+  const voucherRoundingStep = parseNumInput(els.vsimRounding) ?? 1;
+  if (preset !== 'custom') {
+    seedVsimSharesFromPreset(preset, state.players);
   }
-  // In Fixed / Percent modes revenue depends on prize cost; keep snapshot to prevent runaway loops.
-  return Math.max(0, Math.round(guestCreditPoolFace * 100) / 100);
+  const eq = solveCreditTournamentEquilibrium({
+    players: effectivePlayers,
+    basePlayers: state.players,
+    profitMode: state.profitMode,
+    targetProfit: state.targetProfit,
+    targetProfitPct: state.targetProfitPct,
+    fixedEntryFee: state.fixedEntryFee,
+    fixedBaseCost,
+    fixedActiveCost,
+    storeMarginPct,
+    entryRoundingStep: state.roundingStep,
+    voucherRoundingStep,
+    preset: 'custom',
+    customShares: vsimCustomShares,
+  });
+  return { eq, nonSimPrizes, fixedBaseCost, fixedActiveCost };
 }
 
 const $ = (id) => document.getElementById(id);
@@ -329,7 +371,6 @@ const els = {
   staplesGrid: $('staples-grid'),
   staplesPager: $('staples-pager'),
   btnStaplesMore: $('btn-staples-more'),
-  staplesSentinel: $('staples-sentinel'),
 
   stapleListsCard: $('staple-lists-card'),
   toggleExampleRl: $('toggle-example-rl'),
@@ -378,10 +419,10 @@ const els = {
   inputNewTier: $('input-new-tier'),
   btnAddTier: $('btn-add-tier'),
 
-  vsimPctGroup: $('vsim-pct-group'),
   vsimPoolGroup: $('vsim-pool-group'),
-  vsimPoolFace: $('vsim-pool-face'),
-  btnVsimMatchRev: $('btn-vsim-match-rev'),
+  vsimAutoPool: $('vsim-auto-pool'),
+  vsimPoolNote: $('vsim-pool-note'),
+  vsimAlert: $('vsim-alert'),
   vsimSubtitle: $('vsim-subtitle'),
   voucherSimCard: $('voucher-sim-card'),
   btnToggleVsim: $('btn-toggle-vsim'),
@@ -396,6 +437,7 @@ const els = {
   vsimSummary: $('vsim-summary'),
   vsimTbody: $('vsim-tbody'),
   vsimRemainder: $('vsim-remainder'),
+  btnClearAutoVouchers: $('btn-clear-auto-vouchers'),
   btnApplyVouchers: $('btn-apply-vouchers'),
   btnToggleTiersSection: $('btn-toggle-tiers-section'),
   prizePanelsBody: $('prize-panels-body'),
@@ -782,30 +824,24 @@ function isUserAuthenticated() {
   return Boolean(getCurrentUser()) || !isCloudAuthRequired();
 }
 
-function syncGuestCreditPrizes() {
-  if (isUserAuthenticated()) return;
-  if (state.profitMode === 'entry') {
+function syncCreditAutoPrizes() {
+  const authed = isUserAuthenticated();
+  if (!authed && state.profitMode === 'entry') {
     state.profitMode = 'fixed';
   }
-  const directPoolFace = vsimPoolManual
-    ? Math.max(0, parseNumInput(els.vsimPoolFace) ?? guestCreditPoolFace)
-    : Math.max(0, guestCreditPoolFace);
-  guestCreditPoolFace = directPoolFace;
-  const storeMarginPct = Math.min(95, Math.max(0, parseNumInput(els.vsimMargin) ?? 40));
-  const roundingStep = parseNumInput(els.vsimRounding) ?? 1;
-  const sim = calcVoucherDistribution({
-    directPoolFace,
-    players: state.players,
-    entryFee: 0,
-    storeMarginPct,
-    extraCosts: state.extraCosts,
-    roundingStep,
-    preset: 'custom',
-    customShares: vsimCustomShares,
-  });
-  state.prizes = buildCreditPrizeItems(sim.rows, storeMarginPct, state.currency);
-  state.tierTargets = [];
-  activeTierTarget = 0;
+  if (!authed || creditAutoApplied) {
+    const { eq, nonSimPrizes } = computeCreditEquilibrium();
+    lastCreditEq = eq;
+    const creditItems = buildCreditPrizeItems(eq.sim.rows, eq.storeMarginPct, state.currency);
+    state.prizes = authed ? [...nonSimPrizes, ...creditItems] : creditItems;
+    if (!authed) {
+      state.tierTargets = [];
+      activeTierTarget = 0;
+    }
+    return eq;
+  }
+  lastCreditEq = null;
+  return null;
 }
 
 function applyAuthModeUI() {
@@ -814,13 +850,14 @@ function applyAuthModeUI() {
   els.navWorkspace?.classList.toggle('hidden', !authed);
   els.btnOpenSave?.classList.toggle('hidden', !authed);
   els.btnApplyVouchers?.classList.toggle('hidden', !authed);
+  els.btnClearAutoVouchers?.classList.toggle('hidden', !(authed && creditAutoApplied));
   els.guestUpgradeCard?.classList.toggle('hidden', authed);
   els.tutorialGuestCta?.classList.toggle('hidden', authed);
   els.tutorialAuthSection?.classList.toggle('hidden', !authed);
 
   els.tutorialScopeLabel && (els.tutorialScopeLabel.textContent = authed
-    ? 'Recorrido animado completo (8 escenas: calculadora, cartas, tramos e historial)'
-    : 'Recorrido animado de la calculadora de crédito (sin registro)');
+    ? 'Recorrido animado completo: calculadora, cartas, tramos e historial'
+    : 'Recorrido animado de la calculadora de crédito');
 
   tutorialPlayer?.refreshAuthMode();
 
@@ -836,16 +873,16 @@ function applyAuthModeUI() {
     els.profitAdviceBanner?.classList.add('hidden');
     if (els.vsimSubtitle) {
       els.vsimSubtitle.textContent =
-        'Calcula el reparto óptimo en crédito de tienda según tu objetivo de margen';
+        'Reparte siempre el 100% de lo recaudado en crédito de tienda; añade tu beneficio y tu margen.';
     }
-    syncGuestCreditPrizes();
+    syncCreditAutoPrizes();
   } else {
     els.composerCard?.classList.remove('hidden');
     const panelsSection = $('prize-panels-section');
     panelsSection?.classList.remove('hidden');
     if (els.vsimSubtitle) {
       els.vsimSubtitle.textContent =
-        'Reparte el bote en vales y calcula el coste real según tu margen de tienda';
+        'Reparte siempre el 100% de lo recaudado en crédito de tienda; edita puestos, % y añade los que necesites.';
     }
     ensureExamplePoolsLoaded();
   }
@@ -1613,41 +1650,43 @@ function renderVoucherSimulator(result) {
   panelsSection?.classList.toggle('is-collapsed', tiersSectionCollapsed);
   els.btnToggleTiersSection?.setAttribute('aria-expanded', tiersSectionCollapsed ? 'false' : 'true');
 
-  const isEntryMode = state.profitMode === 'entry';
-  const baseRevenue = isEntryMode ? state.players * result.entryFee : result.actualRevenue;
-  const targetPoolFace = getTargetVoucherPoolFace(result);
-  if (isEntryMode) {
-    guestCreditPoolFace = targetPoolFace;
+  const { eq } = computeCreditEquilibrium();
+  const sim = eq.sim;
+  const storeMarginPct = eq.storeMarginPct;
+  lastVoucherSim = { sim, storeMarginPct, eq };
+
+  if (els.vsimAutoPool) {
+    els.vsimAutoPool.textContent = formatMoney(eq.poolFaceValue, result.currency);
   }
-
-  if (els.vsimPoolFace && document.activeElement !== els.vsimPoolFace) {
-    els.vsimPoolFace.value = String(Math.round(targetPoolFace * 100) / 100);
+  if (els.vsimPoolNote) {
+    els.vsimPoolNote.textContent =
+      eq.poolFaceValue > 0
+        ? `Pagados ${formatMoney(eq.poolFaceValue, result.currency)} → entregas ${formatMoney(eq.poolFaceValue, result.currency)} en crédito`
+        : 'Si pagan 100, entregas 100 en crédito';
   }
-
-  const storeMarginPct = Math.min(95, Math.max(0, parseNumInput(els.vsimMargin) ?? 40));
-  const preset = els.vsimPreset.value || 'top4';
-  const roundingStep = parseNumInput(els.vsimRounding) ?? 1;
-
-  document.querySelectorAll('[data-vsim-pct]').forEach((b) => {
-    b.classList.toggle('active', !vsimPoolManual && Number(b.dataset.vsimPct) === vsimPoolPct);
-  });
-
-  if (preset !== 'custom') {
-    seedVsimSharesFromPreset(preset, state.players);
+  if (els.vsimAlert) {
+    if (eq.reason === 'zero_store_margin') {
+      els.vsimAlert.textContent =
+        'Con margen de tienda 0%, entregar el 100% recaudado en crédito no genera beneficio. Sube el margen de tienda (> 0%) para cubrir tu beneficio objetivo.';
+      els.vsimAlert.classList.remove('hidden');
+    } else if (eq.reason === 'margin_exceeds_cap') {
+      els.vsimAlert.textContent = `El % de margen pedido supera el máximo alcanzable con un margen de tienda del ${storeMarginPct}% (máximo ~${eq.maxProfitPct.toFixed(1)}%). Baja el % de margen o sube el margen de tienda.`;
+      els.vsimAlert.classList.remove('hidden');
+    } else if (eq.reason === 'zero_fixed_cost') {
+      els.vsimAlert.textContent =
+        'Sin gastos fijos ni otros premios, el % de beneficio lo determina únicamente tu margen de tienda. Añade gastos fijos o cambia a Beneficio fijo para resolver la entrada exacta.';
+      els.vsimAlert.classList.remove('hidden');
+    } else {
+      els.vsimAlert.textContent = '';
+      els.vsimAlert.classList.add('hidden');
+    }
   }
-
-  const sim = calcVoucherDistribution({
-    revenue: baseRevenue,
-    directPoolFace: targetPoolFace,
-    players: state.players,
-    entryFee: result.entryFee,
-    storeMarginPct,
-    extraCosts: result.extraCosts,
-    roundingStep,
-    preset: 'custom',
-    customShares: vsimCustomShares,
-  });
-  lastVoucherSim = { sim, storeMarginPct };
+  els.btnClearAutoVouchers?.classList.toggle('hidden', !(isUserAuthenticated() && creditAutoApplied));
+  if (els.btnApplyVouchers) {
+    els.btnApplyVouchers.textContent = creditAutoApplied
+      ? 'Actualizar vales automáticos'
+      : 'Aplicar vales al torneo';
+  }
 
   if (els.vsimCollapsedSummary) {
     els.vsimCollapsedSummary.textContent = `Bote ${formatMoney(sim.allocatedFace, result.currency)} · ${vsimCustomShares.length} puestos`;
@@ -1714,8 +1753,7 @@ function renderVoucherSimulator(result) {
       const mult = getPlaceMultiplier(nextPlace);
       if (mult >= 1) shareRow.recipients = mult;
       els.vsimPreset.value = 'custom';
-      if (!isUserAuthenticated()) render();
-      else renderVoucherSimulator(calcTournament(getCalcInput()));
+      render();
     });
     tdPlace.appendChild(placeInp);
 
@@ -1733,8 +1771,7 @@ function renderVoucherSimulator(result) {
     recInp.addEventListener('change', () => {
       shareRow.recipients = Math.max(1, Math.floor(Number(recInp.value) || 1));
       els.vsimPreset.value = 'custom';
-      if (!isUserAuthenticated()) render();
-      else renderVoucherSimulator(calcTournament(getCalcInput()));
+      render();
     });
     tdRec.appendChild(recInp);
 
@@ -1751,8 +1788,7 @@ function renderVoucherSimulator(result) {
     pctInp.addEventListener('change', () => {
       shareRow.sharePct = Math.max(0, Number(pctInp.value) || 0);
       els.vsimPreset.value = 'custom';
-      if (!isUserAuthenticated()) render();
-      else renderVoucherSimulator(calcTournament(getCalcInput()));
+      render();
     });
     tdPct.appendChild(pctInp);
 
@@ -1781,8 +1817,7 @@ function renderVoucherSimulator(result) {
       if (vsimCustomShares.length <= 1) return;
       vsimCustomShares.splice(idx, 1);
       els.vsimPreset.value = 'custom';
-      if (!isUserAuthenticated()) render();
-      else renderVoucherSimulator(calcTournament(getCalcInput()));
+      render();
     });
     tdDel.appendChild(delBtn);
 
@@ -1790,14 +1825,7 @@ function renderVoucherSimulator(result) {
     els.vsimTbody.appendChild(tr);
   });
 
-  const isRevenueSynced =
-    !vsimPoolManual &&
-    Math.abs(targetPoolFace - baseRevenue * (vsimPoolPct / 100)) <= 0.5;
-  const poolModeText = vsimPoolManual
-    ? `Bote manual (recaudación: ${formatMoney(baseRevenue, result.currency)})`
-    : isRevenueSynced
-      ? `${vsimPoolPct}% de la recaudación (${formatMoney(baseRevenue, result.currency)})`
-      : `Bote fijado: ${formatMoney(targetPoolFace, result.currency)} (recaudación: ${formatMoney(baseRevenue, result.currency)} · pulsa «= Recaudado» para igualar)`;
+  const poolModeText = `Bote = 100% recaudado (${formatMoney(eq.poolFaceValue, result.currency)})`;
   els.vsimRemainder.textContent =
     sim.remainderFace > 0.005
       ? `${poolModeText} · Sobrante por redondeo: ${formatMoney(sim.remainderFace, result.currency)}`
@@ -2065,6 +2093,7 @@ function renderExampleStapleLists(result) {
 function applyExampleList(list) {
   if (!list || !list.items.length) return;
   const target = activeTierTarget;
+  creditAutoApplied = false;
   // Replace only previous example-list items inside the active destination panel.
   state.prizes = state.prizes.filter((p) => !(p.fromExampleList && (Number(p.minPlayers) || 0) === target));
   for (const item of list.items) {
@@ -2083,12 +2112,13 @@ function applyExampleList(list) {
 }
 
 function render() {
-  if (!isUserAuthenticated()) {
-    syncGuestCreditPrizes();
-  }
+  const eq = syncCreditAutoPrizes();
   saveState();
   syncControlsFromState();
-  const result = calcTournament(getCalcInput());
+  const calcOverrides = eq
+    ? { lockedEntryFee: eq.entryFee, lockedRawEntryFee: eq.rawEntryFee }
+    : {};
+  const result = calcTournament(getCalcInput(calcOverrides));
   syncTierTargets(result);
   renderSummary(result);
   if (isUserAuthenticated()) {
@@ -2523,22 +2553,71 @@ function openVersionDialog(card, options = {}) {
   });
 }
 
-// --- Commander Staples (Full paginated 175/page, EDHREC order via Scryfall) ---
+// --- Commander Staples (Salt Score sort + manual "Cargar más" 24/click) ---
+
+async function ensureSaltScoresLoaded() {
+  if (saltScoresLoaded || saltScoresLoading) return;
+  saltScoresLoading = true;
+  try {
+    const res = await fetch('/api/salt-scores', { headers: { Accept: 'application/json' } });
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data?.items) && data.items.length > 0) {
+        liveSaltMap = buildSaltMap(data.items);
+        saltScoresLoaded = true;
+      }
+    }
+  } catch {
+    // Keep built-in EDHREC snapshot
+  } finally {
+    saltScoresLoading = false;
+  }
+}
+
+function cardMatchesStaplesFilters(card, qText, minPrice, maxPrice, rlMode) {
+  if (!card || !card.name) return false;
+  if (qText) {
+    const needle = qText.toLowerCase();
+    const hay = `${card.name} ${card.typeLine || ''} ${card.setName || ''}`.toLowerCase();
+    if (!hay.includes(needle)) return false;
+  }
+  if (rlMode === 'no_rl' && card.reserved) return false;
+  if (rlMode === 'only_rl' && !card.reserved) return false;
+  const price = getMarketPrice(card.prices, state.currency, 'nonfoil').price;
+  if (minPrice > 0 && (price === null || price < minPrice)) return false;
+  if (maxPrice > 0 && (price === null || price > maxPrice)) return false;
+  return true;
+}
 
 function updateStaplesCountLabel() {
   if (!els.staplesCountLabel) return;
-  if (!staplesLoadedCards.length) {
+  if (!staplesShownCount) {
     els.staplesCountLabel.textContent =
-      'Catálogo completo de staples de Commander ordenado por EDHREC (175 por página).';
+      'Catálogo de staples de Commander ordenado por Salt Score.';
     return;
   }
-  const total = Math.max(staplesTotalCards, staplesLoadedCards.length);
-  els.staplesCountLabel.textContent = `Mostrando ${staplesLoadedCards.length} de ${total} staples de Commander`;
+  const total = Math.max(staplesTotalCards, staplesShownCount + staplesQueue.length);
+  els.staplesCountLabel.textContent = `Mostrando ${staplesShownCount} de ${total} staples · ordenados por Salt Score`;
+}
+
+function updateStaplesPagerButton() {
+  const remaining = staplesQueue.length > 0
+    ? Math.max(staplesQueue.length, staplesTotalCards - staplesShownCount)
+    : Math.max(0, staplesTotalCards - staplesShownCount);
+  const canLoadMore = staplesQueue.length > 0 || staplesRemoteHasMore;
+  els.staplesPager.classList.toggle('hidden', !canLoadMore);
+  els.btnStaplesMore.disabled = false;
+  els.btnStaplesMore.textContent = remaining > 0
+    ? `Cargar más staples (${remaining} restantes)`
+    : 'Cargar más staples';
 }
 
 function renderStaples(cards, { append = false } = {}) {
-  if (!append) els.staplesGrid.textContent = '';
-  if (!staplesLoadedCards.length) {
+  if (!append) {
+    els.staplesGrid.textContent = '';
+    staplesShownCount = 0;
+  }
+  if (!cards.length && !staplesShownCount) {
     els.staplesStatus.textContent = 'No se encontraron cartas de Commander con estos filtros.';
     els.staplesStatus.classList.remove('hidden');
     els.staplesPager.classList.add('hidden');
@@ -2580,11 +2659,25 @@ function renderStaples(cards, { append = false } = {}) {
     setSpan.textContent = card.setCode;
     meta.append(priceStrong, setSpan);
 
+    const badgesWrap = document.createElement('div');
+    badgesWrap.className = 'staple-badges';
+    const salt = getCardSaltScore(card, liveSaltMap);
+    if (salt !== null) {
+      const saltBadge = document.createElement('span');
+      saltBadge.className = 'badge badge-salt';
+      saltBadge.title = 'Índice de impacto / salt EDHREC';
+      saltBadge.textContent = `Salt ${salt.toFixed(2).replace('.', ',')}`;
+      badgesWrap.appendChild(saltBadge);
+    }
     if (costInfo.hasSurcharge) {
       const b = document.createElement('span');
       b.className = `badge ${costInfo.isReserved ? 'badge-rl' : 'badge-surcharge'}`;
       b.textContent = costInfo.isReserved ? 'RL +20%' : '≤2003 +20%';
-      tile.append(imgBtn, name, meta, b);
+      badgesWrap.appendChild(b);
+    }
+
+    if (badgesWrap.childNodes.length > 0) {
+      tile.append(imgBtn, name, meta, badgesWrap);
     } else {
       tile.append(imgBtn, name, meta);
     }
@@ -2607,88 +2700,144 @@ function renderStaples(cards, { append = false } = {}) {
     actions.appendChild(verBtn);
     tile.appendChild(actions);
     frag.appendChild(tile);
+    staplesShownCount += 1;
   }
   els.staplesGrid.appendChild(frag);
-  els.staplesPager.classList.toggle('hidden', !staplesHasMore);
-  els.btnStaplesMore.disabled = false;
-  els.btnStaplesMore.textContent = `Cargar más staples (${Math.max(
-    0,
-    staplesTotalCards - staplesLoadedCards.length
-  )} restantes)`;
+  updateStaplesPagerButton();
   updateStaplesCountLabel();
 }
 
-function setupStaplesObserver() {
-  if (staplesObserver || typeof IntersectionObserver === 'undefined' || !els.staplesSentinel) return;
-  staplesObserver = new IntersectionObserver(
-    (entries) => {
-      if (
-        activeAddTab === 'staples' &&
-        staplesHasMore &&
-        !els.btnStaplesMore.disabled &&
-        entries.some((e) => e.isIntersecting)
-      ) {
-        loadStaples({ append: true });
-      }
-    },
-    { rootMargin: '200px' }
-  );
-  staplesObserver.observe(els.staplesSentinel);
+async function fetchStaplesScryfallPage(pageNum, signal) {
+  try {
+    return await scryfallSearchPage(
+      { q: buildStaplesQuery(true), order: 'edhrec', unique: 'cards' },
+      pageNum,
+      signal
+    );
+  } catch (err) {
+    if (err.status === 400) {
+      return scryfallSearchPage(
+        { q: buildStaplesQuery(false), order: 'edhrec', unique: 'cards' },
+        pageNum,
+        signal
+      );
+    }
+    throw err;
+  }
 }
 
 async function loadStaples({ append = false } = {}) {
   if (activeAddTab !== 'staples') return;
+  const reqId = ++staplesReqSeq;
   els.staplesError.classList.add('hidden');
+
+  if (staplesAbort) staplesAbort.abort();
+  staplesAbort = new AbortController();
+  const { signal } = staplesAbort;
+
+  const qText = String(els.staplesQuery?.value ?? '').trim();
+  const rlMode = els.staplesRlFilter?.value || 'all';
+  const minPrice = Number(state.stapleMin) || 0;
+  const maxPrice = Number(state.stapleMax) || 0;
+  const cur = state.currency === 'usd' ? 'usd' : 'eur';
+
   if (!append) {
-    staplesPage = 1;
-    staplesHasMore = false;
+    staplesQueue = [];
+    staplesShownCount = 0;
+    staplesSeenNames = new Set();
+    staplesRemotePage = 1;
+    staplesRemoteHasMore = false;
     staplesTotalCards = 0;
-    staplesLoadedCards = [];
-    els.staplesStatus.textContent = 'Cargando catálogo de staples de Commander…';
+    els.staplesStatus.textContent = 'Cargando staples ordenados por Salt Score…';
     els.staplesStatus.classList.remove('hidden');
     els.staplesGrid.textContent = '';
     els.staplesPager.classList.add('hidden');
   } else {
     els.btnStaplesMore.disabled = true;
-    els.btnStaplesMore.textContent = 'Cargando página…';
+    els.btnStaplesMore.textContent = 'Cargando más…';
   }
 
-  if (staplesAbort) staplesAbort.abort();
-  staplesAbort = new AbortController();
-
   try {
-    let pageRes;
-    const reqPage = append ? staplesPage : 1;
-    try {
-      pageRes = await scryfallSearchPage(
-        { q: buildStaplesQuery(true), order: 'edhrec', unique: 'cards' },
-        reqPage,
-        staplesAbort.signal
-      );
-    } catch (err) {
-      if (err.status === 400) {
-        pageRes = await scryfallSearchPage(
-          { q: buildStaplesQuery(false), order: 'edhrec', unique: 'cards' },
-          reqPage,
-          staplesAbort.signal
-        );
-      } else {
-        throw err;
+    if (!append) {
+      await ensureSaltScoresLoaded();
+      if (reqId !== staplesReqSeq) return;
+
+      const tasks = [fetchStaplesScryfallPage(1, signal)];
+      if (!qText) {
+        const saltyNames = getTopSaltyNames(liveSaltMap, 120);
+        const priceParts = [];
+        if (minPrice > 0) priceParts.push(`${cur}>=${minPrice}`);
+        if (maxPrice > 0) priceParts.push(`${cur}<=${maxPrice}`);
+        if (rlMode === 'no_rl') priceParts.push('-is:reserved');
+        if (rlMode === 'only_rl') priceParts.push('is:reserved');
+        for (let i = 0; i < saltyNames.length; i += 32) {
+          const chunk = saltyNames.slice(i, i + 32);
+          const q = `(${chunk.map((n) => `!"${n.replace(/"/g, '')}"`).join(' or ')}) f:commander game:paper -st:memorabilia ${priceParts.join(' ')}`.trim();
+          tasks.push(
+            scryfallSearchPage({ q, unique: 'cards', order: 'edhrec' }, 1, signal).catch(() => ({
+              cards: [],
+              totalCards: 0,
+              hasMore: false,
+              nextPage: 2,
+            }))
+          );
+        }
       }
+
+      const results = await Promise.all(tasks);
+      if (reqId !== staplesReqSeq) return;
+
+      const baseRes = results[0];
+      staplesTotalCards = baseRes.totalCards;
+      staplesRemoteHasMore = baseRes.hasMore;
+      staplesRemotePage = baseRes.nextPage;
+
+      const merged = [];
+      for (const res of results) {
+        for (const card of res.cards || []) {
+          const key = String(card.name || '').trim().toLowerCase();
+          if (!key || staplesSeenNames.has(key)) continue;
+          if (!cardMatchesStaplesFilters(card, qText, minPrice, maxPrice, rlMode)) continue;
+          staplesSeenNames.add(key);
+          merged.push(card);
+        }
+      }
+      const sorted = sortCardsBySalt(merged, liveSaltMap);
+      staplesQueue = sorted;
+      staplesTotalCards = Math.max(staplesTotalCards, sorted.length);
+      const batch = staplesQueue.splice(0, STAPLES_PAGE_SIZE);
+      renderStaples(batch, { append: false });
+    } else {
+      while (staplesQueue.length < STAPLES_PAGE_SIZE && staplesRemoteHasMore) {
+        const nextRes = await fetchStaplesScryfallPage(staplesRemotePage, signal);
+        if (reqId !== staplesReqSeq) return;
+        staplesTotalCards = Math.max(staplesTotalCards, nextRes.totalCards);
+        staplesRemoteHasMore = nextRes.hasMore;
+        staplesRemotePage = nextRes.nextPage;
+        const fresh = [];
+        for (const card of nextRes.cards || []) {
+          const key = String(card.name || '').trim().toLowerCase();
+          if (!key || staplesSeenNames.has(key)) continue;
+          staplesSeenNames.add(key);
+          fresh.push(card);
+        }
+        if (fresh.length > 0) {
+          staplesQueue.push(...sortCardsBySalt(fresh, liveSaltMap));
+        }
+      }
+      const batch = staplesQueue.splice(0, STAPLES_PAGE_SIZE);
+      renderStaples(batch, { append: true });
     }
-    staplesTotalCards = pageRes.totalCards;
-    staplesHasMore = pageRes.hasMore;
-    staplesPage = pageRes.nextPage;
-    staplesLoadedCards = append ? [...staplesLoadedCards, ...pageRes.cards] : [...pageRes.cards];
-    renderStaples(pageRes.cards, { append });
-    setupStaplesObserver();
   } catch (err) {
     if (err.name === 'AbortError') return;
     els.staplesStatus.classList.add('hidden');
     els.staplesError.textContent =
       err.message || 'No se pudieron cargar los staples desde Scryfall.';
     els.staplesError.classList.remove('hidden');
-    els.btnStaplesMore.disabled = false;
+  } finally {
+    if (reqId === staplesReqSeq) {
+      updateStaplesPagerButton();
+    }
   }
 }
 
@@ -2765,8 +2914,8 @@ els.btnReset.addEventListener('click', () => {
   state = defaultState();
   simulatedPlayers = null;
   activeTierTarget = 0;
-  vsimPoolManual = false;
-  vsimPoolPct = 100;
+  creditAutoApplied = false;
+  lastCreditEq = null;
   vsimCollapsed = false;
   tiersSectionCollapsed = false;
   collapsedTierPanels.clear();
@@ -3747,56 +3896,12 @@ els.btnToggleTiersSection?.addEventListener('click', () => {
   els.btnToggleTiersSection.setAttribute('aria-expanded', tiersSectionCollapsed ? 'false' : 'true');
 });
 
-document.querySelectorAll('[data-vsim-pct]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    vsimPoolPct = Number(btn.dataset.vsimPct) || 100;
-    vsimPoolManual = false;
-    const curRes = calcTournament(getCalcInput());
-    const baseRevenue = state.profitMode === 'entry' ? state.players * curRes.entryFee : curRes.actualRevenue;
-    guestCreditPoolFace = Math.round(baseRevenue * (vsimPoolPct / 100) * 100) / 100;
-    if (!isUserAuthenticated()) {
-      render();
-    } else {
-      renderVoucherSimulator(curRes);
-    }
-  });
-});
-
-els.btnVsimMatchRev?.addEventListener('click', () => {
-  vsimPoolManual = false;
-  vsimPoolPct = 100;
-  const curRes = calcTournament(getCalcInput());
-  const baseRevenue = state.profitMode === 'entry' ? state.players * curRes.entryFee : curRes.actualRevenue;
-  guestCreditPoolFace = Math.round(baseRevenue * 100) / 100;
-  if (els.vsimPoolFace) els.vsimPoolFace.value = String(guestCreditPoolFace);
-  if (!isUserAuthenticated()) {
-    render();
-  } else {
-    renderVoucherSimulator(curRes);
-  }
-  showToast(`Bote igualado a la recaudación (${formatMoney(guestCreditPoolFace, state.currency)}).`);
-});
-
-els.vsimPoolFace?.addEventListener('input', () => {
-  vsimPoolManual = true;
-  guestCreditPoolFace = Math.max(0, parseNumInput(els.vsimPoolFace) ?? 0);
-  if (!isUserAuthenticated()) {
-    render();
-  } else {
-    renderVoucherSimulator(calcTournament(getCalcInput()));
-  }
-});
-
 els.vsimPreset?.addEventListener('change', () => {
   const preset = els.vsimPreset.value || 'top4';
   if (preset !== 'custom') {
     seedVsimSharesFromPreset(preset, state.players);
   }
-  if (!isUserAuthenticated()) {
-    render();
-  } else {
-    renderVoucherSimulator(calcTournament(getCalcInput()));
-  }
+  render();
 });
 
 els.btnVsimAddRow?.addEventListener('click', () => {
@@ -3804,11 +3909,7 @@ els.btnVsimAddRow?.addEventListener('click', () => {
   const recipients = getPlaceMultiplier(place);
   vsimCustomShares.push({ place, recipients, sharePct: 10 });
   els.vsimPreset.value = 'custom';
-  if (!isUserAuthenticated()) {
-    render();
-  } else {
-    renderVoucherSimulator(calcTournament(getCalcInput()));
-  }
+  render();
 });
 
 els.btnVsimNormalize?.addEventListener('click', () => {
@@ -3824,56 +3925,32 @@ els.btnVsimNormalize?.addEventListener('click', () => {
     }
   });
   els.vsimPreset.value = 'custom';
-  if (!isUserAuthenticated()) {
-    render();
-  } else {
-    renderVoucherSimulator(calcTournament(getCalcInput()));
-  }
+  render();
   showToast('Porcentajes normalizados al 100%.');
 });
 
 [els.vsimMargin, els.vsimRounding].forEach((el) => {
   if (!el) return;
-  const handler = () => {
-    if (!isUserAuthenticated()) {
-      render();
-    } else {
-      renderVoucherSimulator(calcTournament(getCalcInput()));
-    }
-  };
+  const handler = () => render();
   el.addEventListener('input', handler);
   el.addEventListener('change', handler);
 });
 
-els.btnApplyVouchers.addEventListener('click', () => {
-  if (!lastVoucherSim?.sim) return;
-  const { sim, storeMarginPct } = lastVoucherSim;
+els.btnClearAutoVouchers?.addEventListener('click', () => {
+  creditAutoApplied = false;
+  lastCreditEq = null;
   state.prizes = state.prizes.filter((p) => !p.fromSimulator);
-  let added = 0;
-  for (const row of sim.rows) {
-    if (row.perPlayerFace <= 0) continue;
-    const mult = getPlaceMultiplier(row.place);
-    state.prizes.push({
-      id: makeId(),
-      kind: 'voucher',
-      fromSimulator: true,
-      name: `Vale tienda (${formatMoney(row.perPlayerFace, state.currency)})`,
-      setName: '',
-      setCode: '',
-      imageSmall: '',
-      imageUrl: '',
-      finish: 'nonfoil',
-      place: row.place,
-      qty: mult === row.recipients ? 1 : row.recipients,
-      minPlayers: 0,
-      faceValue: row.perPlayerFace,
-      storeMarginPct,
-      prices: { eur: null, eur_foil: null, usd: null, usd_foil: null },
-    });
-    added += 1;
-  }
   render();
-  showToast(`Aplicados ${added} tramos de vales al torneo.`);
+  showToast('Vales automáticos eliminados.');
+});
+
+els.btnApplyVouchers.addEventListener('click', () => {
+  creditAutoApplied = true;
+  render();
+  const count = lastCreditEq?.sim?.rows?.filter((r) => r.perPlayerFace > 0).length || 0;
+  showToast(
+    `Vales automáticos activos (${count} tramos · bote = 100% recaudado).`
+  );
 });
 
 [
@@ -4117,8 +4194,8 @@ async function setupCloudAuth() {
       cachedHistoryItems = [];
       els.historyCount.textContent = '0';
       state = { ...defaultState(), profitMode: 'fixed' };
-      vsimPoolManual = false;
-      vsimPoolPct = 100;
+      creditAutoApplied = false;
+      lastCreditEq = null;
       activeView = 'landing';
       loadLocalTheme();
     } else if (!prevUid && nextUid) {
