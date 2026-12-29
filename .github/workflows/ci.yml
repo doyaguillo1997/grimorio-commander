@@ -31,11 +31,16 @@ jobs:
           node --check db/mongo.mjs
           node --check db/firestore.mjs
           node --check lib/admin-metrics.mjs
+          node --check modules/portal-identity.mjs
+          node --check modules/admin.mjs
+          node --check modules/store.mjs
+          node --check modules/player.mjs
           node --check scripts/bootstrap-admin.mjs
           node --check public/storage.js
           node --check public/auth.js
           node --check public/app.js
           node --check public/admin/admin.js
+          node --check public/play/play.js
           node --check public/meta-staples.mjs
 
       - name: Run tests

@@ -1,0 +1,623 @@
+import * as calc from '../public/calc.mjs';
+import { SALT_SCORES_SNAPSHOT } from '../public/salt-scores.mjs';
+import { WORKSPACE_ROLES, isValidEmail, normalizeEmail } from '../lib/admin-metrics.mjs';
+import {
+  META_STAPLES_SNAPSHOT,
+  MTGTOP8_FORMATS,
+  extractMtgTop8MetaId,
+  parseMtgTop8TopCardsHtml,
+} from '../public/meta-staples.mjs';
+
+const MAX_PRIZES_ITEMS = 100;
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+const SALT_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+const saltCache = { items: null, expiresAt: 0 };
+
+async function getSaltScores() {
+  if (saltCache.items && Date.now() < saltCache.expiresAt) {
+    return saltCache.items;
+  }
+  const merged = new Map();
+  for (const [name, score] of SALT_SCORES_SNAPSHOT) {
+    merged.set(String(name).trim().toLowerCase(), [name, score]);
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 3500);
+  try {
+    const resp = await fetch('https://json.edhrec.com/pages/top/salt.json', {
+      signal: ctrl.signal,
+      headers: { Accept: 'application/json' },
+    });
+    if (resp.ok) {
+      const json = await resp.json();
+      const lists = json?.container?.json_dict?.cardlists || [];
+      for (const list of lists) {
+        for (const cv of list?.cardviews || []) {
+          const name = String(cv?.name || '').trim();
+          const score = Number(cv?.salt);
+          if (!name || !Number.isFinite(score)) continue;
+          const key = name.toLowerCase();
+          merged.set(key, [name, Math.round(score * 100) / 100]);
+        }
+      }
+      const items = Array.from(merged.values()).sort((a, b) => b[1] - a[1]);
+      saltCache.items = items;
+      saltCache.expiresAt = Date.now() + SALT_CACHE_TTL_MS;
+      return items;
+    }
+  } catch {
+    // Fallback cleanly to built-in EDHREC snapshot
+  } finally {
+    clearTimeout(timer);
+  }
+  return SALT_SCORES_SNAPSHOT;
+}
+
+const META_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+const META_FALLBACK_TTL_MS = 15 * 60 * 1000;
+const META_ID_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const metaStaplesCache = new Map();
+const mtgTop8MetaIdCache = { ids: null, expiresAt: 0 };
+const win1252Decoder = new TextDecoder('windows-1252');
+
+async function getMtgTop8MetaId(formatCode, fallbackId) {
+  if (mtgTop8MetaIdCache.ids && Date.now() < mtgTop8MetaIdCache.expiresAt) {
+    return mtgTop8MetaIdCache.ids[formatCode] || fallbackId;
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 3500);
+  try {
+    const resp = await fetch('https://www.mtgtop8.com/topcards', {
+      signal: ctrl.signal,
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+    });
+    if (resp.ok) {
+      const html = win1252Decoder.decode(await resp.arrayBuffer());
+      const ids = {};
+      for (const cfg of Object.values(MTGTOP8_FORMATS)) {
+        const found = extractMtgTop8MetaId(html, cfg.code);
+        if (found) ids[cfg.code] = found;
+      }
+      mtgTop8MetaIdCache.ids = ids;
+      mtgTop8MetaIdCache.expiresAt = Date.now() + META_ID_CACHE_TTL_MS;
+      return ids[formatCode] || fallbackId;
+    }
+  } catch {
+    // Fallback cleanly to default MTGTop8 meta ID
+  } finally {
+    clearTimeout(timer);
+  }
+  return fallbackId;
+}
+
+export async function getMetaStaples(format) {
+  const fmt = String(format || '').trim().toLowerCase();
+  const cfg = MTGTOP8_FORMATS[fmt];
+  if (!cfg) return null;
+
+  const cached = metaStaplesCache.get(fmt);
+  if (cached && Date.now() < cached.expiresAt) {
+    return { format: fmt, source: cached.source, items: cached.items };
+  }
+
+  try {
+    const metaId = await getMtgTop8MetaId(cfg.code, cfg.defaultMetaId);
+    const pages = [1, 2, 3, 4];
+    const htmlPages = await Promise.all(
+      pages.map(async (page) => {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 4500);
+        try {
+          const body = new URLSearchParams({
+            data: '1',
+            format: cfg.code,
+            [`metagame_sel[${cfg.code}]`]: metaId,
+            maindeck: 'MD',
+            lands: '1',
+            current_page: String(page),
+          });
+          const resp = await fetch('https://www.mtgtop8.com/topcards', {
+            method: 'POST',
+            signal: ctrl.signal,
+            headers: {
+              'User-Agent': 'Mozilla/5.0',
+              'Content-Type': 'application/x-www-form-urlencoded',
+            },
+            body,
+          });
+          if (!resp.ok) return '';
+          return win1252Decoder.decode(await resp.arrayBuffer());
+        } catch {
+          return '';
+        } finally {
+          clearTimeout(timer);
+        }
+      })
+    );
+
+    const byName = new Map();
+    for (const html of htmlPages) {
+      for (const [name, metaPct, avgCopies] of parseMtgTop8TopCardsHtml(html)) {
+        const key = name.toLowerCase();
+        const prev = byName.get(key);
+        if (!prev || metaPct > prev[1]) {
+          byName.set(key, [name, metaPct, avgCopies]);
+        }
+      }
+    }
+    const items = Array.from(byName.values()).sort((a, b) => b[1] - a[1]);
+    if (items.length >= 10) {
+      metaStaplesCache.set(fmt, {
+        items,
+        source: 'mtgtop8',
+        expiresAt: Date.now() + META_CACHE_TTL_MS,
+      });
+      return { format: fmt, source: 'mtgtop8', items };
+    }
+  } catch {
+    // Fallback cleanly to built-in snapshot
+  }
+
+  const fallbackItems = META_STAPLES_SNAPSHOT[fmt] || [];
+  metaStaplesCache.set(fmt, {
+    items: fallbackItems,
+    source: 'snapshot',
+    expiresAt: Date.now() + META_FALLBACK_TTL_MS,
+  });
+  return { format: fmt, source: 'snapshot', items: fallbackItems };
+}
+
+function sanitizeTournamentPayload(body = {}, sanitizeHttpsUrl) {
+  const copy = { ...body };
+  delete copy.uid;
+  delete copy._id;
+  delete copy.id;
+
+  const today = new Date().toISOString().slice(0, 10);
+  const rawDate = String(copy.playedAt || '').slice(0, 10);
+  copy.playedAt = ISO_DATE_RE.test(rawDate) ? rawDate : today;
+  copy.name = String(copy.name || 'Torneo sin nombre').trim().slice(0, 120);
+  copy.notes = String(copy.notes || '').trim().slice(0, 500);
+
+  if (Array.isArray(copy.tags)) {
+    copy.tags = copy.tags
+      .map((t) => String(t).trim().slice(0, 32))
+      .filter(Boolean)
+      .slice(0, 15);
+  } else if (typeof copy.tags === 'string') {
+    copy.tags = copy.tags
+      .split(',')
+      .map((t) => t.trim().slice(0, 32))
+      .filter(Boolean)
+      .slice(0, 15);
+  } else {
+    copy.tags = [];
+  }
+
+  if (copy.config && typeof copy.config === 'object' && Array.isArray(copy.config.prizes)) {
+    copy.config = {
+      ...copy.config,
+      prizes: copy.config.prizes.slice(0, MAX_PRIZES_ITEMS).map((p) => {
+        if (!p || typeof p !== 'object') return p;
+        const cleanPrize = { ...p };
+        if ('imageSmall' in cleanPrize) cleanPrize.imageSmall = sanitizeHttpsUrl(cleanPrize.imageSmall);
+        if ('imageUrl' in cleanPrize) cleanPrize.imageUrl = sanitizeHttpsUrl(cleanPrize.imageUrl);
+        if ('printsSearchUri' in cleanPrize) {
+          cleanPrize.printsSearchUri = sanitizeHttpsUrl(cleanPrize.printsSearchUri);
+        }
+        return cleanPrize;
+      }),
+    };
+  }
+
+  return copy;
+}
+
+function fallbackNormalizeTournament(body = {}) {
+  const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
+  return {
+    name: String(body.name || 'Torneo sin nombre').trim().slice(0, 120),
+    playedAt: ISO_DATE_RE.test(String(body.playedAt || '').slice(0, 10))
+      ? String(body.playedAt).slice(0, 10)
+      : new Date().toISOString().slice(0, 10),
+    format: String(body.format || 'commander').trim().toLowerCase(),
+    eventType: String(body.eventType || 'weekly').trim().toLowerCase(),
+    currency: String(body.currency || 'eur').trim().toLowerCase(),
+    players: num(body.players, 0),
+    totalRevenue: num(body.totalRevenue, 0),
+    totalCost: num(body.totalCost, 0),
+    netProfit: num(body.netProfit, 0),
+    savings: num(body.savings, 0),
+    deadStockCost: num(body.deadStockCost, 0),
+    notes: String(body.notes || '').trim().slice(0, 500),
+    tags: Array.isArray(body.tags)
+      ? body.tags.map((t) => String(t).trim().slice(0, 32)).filter(Boolean).slice(0, 15)
+      : [],
+  };
+}
+
+/**
+ * Store Operator API module (tournaments, insights, profile, account IAM, card data).
+ * Admin privileges never grant extra access inside this module.
+ */
+export function createStoreModule({
+  store,
+  useFirestore,
+  requireUser,
+  ensureAccountNotSuspended,
+  resolveWorkspaceAccess,
+  sendJson,
+  isJsonContentType,
+  readJsonBody,
+  sanitizeHttpsUrl,
+  unavailableMsg,
+}) {
+  function handles(pathname) {
+    return (
+      pathname === '/api/salt-scores' ||
+      pathname === '/api/meta-staples' ||
+      pathname === '/api/profile' ||
+      pathname === '/api/account/workspaces' ||
+      pathname === '/api/account/members' ||
+      pathname.startsWith('/api/account/members/') ||
+      pathname === '/api/tournaments' ||
+      pathname.startsWith('/api/tournaments/') ||
+      pathname === '/api/insights'
+    );
+  }
+
+  async function handle(req, res, url, pathname, corsHeaders) {
+    if (!handles(pathname)) return false;
+
+    if (req.method === 'GET' && pathname === '/api/salt-scores') {
+      const items = await getSaltScores();
+      sendJson(
+        req,
+        res,
+        200,
+        { ok: true, items },
+        { corsHeaders, extraHeaders: { 'Cache-Control': 'public, max-age=3600' } }
+      );
+      return true;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/meta-staples') {
+      const fmt = String(url.searchParams.get('format') || '').trim().toLowerCase();
+      if (!MTGTOP8_FORMATS[fmt]) {
+        sendJson(
+          req,
+          res,
+          400,
+          { ok: false, error: 'Formato 1v1 no soportado para metajuego' },
+          { corsHeaders }
+        );
+        return true;
+      }
+      const data = await getMetaStaples(fmt);
+      sendJson(
+        req,
+        res,
+        200,
+        { ok: true, ...data },
+        { corsHeaders, extraHeaders: { 'Cache-Control': 'public, max-age=3600' } }
+      );
+      return true;
+    }
+
+    if (pathname === '/api/profile') {
+      if (!useFirestore && !store.getUserProfile) {
+        sendJson(req, res, 404, { ok: false, error: 'Perfil solo disponible con Firestore' }, { corsHeaders });
+        return true;
+      }
+      if (!store.isConnected()) {
+        sendJson(req, res, 503, { ok: false, error: 'Firestore no disponible' }, { corsHeaders });
+        return true;
+      }
+      const user = await requireUser(req, res, corsHeaders);
+      if (!user) return true;
+      if (req.method === 'GET') {
+        const profile = await store.getUserProfile(user.uid);
+        sendJson(req, res, 200, { ok: true, profile }, { corsHeaders });
+        return true;
+      }
+      if (req.method === 'PUT') {
+        if (!isJsonContentType(req)) {
+          sendJson(req, res, 415, { ok: false, error: 'Content-Type debe ser application/json' }, { corsHeaders });
+          return true;
+        }
+        let body;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, {
+            corsHeaders,
+            extraHeaders: err.statusCode === 413 ? { Connection: 'close' } : {},
+          });
+          return true;
+        }
+        const profile = await store.upsertUserProfile(user.uid, {
+          displayName: user.displayName || body.displayName,
+          email: user.email || body.email,
+          preferences: body.preferences,
+        });
+        sendJson(req, res, 200, { ok: true, profile }, { corsHeaders });
+        return true;
+      }
+      return false;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/account/workspaces') {
+      if (!store.isConnected()) {
+        sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
+        return true;
+      }
+      const user = await requireUser(req, res, corsHeaders);
+      if (!user) return true;
+      const own = {
+        ownerUid: user.uid,
+        ownerEmail: user.email || '',
+        ownerName: user.displayName || user.email || 'Mi cuenta',
+        role: 'owner',
+        isOwn: true,
+      };
+      const shared =
+        user.email && user.emailVerified && typeof store.listWorkspacesForEmail === 'function'
+          ? await store.listWorkspacesForEmail(user.email)
+          : [];
+      const workspaces = [
+        own,
+        ...shared
+          .filter((w) => w.ownerUid && w.ownerUid !== user.uid)
+          .map((w) => ({ ...w, isOwn: false })),
+      ];
+      sendJson(req, res, 200, { ok: true, workspaces }, { corsHeaders });
+      return true;
+    }
+
+    if (pathname === '/api/account/members') {
+      if (!store.isConnected()) {
+        sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
+        return true;
+      }
+      if (typeof store.listAccountMembers !== 'function') {
+        sendJson(req, res, 404, { ok: false, error: 'IAM solo disponible con Firestore' }, { corsHeaders });
+        return true;
+      }
+      const user = await requireUser(req, res, corsHeaders);
+      if (!user) return true;
+      if (req.method === 'GET') {
+        const members = await store.listAccountMembers(user.uid);
+        sendJson(req, res, 200, { ok: true, members }, { corsHeaders });
+        return true;
+      }
+      if (req.method === 'POST') {
+        if (!isJsonContentType(req)) {
+          sendJson(req, res, 415, { ok: false, error: 'Content-Type debe ser application/json' }, { corsHeaders });
+          return true;
+        }
+        let body;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, {
+            corsHeaders,
+            extraHeaders: err.statusCode === 413 ? { Connection: 'close' } : {},
+          });
+          return true;
+        }
+        const allowed = await ensureAccountNotSuspended(req, res, user.uid, corsHeaders);
+        if (!allowed) return true;
+        const email = normalizeEmail(body.email);
+        if (!isValidEmail(email)) {
+          sendJson(req, res, 400, { ok: false, error: 'Introduce un correo de Google válido' }, { corsHeaders });
+          return true;
+        }
+        if (user.email && email === user.email) {
+          sendJson(req, res, 400, { ok: false, error: 'Ya eres el propietario de esta cuenta' }, { corsHeaders });
+          return true;
+        }
+        const rawRole = body.role === undefined || body.role === null || body.role === '' ? 'viewer' : String(body.role);
+        if (!WORKSPACE_ROLES.includes(rawRole)) {
+          sendJson(req, res, 400, { ok: false, error: `Rol inválido. Valores permitidos: ${WORKSPACE_ROLES.join(', ')}` }, { corsHeaders });
+          return true;
+        }
+        const member = await store.addAccountMember(user.uid, {
+          email,
+          role: rawRole,
+          displayName: String(body.displayName || '').trim().slice(0, 100),
+          invitedBy: user.email || user.uid,
+          ownerMeta: { email: user.email, displayName: user.displayName },
+        });
+        sendJson(req, res, 201, { ok: true, member }, { corsHeaders });
+        return true;
+      }
+      return false;
+    }
+
+    const memberMatch = pathname.match(/^\/api\/account\/members\/([^/]+)$/);
+    if (memberMatch) {
+      if (!store.isConnected()) {
+        sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
+        return true;
+      }
+      if (typeof store.updateAccountMemberRole !== 'function') {
+        sendJson(req, res, 404, { ok: false, error: 'IAM solo disponible con Firestore' }, { corsHeaders });
+        return true;
+      }
+      const user = await requireUser(req, res, corsHeaders);
+      if (!user) return true;
+      const allowed = await ensureAccountNotSuspended(req, res, user.uid, corsHeaders);
+      if (!allowed) return true;
+      const memberId = memberMatch[1];
+      if (req.method === 'PATCH') {
+        if (!isJsonContentType(req)) {
+          sendJson(req, res, 415, { ok: false, error: 'Content-Type debe ser application/json' }, { corsHeaders });
+          return true;
+        }
+        let body;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, {
+            corsHeaders,
+            extraHeaders: err.statusCode === 413 ? { Connection: 'close' } : {},
+          });
+          return true;
+        }
+        if (!WORKSPACE_ROLES.includes(String(body.role))) {
+          sendJson(req, res, 400, { ok: false, error: 'Rol inválido' }, { corsHeaders });
+          return true;
+        }
+        const member = await store.updateAccountMemberRole(user.uid, memberId, String(body.role));
+        if (!member) {
+          sendJson(req, res, 404, { ok: false, error: 'Acceso no encontrado' }, { corsHeaders });
+          return true;
+        }
+        sendJson(req, res, 200, { ok: true, member }, { corsHeaders });
+        return true;
+      }
+      if (req.method === 'DELETE') {
+        const deleted = await store.removeAccountMember(user.uid, memberId);
+        if (!deleted) {
+          sendJson(req, res, 404, { ok: false, error: 'Acceso no encontrado' }, { corsHeaders });
+          return true;
+        }
+        sendJson(req, res, 200, { ok: true }, { corsHeaders });
+        return true;
+      }
+      return false;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/tournaments') {
+      if (!store.isConnected()) {
+        sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
+        return true;
+      }
+      const user = await requireUser(req, res, corsHeaders);
+      if (!user) return true;
+      const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'read' });
+      if (!ws) return true;
+      const items = await store.listTournaments(
+        {
+          format: url.searchParams.get('format') || undefined,
+          eventType: url.searchParams.get('eventType') || undefined,
+          currency: url.searchParams.get('currency') || undefined,
+          from: url.searchParams.get('from') || undefined,
+          to: url.searchParams.get('to') || undefined,
+          q: url.searchParams.get('q') || undefined,
+          limit: url.searchParams.get('limit') || 200,
+        },
+        { uid: ws.workspaceUid }
+      );
+      sendJson(
+        req,
+        res,
+        200,
+        { ok: true, source: useFirestore ? 'firestore' : 'mongo', workspaceRole: ws.role, items },
+        { corsHeaders }
+      );
+      return true;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/tournaments') {
+      if (!store.isConnected()) {
+        sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
+        return true;
+      }
+      const user = await requireUser(req, res, corsHeaders);
+      if (!user) return true;
+      const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'write' });
+      if (!ws) return true;
+      const allowed = await ensureAccountNotSuspended(req, res, ws.workspaceUid, corsHeaders);
+      if (!allowed) return true;
+      if (!isJsonContentType(req)) {
+        sendJson(req, res, 415, { ok: false, error: 'Content-Type debe ser application/json' }, { corsHeaders });
+        return true;
+      }
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch (err) {
+        sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, {
+          corsHeaders,
+          extraHeaders: err.statusCode === 413 ? { Connection: 'close' } : {},
+        });
+        return true;
+      }
+      const cleanBody = sanitizeTournamentPayload(body, sanitizeHttpsUrl);
+      const record =
+        typeof calc.buildTournamentRecord === 'function'
+          ? calc.buildTournamentRecord(cleanBody)
+          : fallbackNormalizeTournament(cleanBody);
+      delete record.uid;
+      delete record._id;
+      delete record.id;
+      const ownerMeta =
+        ws.workspaceUid === user.uid
+          ? { email: user.email, displayName: user.displayName }
+          : undefined;
+      const item = await store.insertTournament(record, { uid: ws.workspaceUid, ownerMeta });
+      sendJson(req, res, 201, { ok: true, item }, { corsHeaders });
+      return true;
+    }
+
+    const deleteMatch = pathname.match(/^\/api\/tournaments\/([^/]+)$/);
+    if (req.method === 'DELETE' && deleteMatch) {
+      if (!store.isConnected()) {
+        sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
+        return true;
+      }
+      const user = await requireUser(req, res, corsHeaders);
+      if (!user) return true;
+      const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'write' });
+      if (!ws) return true;
+      const allowed = await ensureAccountNotSuspended(req, res, ws.workspaceUid, corsHeaders);
+      if (!allowed) return true;
+      const id = deleteMatch[1];
+      const deleted = await store.deleteTournament(id, { uid: ws.workspaceUid });
+      if (!deleted) {
+        sendJson(req, res, 404, { ok: false, error: 'Torneo no encontrado' }, { corsHeaders });
+        return true;
+      }
+      sendJson(req, res, 200, { ok: true }, { corsHeaders });
+      return true;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/insights') {
+      if (!store.isConnected()) {
+        sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
+        return true;
+      }
+      const user = await requireUser(req, res, corsHeaders);
+      if (!user) return true;
+      const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'read' });
+      if (!ws) return true;
+      const currency = url.searchParams.get('currency') || 'eur';
+      const format = url.searchParams.get('format') || undefined;
+      const from = url.searchParams.get('from') || undefined;
+      const to = url.searchParams.get('to') || undefined;
+
+      const [items, mongoAggregation] = await Promise.all([
+        store.listTournaments({ format, from, to, limit: 500 }, { uid: ws.workspaceUid }),
+        store.aggregateMongoSummary({ currency, format, from, to }, { uid: ws.workspaceUid }),
+      ]);
+
+      const insights =
+        typeof calc.calcTemporalInsights === 'function'
+          ? calc.calcTemporalInsights(items, currency)
+          : null;
+
+      sendJson(req, res, 200, { ok: true, workspaceRole: ws.role, mongoAggregation, insights }, { corsHeaders });
+      return true;
+    }
+
+    return false;
+  }
+
+  return {
+    id: 'store',
+    handles,
+    handle,
+  };
+}

@@ -1,12 +1,6 @@
-import {
-  formatAuthError,
-  getCurrentUser,
-  getIdToken,
-  initFirebaseAuth,
-  onAuthUserChanged,
-  signInWithGoogle,
-  signOutUser,
-} from '/auth.js';
+import { createScopedAuthClient, formatAuthError } from '/auth.js';
+
+const adminAuth = createScopedAuthClient({ appName: 'topcut-admin', persistence: 'session' });
 
 const THEME_STORAGE_KEY = 'commander-calc-theme';
 
@@ -173,7 +167,7 @@ function can(perm) {
 }
 
 async function apiFetch(path, options = {}) {
-  const token = await getIdToken();
+  const token = await adminAuth.getIdToken();
   const headers = {
     Accept: 'application/json',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -187,7 +181,7 @@ async function apiFetch(path, options = {}) {
       (res.status === 403 &&
         ['not_in_allowlist', 'email_not_verified', 'non_google_provider'].includes(data?.code)));
   if (authRevoked && activeAdmin) {
-    await signOutUser();
+    await adminAuth.signOutUser();
     showGate();
     showGateError(data?.error || 'Tu sesión de administrador ya no está autorizada.');
   }
@@ -855,7 +849,7 @@ function showShell(admin) {
 
 async function verifyAdminSession() {
   if (verifyingSession) return;
-  const user = getCurrentUser();
+  const user = adminAuth.getCurrentUser();
   if (!user) {
     showGate();
     return;
@@ -865,7 +859,7 @@ async function verifyAdminSession() {
     const { ok, data } = await apiFetch('/api/admin/me');
     if (!ok || !data?.ok || !data?.admin) {
       const msg = data?.error || 'Tu cuenta de Google no está autorizada para acceder al panel de administración.';
-      await signOutUser();
+      await adminAuth.signOutUser();
       showGate();
       showGateError(msg);
       return;
@@ -997,7 +991,7 @@ async function boot() {
   });
 
   els.logoutBtn?.addEventListener('click', async () => {
-    await signOutUser();
+    await adminAuth.signOutUser();
     showGate();
     showGateError('');
   });
@@ -1010,17 +1004,17 @@ async function boot() {
     return;
   }
 
-  onAuthUserChanged((user) => {
+  adminAuth.onAuthUserChanged((user) => {
     if (user) verifyAdminSession();
     else showGate();
   });
 
-  await initFirebaseAuth(config.firebase);
+  await adminAuth.initFirebaseAuth(config.firebase);
 
   els.googleBtn?.addEventListener('click', async () => {
     showGateError('');
     try {
-      await signInWithGoogle({ promptSelectAccount: true });
+      await adminAuth.signInWithGoogle({ promptSelectAccount: true });
     } catch (err) {
       showGateError(formatAuthError(err));
     }

@@ -14,6 +14,7 @@ import {
 
 const DEFAULT_COLLECTION = 'tournaments';
 const USERS_COLLECTION = 'users';
+const PLAYERS_COLLECTION = 'players';
 const MEMBERS_COLLECTION = 'members';
 const ADMIN_USERS_COLLECTION = 'adminUsers';
 const ADMIN_AUDIT_COLLECTION = 'adminAuditLogs';
@@ -344,12 +345,13 @@ export function createFirestoreStore({ projectId } = {}) {
     const targetUid = String(uid).trim();
     if (!targetUid) return { deleted: false, reason: 'invalid_uid' };
     try {
-      const [userSnap, tournamentsSnap, membersSnap] = await Promise.all([
+      const [userSnap, playerSnap, tournamentsSnap, membersSnap] = await Promise.all([
         getUserDocRef(targetUid).get(),
+        db.collection(PLAYERS_COLLECTION).doc(targetUid).get(),
         getUserTournamentsRef(targetUid).limit(1).get(),
         getUserMembersRef(targetUid).limit(1).get(),
       ]);
-      if (userSnap.exists || !tournamentsSnap.empty || !membersSnap.empty) {
+      if (userSnap.exists || !tournamentsSnap.empty || !membersSnap.empty || playerSnap.exists) {
         return { deleted: false, reason: 'has_app_data' };
       }
       if (email) {

@@ -1,0 +1,969 @@
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import { spawnSync } from 'node:child_process';
+import { createAppServer, parseServiceModules } from '../server.mjs';
+import { createScopedAuthClient } from '../public/auth.js';
+import {
+  PORTAL_MANIFEST,
+  detectPortalFromPath,
+  resolvePortalRole,
+} from '../modules/portal-identity.mjs';
+import { createPlayerModule } from '../modules/player.mjs';
+
+function createMockMultiPortalStore({ connected = true } = {}) {
+  const tournaments = new Map();
+  const profiles = new Map();
+  const membersByOwner = new Map();
+  const deletedAuthUids = [];
+  let seq = 1;
+
+  const tokens = {
+    'tok-sysadmin': {
+      uid: 'u-sysadmin',
+      email: 'owner@company.test',
+      email_verified: true,
+      name: 'Sysadmin Dual',
+      firebase: { sign_in_provider: 'google.com' },
+    },
+    'tok-alice': {
+      uid: 'u-alice',
+      email: 'alice@shop.test',
+      email_verified: true,
+      name: 'Alice Shop',
+      firebase: { sign_in_provider: 'google.com' },
+    },
+    'tok-stranger': {
+      uid: 'u-stranger',
+      email: 'newbie@gmail.test',
+      email_verified: true,
+      name: 'New Google',
+      firebase: { sign_in_provider: 'google.com' },
+    },
+    'tok-sysadmin-no-provider': {
+      uid: 'u-sysadmin-noprovider',
+      email: 'owner@company.test',
+      email_verified: true,
+      name: 'Sysadmin Missing Provider',
+    },
+  };
+
+  const ensureList = (uid) => {
+    if (!tournaments.has(uid)) tournaments.set(uid, []);
+    return tournaments.get(uid);
+  };
+
+  return {
+    backend: 'firestore',
+    deletedAuthUids,
+    isConnected: () => connected,
+    getDbName: () => 'mock-portal-firestore',
+    async verifyIdToken(token) {
+      const user = tokens[token];
+      if (!user) throw new Error('Invalid token');
+      return user;
+    },
+    async getUserProfile(uid) {
+      return profiles.get(uid) || { uid, preferences: { theme: 'chaos' } };
+    },
+    async getUserAdminStatus(uid) {
+      return profiles.get(uid)?.adminMeta?.status || 'active';
+    },
+    async deleteOrphanAuthUserIfNoAppData(uid) {
+      const hasData = profiles.has(uid) || (tournaments.get(uid) || []).length > 0;
+      if (hasData) return { deleted: false, reason: 'has_app_data' };
+      deletedAuthUids.push(uid);
+      return { deleted: true };
+    },
+    async upsertUserProfile(uid, patch = {}) {
+      const next = { ...(profiles.get(uid) || { uid }), ...patch, uid };
+      profiles.set(uid, next);
+      return next;
+    },
+    async listTournaments(_filters = {}, { uid } = {}) {
+      return [...ensureList(uid)];
+    },
+    async insertTournament(doc, { uid, ownerMeta } = {}) {
+      const rec = { ...doc, id: `t-${seq++}`, uid, createdAt: new Date().toISOString() };
+      ensureList(uid).push(rec);
+      if (!profiles.has(uid)) {
+        profiles.set(uid, { uid, email: ownerMeta?.email || '', displayName: ownerMeta?.displayName || '' });
+      }
+      return rec;
+    },
+    async deleteTournament(id, { uid } = {}) {
+      const list = ensureList(uid);
+      const idx = list.findIndex((item) => item.id === id);
+      if (idx === -1) return false;
+      list.splice(idx, 1);
+      return true;
+    },
+    async aggregateMongoSummary(_filters = {}, { uid } = {}) {
+      return { byFormat: [], byMonth: [], totals: { tournaments: ensureList(uid).length } };
+    },
+    async getMemberAccess(ownerUid, email) {
+      return membersByOwner.get(ownerUid)?.get(email) || null;
+    },
+    async listWorkspacesForEmail() {
+      return [];
+    },
+    async listAdminUsers() {
+      return [];
+    },
+    async getAdminUserByEmail() {
+      return null;
+    },
+    async appendAdminAuditLog() {},
+    async listAdminAuditLogs() {
+      return [];
+    },
+    async listAdminServices() {
+      return [];
+    },
+    async listAllUsersDataForAdmin() {
+      return { users: [], tournamentsByUser: new Map(), membersByUser: new Map() };
+    },
+    async closeMongo() {},
+  };
+}
+
+describe('Modular Portal Architecture & Identity Isolation', () => {
+  it('declares all 3 independent portals and classifies request paths accurately', () => {
+    assert.deepEqual(Object.keys(PORTAL_MANIFEST).sort(), ['admin', 'player', 'store']);
+    assert.equal(PORTAL_MANIFEST.admin.registrationAllowed, false);
+    assert.equal(PORTAL_MANIFEST.player.status, 'coming-soon');
+    assert.equal(PORTAL_MANIFEST.player.authMode, 'disabled');
+    assert.equal(PORTAL_MANIFEST.store.status, 'active');
+
+    assert.equal(detectPortalFromPath('/admin'), 'admin');
+    assert.equal(detectPortalFromPath('/admin/admin.js'), 'admin');
+    assert.equal(detectPortalFromPath('/api/admin'), 'admin');
+    assert.equal(detectPortalFromPath('/api/admin/overview'), 'admin');
+    assert.equal(detectPortalFromPath('/play'), 'player');
+    assert.equal(detectPortalFromPath('/play/play.js'), 'player');
+    assert.equal(detectPortalFromPath('/api/player'), 'player');
+    assert.equal(detectPortalFromPath('/api/player/status'), 'player');
+    assert.equal(detectPortalFromPath('/'), 'store');
+    assert.equal(detectPortalFromPath('/api/tournaments'), 'store');
+    assert.equal(detectPortalFromPath('/api/tournaments/abc'), 'store');
+    assert.equal(detectPortalFromPath('/api/account'), 'store');
+    assert.equal(detectPortalFromPath('/api/account/members'), 'store');
+    assert.equal(detectPortalFromPath('/api/insights'), 'store');
+    assert.equal(detectPortalFromPath('/api/health'), 'shared');
+  });
+
+  it('resolves strict non-bleeding roles for the same Google email across all 3 portals', () => {
+    const sysadminUser = {
+      uid: 'u-sysadmin',
+      email: 'owner@company.test',
+      emailVerified: true,
+      signInProvider: 'google.com',
+    };
+
+    const adminCtx = resolvePortalRole({
+      portal: 'admin',
+      user: sysadminUser,
+      isOwnerEmail: true,
+    });
+    assert.equal(adminCtx.portal, 'admin');
+    assert.equal(adminCtx.role, 'owner');
+    assert.equal(adminCtx.isAdminContext, true);
+    assert.equal(adminCtx.isStoreContext, false);
+    assert.equal(adminCtx.isPlayerContext, false);
+    assert.ok(adminCtx.permissions.includes('admins:manage'));
+
+    const storeCtx = resolvePortalRole({
+      portal: 'store',
+      user: sysadminUser,
+      isOwnerEmail: true,
+      workspaceRole: 'viewer',
+    });
+    assert.equal(storeCtx.portal, 'store');
+    assert.equal(storeCtx.role, 'viewer');
+    assert.equal(storeCtx.isAdminContext, false);
+    assert.equal(storeCtx.canManageAdmins, false);
+
+    const playerCtx = resolvePortalRole({
+      portal: 'player',
+      user: sysadminUser,
+      isOwnerEmail: true,
+    });
+    assert.equal(playerCtx.portal, 'player');
+    assert.equal(playerCtx.role, 'player');
+    assert.equal(playerCtx.isAdminContext, false);
+    assert.equal(playerCtx.isStoreContext, false);
+    assert.equal(playerCtx.canManageAdmins, false);
+
+    // Non-Google, missing provider, or unverified email rejected in admin portal even if owner email
+    assert.equal(
+      resolvePortalRole({
+        portal: 'admin',
+        user: { ...sysadminUser, signInProvider: 'password' },
+        isOwnerEmail: true,
+      }),
+      null
+    );
+    assert.equal(
+      resolvePortalRole({
+        portal: 'admin',
+        user: { ...sysadminUser, signInProvider: '' },
+        isOwnerEmail: true,
+      }),
+      null
+    );
+    assert.equal(
+      resolvePortalRole({
+        portal: 'admin',
+        user: { uid: sysadminUser.uid, email: sysadminUser.email, emailVerified: true },
+        isOwnerEmail: true,
+      }),
+      null
+    );
+    assert.equal(
+      resolvePortalRole({
+        portal: 'admin',
+        user: { ...sysadminUser, emailVerified: false },
+        isOwnerEmail: true,
+      }),
+      null
+    );
+  });
+
+  it('keeps Dockerfile packaging aligned with ./modules directory', () => {
+    const dockerfile = fs.readFileSync('Dockerfile', 'utf8');
+    assert.ok(dockerfile.includes('COPY --chown=node:node modules ./modules'));
+  });
+});
+
+describe('Multi-Portal Runtime, /play Coming-Soon & /api/player/* Contracts', () => {
+  let app;
+  let store;
+  let baseUrl;
+
+  before(async () => {
+    store = createMockMultiPortalStore({ connected: true });
+    app = await createAppServer({
+      store,
+      authRequired: true,
+      rateLimitMax: 100,
+      env: {
+        ...process.env,
+        ADMIN_OWNER_EMAILS: 'owner@company.test',
+        GOOGLE_CLOUD_PROJECT: 'tournament-calc-mtg',
+      },
+      adminTokenProvider: async () => '',
+    });
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  });
+
+  after(async () => {
+    if (app) await app.close();
+  });
+
+  it('reports module statuses on /api/health without leaking dbName in Firestore mode', async () => {
+    const res = await fetch(`${baseUrl}/api/health`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal('dbName' in body, false);
+    assert.deepEqual(body.modules, {
+      store: 'active',
+      admin: 'active',
+      player: 'coming-soon',
+    });
+  });
+
+  it('treats the same sysadmin email as admin on /api/admin/* and normal isolated user on /api/tournaments', async () => {
+    const aliceH = { Authorization: 'Bearer tok-alice', 'Content-Type': 'application/json' };
+    const sysH = { Authorization: 'Bearer tok-sysadmin', 'Content-Type': 'application/json' };
+
+    // Alice creates a tournament in her store account
+    const aliceRes = await (
+      await fetch(`${baseUrl}/api/tournaments`, {
+        method: 'POST',
+        headers: aliceH,
+        body: JSON.stringify({ name: 'Alice Private Event', playedAt: '2026-12-20', format: 'commander', currency: 'eur' }),
+      })
+    ).json();
+    assert.equal(aliceRes.ok, true);
+
+    // Same email is admin owner on /api/admin/me
+    const adminMe = await fetch(`${baseUrl}/api/admin/me`, { headers: sysH });
+    assert.equal(adminMe.status, 200);
+    assert.equal((await adminMe.json()).admin.role, 'owner');
+
+    // Same email acting as store user cannot see or delete Alice's tournament or spoof her workspace
+    const sysList = await (await fetch(`${baseUrl}/api/tournaments`, { headers: sysH })).json();
+    assert.equal(sysList.items.length, 0);
+
+    const sysDeleteAlice = await fetch(`${baseUrl}/api/tournaments/${aliceRes.item.id}`, {
+      method: 'DELETE',
+      headers: sysH,
+    });
+    assert.equal(sysDeleteAlice.status, 404);
+
+    const sysSpoofWs = await fetch(`${baseUrl}/api/tournaments`, {
+      headers: { ...sysH, 'X-Workspace-Uid': 'u-alice' },
+    });
+    assert.equal(sysSpoofWs.status, 403);
+
+    // Missing sign_in_provider claim must fail closed on /api/admin/* even for owner email
+    const missingProviderRes = await fetch(`${baseUrl}/api/admin/me`, {
+      headers: { Authorization: 'Bearer tok-sysadmin-no-provider' },
+    });
+    assert.equal(missingProviderRes.status, 403);
+    assert.equal((await missingProviderRes.json()).code, 'non_google_provider');
+
+    // Stranger Google account cannot self-register via /admin
+    const strangerRes = await fetch(`${baseUrl}/api/admin/me`, {
+      headers: { Authorization: 'Bearer tok-stranger' },
+    });
+    assert.equal(strangerRes.status, 403);
+    assert.equal((await strangerRes.json()).code, 'not_in_allowlist');
+    assert.deepEqual(store.deletedAuthUids, ['u-stranger']);
+  });
+
+  it('serves /play minimal coming-soon landing page with zero auth UI and zero cross-links', async () => {
+    for (const route of ['/play', '/play/']) {
+      const res = await fetch(`${baseUrl}${route}`);
+      assert.equal(res.status, 200, `${route} must return 200`);
+      assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow');
+      assert.ok(res.headers.get('content-security-policy')?.includes("object-src 'none'"));
+      const html = await res.text();
+      assert.ok(/pr[oó]ximamente/i.test(html));
+      assert.ok(/next coming/i.test(html));
+      assert.equal(html.includes('/auth.js'), false);
+      assert.equal(html.includes('type="password"'), false);
+      assert.equal(/Identificarse con Google|Iniciar sesi[oó]n|Crear cuenta/i.test(html), false);
+      assert.equal(html.includes('/admin'), false);
+      assert.equal(/href=["']\/["']/.test(html), false);
+      assert.equal(/<script(?![^>]*src=)/i.test(html), false);
+    }
+
+    assert.equal((await fetch(`${baseUrl}/play/play.css`)).status, 200);
+    assert.equal((await fetch(`${baseUrl}/play/play.js`)).status, 200);
+    assert.equal((await fetch(`${baseUrl}/play/.env`)).status, 403);
+
+    // Cross-portal static traversal attempts must return 403 (never silently serve store /index.html)
+    const port = app.server.address().port;
+    const rawStatus = (rawPath) =>
+      new Promise((resolve) => {
+        const req = http.request({ host: '127.0.0.1', port, path: rawPath, method: 'GET' }, (res) => {
+          res.resume();
+          res.on('end', () => resolve(res.statusCode));
+        });
+        req.end();
+      });
+    assert.equal(await rawStatus('/play/%2e%2e/index.html'), 403);
+    assert.equal(await rawStatus('/admin/%2e%2e/index.html'), 403);
+
+    // Frontend hygiene & no cross-links from store or admin portals
+    for (const file of ['public/play/index.html', 'public/play/play.css', 'public/play/play.js']) {
+      const content = fs.readFileSync(file, 'utf8');
+      assert.equal(/% margen/i.test(content), false, `Forbidden "% margen" in ${file}`);
+      assert.equal(/eldar/i.test(content), false, `Forbidden "eldar" in ${file}`);
+      assert.equal(/<input[^>]*type=["']date["']/i.test(content), false, `Forbidden type="date" in ${file}`);
+      assert.equal(content.includes('/admin'), false, `Play file ${file} must not link to /admin`);
+    }
+
+    for (const file of [
+      'public/index.html',
+      'public/app.js',
+      'public/auth.js',
+      'public/admin/index.html',
+      'public/admin/admin.js',
+    ]) {
+      const content = fs.readFileSync(file, 'utf8');
+      assert.equal(content.includes('/play'), false, `${file} must not link to /play`);
+      assert.equal(content.includes('/api/player'), false, `${file} must not call /api/player`);
+    }
+  });
+
+  it('exposes honest /api/player/* stub contracts with 200 status, 501 coming-soon, 405 methods & 404 unknown', async () => {
+    const statusRes = await fetch(`${baseUrl}/api/player/status`);
+    assert.equal(statusRes.status, 200);
+    assert.equal(statusRes.headers.get('x-robots-tag'), 'noindex, nofollow');
+    assert.equal(statusRes.headers.get('cache-control'), 'no-store');
+    const statusBody = await statusRes.json();
+    assert.equal(statusBody.ok, true);
+    assert.equal(statusBody.module, 'player');
+    assert.equal(statusBody.status, 'coming-soon');
+    assert.equal(statusBody.enabled, false);
+    assert.equal(statusBody.authEnabled, false);
+    assert.ok(Array.isArray(statusBody.endpoints) && statusBody.endpoints.length >= 6);
+
+    const comingSoonChecks = [
+      ['GET', '/api/player/me', 'player_auth_disabled'],
+      ['GET', '/api/player/profile', 'player_auth_disabled'],
+      ['PUT', '/api/player/profile', 'player_auth_disabled'],
+      ['GET', '/api/player/tournaments', 'player_module_coming_soon'],
+      ['GET', '/api/player/tournaments/event-123', 'player_module_coming_soon'],
+      ['GET', '/api/player/registrations', 'player_auth_disabled'],
+      ['POST', '/api/player/tournaments/event-123/register', 'player_auth_disabled'],
+      ['DELETE', '/api/player/tournaments/event-123/register', 'player_auth_disabled'],
+    ];
+    for (const [method, path, expectedCode] of comingSoonChecks) {
+      const res = await fetch(`${baseUrl}${path}`, { method });
+      assert.equal(res.status, 501, `${method} ${path} must return 501`);
+      const body = await res.json();
+      assert.equal(body.ok, false);
+      assert.equal(body.module, 'player');
+      assert.equal(body.code, expectedCode);
+    }
+
+    const methodChecks = [
+      ['POST', '/api/player/status', 'GET'],
+      ['POST', '/api/player/me', 'GET'],
+      ['DELETE', '/api/player/profile', 'GET, PUT'],
+      ['DELETE', '/api/player/tournaments', 'GET'],
+      ['POST', '/api/player/tournaments/event-123', 'GET'],
+      ['GET', '/api/player/tournaments/event-123/register', 'POST, DELETE'],
+    ];
+    for (const [method, path, allow] of methodChecks) {
+      const res = await fetch(`${baseUrl}${path}`, { method });
+      assert.equal(res.status, 405, `${method} ${path} must return 405`);
+      assert.equal(res.headers.get('allow'), allow);
+    }
+
+    const unknownRes = await fetch(`${baseUrl}/api/player/does-not-exist`);
+    assert.equal(unknownRes.status, 404);
+    assert.equal((await unknownRes.json()).module, 'player');
+
+    const bareRes = await fetch(`${baseUrl}/api/player`);
+    assert.equal(bareRes.status, 404);
+    assert.equal(bareRes.headers.get('x-robots-tag'), 'noindex, nofollow');
+    assert.equal((await bareRes.json()).module, 'player');
+
+    // Malformed IDs return 400 invalid_tournament_id
+    const port = app.server.address().port;
+    const rawReq = (rawPath, method = 'GET', headers = {}) =>
+      new Promise((resolve) => {
+        const req = http.request({ host: '127.0.0.1', port, path: rawPath, method, headers }, (res) => {
+          let body = '';
+          res.on('data', (chunk) => { body += chunk; });
+          res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }));
+        });
+        req.end();
+      });
+    for (const [method, rawPath] of [
+      ['POST', '/api/player/tournaments/bad%20id/register'],
+      ['GET', '/api/player/tournaments/foo%00bar'],
+      ['DELETE', '/api/player/tournaments/a!b/register'],
+    ]) {
+      const resp = await rawReq(rawPath, method);
+      assert.equal(resp.status, 400, `${method} ${rawPath} must return 400`);
+      assert.equal(JSON.parse(resp.body).code, 'invalid_tournament_id');
+    }
+
+    // CORS preflight on /api/player/status: same-origin allowed, evil origin omitted
+    const sameOriginPreflight = await rawReq('/api/player/status', 'OPTIONS', {
+      Origin: baseUrl,
+    });
+    assert.equal(sameOriginPreflight.status, 204);
+    assert.equal(sameOriginPreflight.headers['access-control-allow-origin'], baseUrl);
+
+    const evilPreflight = await rawReq('/api/player/status', 'OPTIONS', {
+      Origin: 'https://evil.example',
+    });
+    assert.equal(evilPreflight.status, 204);
+    assert.equal(evilPreflight.headers['access-control-allow-origin'], undefined);
+
+    // Passing authEnabled: true in Phase 1 must fail fast instead of returning contradictory stub payloads
+    assert.throws(
+      () => createPlayerModule({ sendJson: () => {}, authEnabled: true }),
+      /not implemented/i
+    );
+  });
+
+  it('keeps /api/player/status healthy when backing store is disconnected, rate-limits /api/player/*, and supports standalone mounting', async () => {
+    const offlineApp = await createAppServer({
+      store: createMockMultiPortalStore({ connected: false }),
+      authRequired: true,
+      connectOnCreate: false,
+      rateLimitMax: 2,
+    });
+    await new Promise((resolve) => offlineApp.server.listen(0, '127.0.0.1', resolve));
+    const offlineUrl = `http://127.0.0.1:${offlineApp.server.address().port}`;
+    try {
+      const res1 = await fetch(`${offlineUrl}/api/player/status`);
+      assert.equal(res1.status, 200);
+      assert.equal((await res1.json()).status, 'coming-soon');
+      const res2 = await fetch(`${offlineUrl}/api/player/status`);
+      assert.equal(res2.status, 200);
+      const res3 = await fetch(`${offlineUrl}/api/player/status`);
+      assert.equal(res3.status, 429);
+      assert.ok(Number(res3.headers.get('retry-after')) >= 1);
+    } finally {
+      await offlineApp.close();
+    }
+
+    // Standalone microservice mount verification (zero coupling to server.mjs)
+    const mod = createPlayerModule({
+      sendJson: (_req, res, status, payload, { extraHeaders = {} } = {}) => {
+        res.writeHead(status, { 'Content-Type': 'application/json', ...extraHeaders });
+        res.end(JSON.stringify(payload));
+      },
+    });
+    const standalone = http.createServer(async (req, res) => {
+      const url = new URL(req.url || '/', 'http://localhost');
+      const handled = await mod.handle(req, res, url, url.pathname, {});
+      if (!handled) {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+    await new Promise((resolve) => standalone.listen(0, '127.0.0.1', resolve));
+    const sUrl = `http://127.0.0.1:${standalone.address().port}`;
+    try {
+      const res = await fetch(`${sUrl}/api/player/status`);
+      assert.equal(res.status, 200);
+      assert.equal((await res.json()).module, 'player');
+
+      // Direct un-normalized dot-segment rejection on standalone module
+      const badDot = await new Promise((resolve) => {
+        const req = { method: 'POST' };
+        const fakeRes = {
+          writeHead(status) { this.status = status; },
+          end(body) { resolve({ status: this.status, body: JSON.parse(body) }); },
+        };
+        mod.handle(req, fakeRes, new URL('http://localhost/api/player'), '/api/player/tournaments/../register', {});
+      });
+      assert.equal(badDot.status, 400);
+      assert.equal(badDot.body.code, 'invalid_tournament_id');
+    } finally {
+      await new Promise((resolve) => standalone.close(resolve));
+    }
+  });
+});
+
+describe('Module Isolation: SERVICE_MODULES, players/{uid} Guard & Scoped Auth Client', () => {
+  it('parses SERVICE_MODULES safely, defaults when empty, and rejects unknown modules', () => {
+    assert.deepEqual(Array.from(parseServiceModules(undefined)).sort(), ['admin', 'player', 'store']);
+    assert.deepEqual(Array.from(parseServiceModules('')).sort(), ['admin', 'player', 'store']);
+    assert.deepEqual(Array.from(parseServiceModules('   ,  ')).sort(), ['admin', 'player', 'store']);
+    assert.deepEqual(Array.from(parseServiceModules('player')), ['player']);
+    assert.deepEqual(Array.from(parseServiceModules(' ADMIN , store ')).sort(), ['admin', 'store']);
+    assert.deepEqual(Array.from(parseServiceModules(['admin'])), ['admin']);
+    assert.throws(() => parseServiceModules('store,typo'), /Invalid SERVICE_MODULES entry "typo"/);
+  });
+
+  it('mounts only player portal and APIs when SERVICE_MODULES=player', async () => {
+    const playerApp = await createAppServer({
+      store: createMockMultiPortalStore({ connected: true }),
+      authRequired: true,
+      env: {
+        ...process.env,
+        SERVICE_MODULES: 'player',
+        FIREBASE_API_KEY: 'test-key',
+        FIREBASE_PROJECT_ID: 'test-proj',
+      },
+      adminTokenProvider: async () => '',
+    });
+    await new Promise((resolve) => playerApp.server.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${playerApp.server.address().port}`;
+    try {
+      assert.equal(playerApp.modules.admin, null);
+      assert.equal(playerApp.modules.store, null);
+      assert.ok(playerApp.modules.player);
+
+      const health = await (await fetch(`${url}/api/health`)).json();
+      assert.deepEqual(health.modules, {
+        store: 'disabled',
+        admin: 'disabled',
+        player: 'coming-soon',
+      });
+
+      const cfg = await (await fetch(`${url}/api/config`)).json();
+      assert.equal(cfg.firebase, null);
+
+      assert.equal((await fetch(`${url}/play`)).status, 200);
+      assert.equal((await fetch(`${url}/play/`)).status, 200);
+      assert.equal((await fetch(`${url}/play/play.css`)).status, 200);
+      assert.equal((await fetch(`${url}/play/play.js`)).status, 200);
+      assert.equal((await fetch(`${url}/styles.css`)).status, 200);
+      assert.equal((await fetch(`${url}/favicon.svg`)).status, 200);
+      assert.equal((await fetch(`${url}/api/player/status`)).status, 200);
+
+      assert.equal((await fetch(`${url}/`)).status, 404);
+      assert.equal((await fetch(`${url}/index.html`)).status, 404);
+      assert.equal((await fetch(`${url}/app.js`)).status, 404);
+      assert.equal((await fetch(`${url}/auth.js`)).status, 404);
+      const adminPage = await fetch(`${url}/admin`);
+      assert.equal(adminPage.status, 404);
+      assert.equal(adminPage.headers.get('x-robots-tag'), 'noindex, nofollow');
+      assert.equal((await fetch(`${url}/admin/admin.js`)).status, 404);
+      assert.equal((await fetch(`${url}/api/admin/me`)).status, 404);
+      assert.equal((await fetch(`${url}/api/tournaments`)).status, 404);
+      assert.equal((await fetch(`${url}/api/account/profile`)).status, 404);
+      assert.equal((await fetch(`${url}/api/insights`)).status, 404);
+    } finally {
+      await playerApp.close();
+    }
+  });
+
+  it('mounts only admin portal and APIs when SERVICE_MODULES=admin', async () => {
+    const adminApp = await createAppServer({
+      store: createMockMultiPortalStore({ connected: true }),
+      authRequired: true,
+      serviceModules: 'admin',
+      env: { ...process.env, SERVICE_MODULES: 'player', ADMIN_OWNER_EMAILS: 'owner@company.test' },
+      adminTokenProvider: async () => '',
+    });
+    await new Promise((resolve) => adminApp.server.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${adminApp.server.address().port}`;
+    try {
+      const health = await (await fetch(`${url}/api/health`)).json();
+      assert.deepEqual(health.modules, {
+        store: 'disabled',
+        admin: 'active',
+        player: 'disabled',
+      });
+
+      assert.equal((await fetch(`${url}/admin`)).status, 200);
+      assert.equal((await fetch(`${url}/admin/`)).status, 200);
+      assert.equal((await fetch(`${url}/admin/admin.js`)).status, 200);
+      assert.equal((await fetch(`${url}/auth.js`)).status, 200);
+      assert.equal((await fetch(`${url}/styles.css`)).status, 200);
+      assert.equal((await fetch(`${url}/favicon.svg`)).status, 200);
+      assert.equal((await fetch(`${url}/api/admin/me`)).status, 401);
+
+      assert.equal((await fetch(`${url}/`)).status, 404);
+      assert.equal((await fetch(`${url}/app.js`)).status, 404);
+      const playPage = await fetch(`${url}/play`);
+      assert.equal(playPage.status, 404);
+      assert.equal(playPage.headers.get('x-robots-tag'), 'noindex, nofollow');
+      assert.equal((await fetch(`${url}/play/play.js`)).status, 404);
+      assert.equal((await fetch(`${url}/api/player/status`)).status, 404);
+      assert.equal((await fetch(`${url}/api/tournaments`)).status, 404);
+    } finally {
+      await adminApp.close();
+    }
+  });
+
+  it('mounts only store portal and blocks case/double-slash portal bypasses when SERVICE_MODULES=store', async () => {
+    const storeApp = await createAppServer({
+      store: createMockMultiPortalStore({ connected: true }),
+      authRequired: true,
+      serviceModules: 'store',
+      env: {
+        ...process.env,
+        FIREBASE_API_KEY: 'store-key',
+        FIREBASE_PROJECT_ID: 'store-proj',
+      },
+      adminTokenProvider: async () => '',
+    });
+    await new Promise((resolve) => storeApp.server.listen(0, '127.0.0.1', resolve));
+    const port = storeApp.server.address().port;
+    const url = `http://127.0.0.1:${port}`;
+    const rawGet = (rawPath) =>
+      new Promise((resolve) => {
+        http.request({ host: '127.0.0.1', port, path: rawPath, method: 'GET' }, (res) => {
+          res.resume();
+          res.on('end', () => resolve({ status: res.statusCode, xRobots: res.headers['x-robots-tag'] }));
+        }).end();
+      });
+    try {
+      assert.ok(storeApp.modules.store);
+      assert.equal(storeApp.modules.admin, null);
+      assert.equal(storeApp.modules.player, null);
+
+      const health = await (await fetch(`${url}/api/health`)).json();
+      assert.deepEqual(health.modules, {
+        store: 'active',
+        admin: 'disabled',
+        player: 'disabled',
+      });
+
+      const cfg = await (await fetch(`${url}/api/config`)).json();
+      assert.equal(cfg.firebase?.projectId, 'store-proj');
+
+      assert.equal((await fetch(`${url}/`)).status, 200);
+      assert.equal((await fetch(`${url}/auth.js`)).status, 200);
+      assert.equal((await fetch(`${url}/api/tournaments`)).status, 401);
+      assert.equal((await rawGet('//api/health')).status, 200);
+
+      for (const blockedPath of [
+        '/admin',
+        '/admin/',
+        '/admin/index.html',
+        '/ADMIN',
+        '/ADMIN/index.html',
+        '/Admin/admin.js',
+        '//admin/index.html',
+        '/play',
+        '/play/',
+        '/play/index.html',
+        '/PLAY',
+        '/PLAY/index.html',
+        '/Play/play.js',
+        '//play/index.html',
+      ]) {
+        const res = await rawGet(blockedPath);
+        assert.equal(res.status, 404, `${blockedPath} must return 404 in store-only mode`);
+        assert.equal(res.xRobots, 'noindex, nofollow', `${blockedPath} must send noindex header`);
+      }
+
+      assert.equal((await fetch(`${url}/api/admin/me`)).status, 404);
+      assert.equal((await fetch(`${url}/api/player/status`)).status, 404);
+    } finally {
+      await storeApp.close();
+    }
+  });
+
+  it('keeps Dockerfile ENV SERVICE_MODULES default aligned with all 3 modules', () => {
+    const dockerfile = fs.readFileSync('Dockerfile', 'utf8');
+    assert.ok(dockerfile.includes('ENV SERVICE_MODULES=store,player,admin'));
+  });
+
+  it('preserves players/{uid} accounts in deleteOrphanAuthUserIfNoAppData', () => {
+    const firestoreSrc = fs.readFileSync('db/firestore.mjs', 'utf8');
+    assert.ok(firestoreSrc.includes("const PLAYERS_COLLECTION = 'players';"));
+    assert.ok(firestoreSrc.includes('db.collection(PLAYERS_COLLECTION).doc(targetUid).get()'));
+    assert.ok(
+      /if\s*\([^)]*userSnap\.exists\s*\|\|\s*!tournamentsSnap\.empty\s*\|\|\s*!membersSnap\.empty\s*\|\|\s*playerSnap\.exists\s*\)/.test(
+        firestoreSrc
+      ),
+      'deleteOrphanAuthUserIfNoAppData must guard playerSnap.exists before deleting Firebase Auth user'
+    );
+
+    const loaderSrc = `
+      export async function resolve(specifier, context, nextResolve) {
+        if (specifier.startsWith('firebase-admin/')) {
+          return { url: 'mock:' + specifier, shortCircuit: true };
+        }
+        return nextResolve(specifier, context);
+      }
+      export async function load(url, context, nextLoad) {
+        if (url === 'mock:firebase-admin/app') {
+          return {
+            format: 'module',
+            shortCircuit: true,
+            source: 'export const getApps = () => [{ name: "mock" }]; export const initializeApp = () => ({ name: "mock" }); export const applicationDefault = () => ({});',
+          };
+        }
+        if (url === 'mock:firebase-admin/firestore') {
+          return {
+            format: 'module',
+            shortCircuit: true,
+            source: 'export const getFirestore = () => globalThis.__mockDb;',
+          };
+        }
+        if (url === 'mock:firebase-admin/auth') {
+          return {
+            format: 'module',
+            shortCircuit: true,
+            source: 'export const getAuth = () => globalThis.__mockAuth;',
+          };
+        }
+        return nextLoad(url, context);
+      }
+    `;
+    const runSrc = `
+      import assert from 'node:assert/strict';
+      const state = { docs: new Set(['players/u-player']), throwOn: null, deleted: [] };
+      const makeRef = (p) => ({
+        async get() {
+          if (state.throwOn === p) throw new Error('firestore_read_failed');
+          return { exists: state.docs.has(p), data: () => ({}) };
+        },
+        collection(sub) {
+          const prefix = p + '/' + sub + '/';
+          return {
+            doc(id) { return makeRef(prefix + id); },
+            limit() {
+              return {
+                async get() {
+                  const has = Array.from(state.docs).some((k) => k.startsWith(prefix));
+                  return { empty: !has, size: has ? 1 : 0, docs: [] };
+                },
+              };
+            },
+          };
+        },
+      });
+      globalThis.__mockDb = {
+        collection(col) { return { doc(id) { return makeRef(col + '/' + id); } }; },
+        collectionGroup() { return { where() { return { limit() { return { async get() { return { empty: true }; } }; } }; } }; },
+      };
+      globalThis.__mockAuth = {
+        async getUser() { return { metadata: { creationTime: '2026-01-01T00:00:00Z', lastSignInTime: '2026-01-01T00:00:05Z' } }; },
+        async deleteUser(uid) { state.deleted.push(uid); },
+      };
+      const { createFirestoreStore } = await import('./db/firestore.mjs');
+      const store = createFirestoreStore({ projectId: 'test-proj' });
+      await store.connectMongo();
+      assert.deepEqual(await store.deleteOrphanAuthUserIfNoAppData('u-player', { email: 'p@test.com' }), { deleted: false, reason: 'has_app_data' });
+      assert.deepEqual(state.deleted, []);
+      state.throwOn = 'players/u-err';
+      assert.deepEqual(await store.deleteOrphanAuthUserIfNoAppData('u-err', { email: 'e@test.com' }), { deleted: false, reason: 'firestore_read_failed' });
+      assert.deepEqual(state.deleted, []);
+      state.throwOn = null;
+      assert.deepEqual(await store.deleteOrphanAuthUserIfNoAppData('u-orphan', { email: 'o@test.com' }), { deleted: true });
+      assert.deepEqual(state.deleted, ['u-orphan']);
+    `;
+    const child = spawnSync(
+      process.execPath,
+      [
+        '--no-warnings',
+        '--experimental-loader',
+        'data:text/javascript,' + encodeURIComponent(loaderSrc),
+        '--input-type=module',
+        '-e',
+        runSrc,
+      ],
+      { encoding: 'utf8' }
+    );
+    assert.equal(child.status, 0, child.stderr || child.stdout);
+  });
+
+  it('isolates browser Firebase Auth sessions via createScopedAuthClient in public/auth.js and public/admin/admin.js', async () => {
+    const defaultClient = createScopedAuthClient();
+    const adminClient = createScopedAuthClient({ appName: 'topcut-admin', persistence: 'session' });
+    const blankAppClient = createScopedAuthClient({ appName: '   ', persistence: 'invalid' });
+
+    assert.equal(defaultClient.appName, 'topcut-store');
+    assert.equal(defaultClient.persistence, 'local');
+    assert.equal(adminClient.appName, 'topcut-admin');
+    assert.equal(adminClient.persistence, 'session');
+    assert.equal(blankAppClient.appName, 'topcut-store');
+    assert.equal(blankAppClient.persistence, 'local');
+    assert.equal(defaultClient.getCurrentUser(), null);
+    assert.equal(await adminClient.getIdToken(), '');
+
+    const loaderSrc = `
+      export async function resolve(specifier, context, nextResolve) {
+        if (specifier.startsWith('https://www.gstatic.com/firebasejs/')) {
+          return { url: 'mock:' + specifier, shortCircuit: true };
+        }
+        return nextResolve(specifier, context);
+      }
+      export async function load(url, context, nextLoad) {
+        if (url.endsWith('/firebase-app.js')) {
+          return {
+            format: 'module',
+            shortCircuit: true,
+            source: \`
+              const apps = [];
+              export const getApps = () => apps;
+              export const initializeApp = (cfg, name) => {
+                if (apps.some((a) => a.name === name)) throw new Error('app/duplicate-app');
+                const app = { name, cfg };
+                apps.push(app);
+                globalThis.__calls.push(['initializeApp', name]);
+                return app;
+              };
+            \`,
+          };
+        }
+        if (url.endsWith('/firebase-auth.js')) {
+          return {
+            format: 'module',
+            shortCircuit: true,
+            source: \`
+              export const browserLocalPersistence = { type: 'LOCAL' };
+              export const browserSessionPersistence = { type: 'SESSION' };
+              const listeners = new Map();
+              const auths = new Map();
+              export const getAuth = (app) => {
+                if (!auths.has(app.name)) auths.set(app.name, { appName: app.name, user: null });
+                return auths.get(app.name);
+              };
+              export const setPersistence = async (auth, p) => {
+                globalThis.__calls.push(['setPersistence', auth.appName, p.type]);
+                if (globalThis.__failPersistence) throw new Error('storage blocked');
+              };
+              export const onAuthStateChanged = (auth, cb) => {
+                listeners.set(auth.appName, cb);
+                queueMicrotask(() => cb(auth.user));
+                return () => listeners.delete(auth.appName);
+              };
+              export class GoogleAuthProvider {
+                setCustomParameters(p) { this.params = p; }
+              }
+              export const signInWithPopup = async (auth) => {
+                auth.user = { uid: 'u-1', getIdToken: async () => 'tok-' + auth.appName };
+                listeners.get(auth.appName)?.(auth.user);
+                return { user: auth.user };
+              };
+              export const signOut = async (auth) => {
+                auth.user = null;
+                listeners.get(auth.appName)?.(null);
+              };
+            \`,
+          };
+        }
+        return nextLoad(url, context);
+      }
+    `;
+    const runSrc = `
+      import assert from 'node:assert/strict';
+      globalThis.__calls = [];
+      globalThis.__failPersistence = false;
+      const authMod = await import('./public/auth.js');
+      const adminAuth = authMod.createScopedAuthClient({ appName: 'topcut-admin', persistence: 'session' });
+      const cfg = { apiKey: 'k', projectId: 'p' };
+      assert.deepEqual(await authMod.initFirebaseAuth(cfg), { enabled: true });
+      assert.deepEqual(await adminAuth.initFirebaseAuth(cfg), { enabled: true });
+      assert.deepEqual(globalThis.__calls, [
+        ['initializeApp', 'topcut-store'],
+        ['setPersistence', 'topcut-store', 'LOCAL'],
+        ['initializeApp', 'topcut-admin'],
+        ['setPersistence', 'topcut-admin', 'SESSION'],
+      ]);
+      await authMod.signInWithGoogle();
+      await adminAuth.signInWithGoogle({ promptSelectAccount: true });
+      await adminAuth.signOutUser();
+      assert.equal(adminAuth.getCurrentUser(), null);
+      assert.equal(await authMod.getIdToken(), 'tok-topcut-store');
+      globalThis.__failPersistence = true;
+      const adminReuse = authMod.createScopedAuthClient({ appName: 'topcut-admin', persistence: 'session' });
+      assert.deepEqual(await adminReuse.initFirebaseAuth(cfg), { enabled: true });
+    `;
+    const child = spawnSync(
+      process.execPath,
+      [
+        '--no-warnings',
+        '--experimental-loader',
+        'data:text/javascript,' + encodeURIComponent(loaderSrc),
+        '--input-type=module',
+        '-e',
+        runSrc,
+      ],
+      { encoding: 'utf8' }
+    );
+    assert.equal(child.status, 0, child.stderr || child.stdout);
+
+    const authSrc = fs.readFileSync('public/auth.js', 'utf8');
+    assert.ok(authSrc.includes('export function createScopedAuthClient('));
+    assert.ok(authSrc.includes('appMod.getApps().find((a) => a.name === resolvedAppName)'));
+    assert.ok(authSrc.includes('appMod.initializeApp(firebaseConfig, resolvedAppName)'));
+    assert.ok(authSrc.includes('authMod.setPersistence'));
+    assert.ok(authSrc.includes('authMod.browserLocalPersistence'));
+    assert.ok(authSrc.includes('authMod.browserSessionPersistence'));
+    assert.ok(authSrc.includes("createScopedAuthClient({ appName: 'topcut-store', persistence: 'local' })"));
+    for (const exportName of [
+      'onAuthUserChanged',
+      'getCurrentUser',
+      'getIdToken',
+      'initFirebaseAuth',
+      'signInWithGoogle',
+      'signInWithEmail',
+      'registerWithEmail',
+      'signOutUser',
+      'formatAuthError',
+    ]) {
+      assert.ok(
+        new RegExp(`export (?:async )?function ${exportName}\\(`).test(authSrc),
+        `public/auth.js must preserve export ${exportName}`
+      );
+    }
+
+    const adminSrc = fs.readFileSync('public/admin/admin.js', 'utf8');
+    assert.ok(adminSrc.includes("import { createScopedAuthClient, formatAuthError } from '/auth.js';"));
+    assert.ok(
+      adminSrc.includes("createScopedAuthClient({ appName: 'topcut-admin', persistence: 'session' })")
+    );
+    assert.equal(/^\s*(?:await\s+)?(?:signOutUser|signInWithGoogle|initFirebaseAuth|getIdToken|getCurrentUser|onAuthUserChanged)\(/m.test(adminSrc), false);
+  });
+});
