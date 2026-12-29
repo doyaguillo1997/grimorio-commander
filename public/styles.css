@@ -1541,7 +1541,7 @@ textarea.mac-input {
 
 .landing-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
 }
 
@@ -2233,3 +2233,319 @@ textarea.mac-input {
 :root[data-theme="necrons"] .chart-grid-line { stroke: rgba(232, 241, 238, 0.08); }
 :root[data-theme="necrons"] .chart-tick,
 :root[data-theme="necrons"] .chart-axis-title { fill: #8da69e; }
+
+/* ==========================================================================
+   Deep Warhammer 40K Faction Identities:
+   Shapes · Background Textures · Layout Shifts · Custom SVG Mouse Cursors
+   ========================================================================== */
+
+/* --- 1. Marines Espaciales: armored bevels, blueprint grid, cobalt reticle cursor --- */
+:root[data-theme="space-marines"] {
+  --radius-card: 6px;
+  --radius-ctrl: 4px;
+  --cursor-main: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M3 2l8 18 2.6-6.4L20 11 3 2z' fill='%231d4ed8' stroke='%23c59b27' stroke-width='1.5' stroke-linejoin='round'/%3E%3C/svg%3E") 3 2, auto;
+  --cursor-pointer: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 26 26'%3E%3Ccircle cx='13' cy='13' r='8' fill='none' stroke='%231d4ed8' stroke-width='2'/%3E%3Ccircle cx='13' cy='13' r='2.5' fill='%23c59b27'/%3E%3Cpath d='M13 2v4M13 20v4M2 13h4M20 13h4' stroke='%231d4ed8' stroke-width='2'/%3E%3C/svg%3E") 13 13, pointer;
+}
+
+:root[data-theme="space-marines"] body {
+  cursor: var(--cursor-main);
+  background-color: #edf2fa;
+  background-image:
+    linear-gradient(rgba(29, 78, 216, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(29, 78, 216, 0.045) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+:root[data-theme="space-marines"] button,
+:root[data-theme="space-marines"] a,
+:root[data-theme="space-marines"] select,
+:root[data-theme="space-marines"] .theme-card,
+:root[data-theme="space-marines"] .mac-switch-wrap {
+  cursor: var(--cursor-pointer);
+}
+
+:root[data-theme="space-marines"] .titlebar {
+  border-bottom: 2px solid #1d4ed8;
+  box-shadow: 0 2px 0 rgba(197, 155, 39, 0.45);
+}
+
+:root[data-theme="space-marines"] .surface-card,
+:root[data-theme="space-marines"] .summary-cell,
+:root[data-theme="space-marines"] .tier-panel {
+  border-top: 3px solid #1d4ed8;
+  border-radius: 6px;
+}
+
+:root[data-theme="space-marines"] .summary-accent {
+  border-top-color: #c59b27;
+}
+
+:root[data-theme="space-marines"] .segmented {
+  border-radius: 6px;
+  border: 1px solid rgba(29, 78, 216, 0.16);
+}
+
+:root[data-theme="space-marines"] .seg-btn,
+:root[data-theme="space-marines"] .chip,
+:root[data-theme="space-marines"] .badge {
+  border-radius: 4px;
+}
+
+:root[data-theme="space-marines"] .window-body {
+  gap: 16px;
+}
+
+/* --- 2. El Caos: angular clipped corners, right-hand sidebar, crosshatch ember bg, crimson shard cursor --- */
+:root[data-theme="chaos"] {
+  --radius-card: 2px;
+  --radius-ctrl: 2px;
+  --cursor-main: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M2 2l6 19 4-8 9-3L2 2z' fill='%23dc2626' stroke='%23f59e0b' stroke-width='1.4' stroke-linejoin='miter'/%3E%3C/svg%3E") 2 2, auto;
+  --cursor-pointer: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 26 26'%3E%3Cpath d='M13 2l2.6 7.4L23 12l-7.4 2.6L13 22l-2.6-7.4L3 12l7.4-2.6z' fill='%23dc2626' stroke='%23f59e0b' stroke-width='1.4'/%3E%3Ccircle cx='13' cy='12' r='2' fill='%23110e13'/%3E%3C/svg%3E") 13 12, pointer;
+}
+
+:root[data-theme="chaos"] body {
+  cursor: var(--cursor-main);
+  background-color: #100c12;
+  background-image:
+    radial-gradient(ellipse 65% 45% at 85% 0%, rgba(220, 38, 38, 0.16), transparent 65%),
+    radial-gradient(ellipse 50% 40% at 10% 100%, rgba(245, 158, 11, 0.08), transparent 65%),
+    repeating-linear-gradient(-45deg, rgba(239, 68, 68, 0.028) 0 1px, transparent 1px 18px);
+}
+
+:root[data-theme="chaos"] button,
+:root[data-theme="chaos"] a,
+:root[data-theme="chaos"] select,
+:root[data-theme="chaos"] .theme-card,
+:root[data-theme="chaos"] .mac-switch-wrap {
+  cursor: var(--cursor-pointer);
+}
+
+:root[data-theme="chaos"] .titlebar {
+  border-bottom: 2px solid #dc2626;
+  box-shadow: 0 4px 24px rgba(220, 38, 38, 0.14);
+}
+
+/* Asymmetric layout shift: sidebar flips to the right */
+@media (min-width: 961px) {
+  :root[data-theme="chaos"] .window-body {
+    grid-template-columns: minmax(0, 1fr) 292px;
+  }
+  :root[data-theme="chaos"] .sidebar {
+    order: 2;
+  }
+  :root[data-theme="chaos"] .content {
+    order: 1;
+  }
+}
+
+:root[data-theme="chaos"] .summary-cell,
+:root[data-theme="chaos"] .surface-card,
+:root[data-theme="chaos"] .inset-group,
+:root[data-theme="chaos"] .mac-btn-primary {
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+  border-radius: 0;
+}
+
+:root[data-theme="chaos"] .summary-cell {
+  border-left: 3px solid #dc2626;
+}
+
+:root[data-theme="chaos"] .summary-accent {
+  border-left-color: #f59e0b;
+}
+
+:root[data-theme="chaos"] .segmented,
+:root[data-theme="chaos"] .seg-btn,
+:root[data-theme="chaos"] .chip,
+:root[data-theme="chaos"] .badge,
+:root[data-theme="chaos"] .mac-input,
+:root[data-theme="chaos"] .mac-select {
+  border-radius: 2px;
+}
+
+/* --- 3. Orkos: chunky bolted borders, hard offset shadow, hazard stripes, chunky bolt cursor --- */
+:root[data-theme="orks"] {
+  --radius-card: 6px;
+  --radius-ctrl: 5px;
+  --cursor-main: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 26 26'%3E%3Cpath d='M3 2l16 8-7 3-2 9-7-20z' fill='%232f7d24' stroke='%2318230f' stroke-width='2' stroke-linejoin='round'/%3E%3Ccircle cx='9' cy='10' r='1.6' fill='%23facc15'/%3E%3C/svg%3E") 3 2, auto;
+  --cursor-pointer: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 26 26'%3E%3Cpolygon points='13,2 22,7 22,18 13,23 4,18 4,7' fill='%23ca8a04' stroke='%2318230f' stroke-width='2.2'/%3E%3Ccircle cx='13' cy='12.5' r='3.5' fill='%232f7d24' stroke='%2318230f' stroke-width='1.5'/%3E%3C/svg%3E") 13 12, pointer;
+}
+
+:root[data-theme="orks"] body {
+  cursor: var(--cursor-main);
+  background-color: #eceee6;
+  background-image:
+    radial-gradient(rgba(37, 90, 28, 0.14) 1.5px, transparent 1.5px);
+  background-size: 20px 20px;
+}
+
+:root[data-theme="orks"] button,
+:root[data-theme="orks"] a,
+:root[data-theme="orks"] select,
+:root[data-theme="orks"] .theme-card,
+:root[data-theme="orks"] .mac-switch-wrap {
+  cursor: var(--cursor-pointer);
+}
+
+:root[data-theme="orks"] .titlebar {
+  border-bottom: 3px solid #1f4d18;
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 18px,
+    rgba(202, 138, 4, 0.08) 18px 28px
+  );
+}
+
+:root[data-theme="orks"] .surface-card,
+:root[data-theme="orks"] .summary-cell,
+:root[data-theme="orks"] .inset-group,
+:root[data-theme="orks"] .tier-panel {
+  border: 2px solid #263d1e;
+  border-radius: 6px;
+  box-shadow: 4px 4px 0 rgba(31, 77, 24, 0.18);
+}
+
+:root[data-theme="orks"] .summary-accent {
+  border-color: #1f4d18;
+  box-shadow: 4px 4px 0 #ca8a04;
+}
+
+:root[data-theme="orks"] .mac-btn-primary {
+  border: 2px solid #18230f;
+  box-shadow: 2px 2px 0 #ca8a04;
+  font-weight: 700;
+}
+
+:root[data-theme="orks"] .mac-btn-secondary,
+:root[data-theme="orks"] .mac-input,
+:root[data-theme="orks"] .mac-select {
+  border: 2px solid rgba(38, 61, 30, 0.35);
+}
+
+/* --- 4. Necrones: ultra-sleek monolith lines, gauss grid, right compact cockpit, emerald chevron cursor --- */
+:root[data-theme="necrons"] {
+  --radius-card: 2px;
+  --radius-ctrl: 2px;
+  --cursor-main: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M3 2l6 19 3-8 8-3L3 2z' fill='%230c1110' stroke='%2310b981' stroke-width='1.8' stroke-linejoin='miter'/%3E%3C/svg%3E") 3 2, auto;
+  --cursor-pointer: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 26 26'%3E%3Cpolygon points='13,2 22,13 13,24 4,13' fill='none' stroke='%2310b981' stroke-width='2'/%3E%3Ccircle cx='13' cy='13' r='2.5' fill='%2334d399'/%3E%3C/svg%3E") 13 13, pointer;
+}
+
+:root[data-theme="necrons"] body {
+  cursor: var(--cursor-main);
+  background-color: #0b100f;
+  background-image:
+    linear-gradient(rgba(16, 185, 129, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(16, 185, 129, 0.06) 1px, transparent 1px),
+    radial-gradient(ellipse 60% 40% at 50% 0%, rgba(16, 185, 129, 0.14), transparent 70%);
+  background-size: 40px 40px, 40px 40px, 100% 100%;
+}
+
+:root[data-theme="necrons"] button,
+:root[data-theme="necrons"] a,
+:root[data-theme="necrons"] select,
+:root[data-theme="necrons"] .theme-card,
+:root[data-theme="necrons"] .mac-switch-wrap {
+  cursor: var(--cursor-pointer);
+}
+
+:root[data-theme="necrons"] .titlebar {
+  border-bottom: 1px solid rgba(16, 185, 129, 0.4);
+  box-shadow: 0 1px 22px rgba(16, 185, 129, 0.14);
+}
+
+:root[data-theme="necrons"] .kpi-value {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  letter-spacing: -0.04em;
+}
+
+:root[data-theme="necrons"] .surface-card,
+:root[data-theme="necrons"] .summary-cell,
+:root[data-theme="necrons"] .inset-group,
+:root[data-theme="necrons"] .tier-panel {
+  border: 1px solid rgba(16, 185, 129, 0.24);
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.06), 0 8px 28px rgba(0, 0, 0, 0.42);
+}
+
+:root[data-theme="necrons"] .summary-accent {
+  border-color: rgba(16, 185, 129, 0.62);
+  box-shadow: 0 0 18px rgba(16, 185, 129, 0.16);
+}
+
+:root[data-theme="necrons"] .segmented,
+:root[data-theme="necrons"] .seg-btn,
+:root[data-theme="necrons"] .chip,
+:root[data-theme="necrons"] .badge,
+:root[data-theme="necrons"] .mac-btn,
+:root[data-theme="necrons"] .mac-input,
+:root[data-theme="necrons"] .mac-select {
+  border-radius: 2px;
+}
+
+@media (min-width: 961px) {
+  :root[data-theme="necrons"] .window-body {
+    max-width: 1420px;
+    grid-template-columns: minmax(0, 1fr) 276px;
+  }
+  :root[data-theme="necrons"] .sidebar {
+    order: 2;
+  }
+  :root[data-theme="necrons"] .content {
+    order: 1;
+  }
+}
+
+/* --- 5. Eldar: flowing Aeldari curves, pill controls, wraithbone wave bg, violet spear cursor --- */
+:root[data-theme="eldar"] {
+  --radius-card: 26px;
+  --radius-ctrl: 999px;
+  --cursor-main: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M3 2Q8 14 10 21l2.5-7L20 10Q12 6 3 2z' fill='%235b46e5' stroke='%23d4a359' stroke-width='1.3' stroke-linejoin='round'/%3E%3C/svg%3E") 3 2, auto;
+  --cursor-pointer: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 26 26'%3E%3Cpath d='M13 2C16 9 19 11 22 13C19 15 16 17 13 24C10 17 7 15 4 13C7 11 10 9 13 2Z' fill='%235b46e5' stroke='%23d4a359' stroke-width='1.3'/%3E%3Ccircle cx='13' cy='13' r='2.2' fill='%23fffdf9'/%3E%3C/svg%3E") 13 13, pointer;
+}
+
+:root[data-theme="eldar"] body {
+  cursor: var(--cursor-main);
+  background-color: #f6f2ea;
+  background-image:
+    radial-gradient(ellipse 65% 55% at 15% 0%, rgba(91, 70, 229, 0.08), transparent 68%),
+    radial-gradient(ellipse 55% 45% at 90% 95%, rgba(180, 83, 9, 0.07), transparent 65%);
+}
+
+:root[data-theme="eldar"] button,
+:root[data-theme="eldar"] a,
+:root[data-theme="eldar"] select,
+:root[data-theme="eldar"] .theme-card,
+:root[data-theme="eldar"] .mac-switch-wrap {
+  cursor: var(--cursor-pointer);
+}
+
+:root[data-theme="eldar"] .surface-card,
+:root[data-theme="eldar"] .summary-cell,
+:root[data-theme="eldar"] .inset-group,
+:root[data-theme="eldar"] .tier-panel {
+  border-radius: 26px;
+  border-color: rgba(91, 70, 229, 0.14);
+  box-shadow: 0 10px 30px rgba(67, 56, 202, 0.055), 0 1px 2px rgba(180, 83, 9, 0.06);
+}
+
+:root[data-theme="eldar"] .mac-btn,
+:root[data-theme="eldar"] .mac-input,
+:root[data-theme="eldar"] .mac-select,
+:root[data-theme="eldar"] .segmented,
+:root[data-theme="eldar"] .seg-btn,
+:root[data-theme="eldar"] .chip {
+  border-radius: 999px;
+}
+
+:root[data-theme="eldar"] .window-body {
+  gap: 28px;
+  padding-top: 32px;
+}
+
+:root[data-theme="eldar"] .content {
+  gap: 24px;
+}
+
+:root[data-theme="eldar"] .surface-card {
+  padding: 24px 26px;
+}
