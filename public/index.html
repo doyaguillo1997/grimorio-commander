@@ -1501,6 +1501,29 @@
           <p class="auth-user-line">Sesión iniciada como <strong id="auth-user-label"></strong></p>
           <p class="field-hint">Tus torneos, plantillas y preferencias están sincronizados de forma privada en tu cuenta. Usa el selector de tono en la cabecera para alternar entre modo oscuro y claro.</p>
 
+          <div id="iam-workspace-wrap" class="iam-section hidden">
+            <label class="iam-label" for="iam-workspace-select">Cuenta activa</label>
+            <select id="iam-workspace-select" class="mac-select"></select>
+            <p id="iam-workspace-hint" class="field-hint hidden"></p>
+          </div>
+
+          <div class="iam-section">
+            <div class="iam-head">
+              <strong>Personas con acceso a tu cuenta propia (IAM)</strong>
+              <span class="field-hint">Solo cuentas de Google autorizadas por ti</span>
+            </div>
+            <form id="iam-add-form" class="iam-add-form">
+              <input id="iam-email-input" class="mac-input" type="email" required placeholder="colaborador@gmail.com" />
+              <select id="iam-role-select" class="mac-select" aria-label="Permisos">
+                <option value="viewer">Solo lectura</option>
+                <option value="editor">Editor</option>
+              </select>
+              <button type="submit" id="btn-iam-add" class="mac-btn mac-btn-primary mac-btn-sm">Añadir</button>
+            </form>
+            <p id="iam-status-msg" class="auth-error hidden" role="status"></p>
+            <ul id="iam-members-list" class="iam-members-list"></ul>
+          </div>
+
           <div class="dialog-foot">
             <button type="button" id="btn-auth-logout" class="mac-btn mac-btn-secondary">Cerrar sesión</button>
           </div>

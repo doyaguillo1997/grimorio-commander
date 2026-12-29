@@ -78,9 +78,12 @@ export async function initFirebaseAuth(firebaseConfig) {
   return initPromise;
 }
 
-export async function signInWithGoogle() {
+export async function signInWithGoogle({ promptSelectAccount = false } = {}) {
   if (!authInstance || !authMod) throw new Error('Autenticación no disponible');
   const provider = new authMod.GoogleAuthProvider();
+  if (promptSelectAccount && typeof provider.setCustomParameters === 'function') {
+    provider.setCustomParameters({ prompt: 'select_account' });
+  }
   const cred = await authMod.signInWithPopup(authInstance, provider);
   return cred.user;
 }

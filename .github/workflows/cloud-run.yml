@@ -49,6 +49,7 @@ jobs:
         env:
           FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
           FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
+          ADMIN_OWNER_EMAILS: ${{ secrets.ADMIN_OWNER_EMAILS }}
         run: |
           ENV_VARS="STORE_BACKEND=firestore,GOOGLE_CLOUD_PROJECT=${PROJECT_ID}"
           if [ -n "$FIREBASE_API_KEY" ]; then
@@ -57,12 +58,15 @@ jobs:
           if [ -n "$FIREBASE_APP_ID" ]; then
             ENV_VARS="${ENV_VARS},FIREBASE_APP_ID=${FIREBASE_APP_ID}"
           fi
+          if [ -n "$ADMIN_OWNER_EMAILS" ]; then
+            ENV_VARS="${ENV_VARS},ADMIN_OWNER_EMAILS=${ADMIN_OWNER_EMAILS}"
+          fi
           gcloud run deploy "${SERVICE}" \
             --source . \
             --project="${PROJECT_ID}" \
             --region="${REGION}" \
             --allow-unauthenticated \
-            --set-env-vars="${ENV_VARS}" \
+            --update-env-vars="${ENV_VARS}" \
             --min-instances=0 \
             --max-instances=3 \
             --quiet

@@ -6,6 +6,7 @@ RUN npm ci --omit=dev
 
 COPY --chown=node:node server.mjs ./
 COPY --chown=node:node db ./db
+COPY --chown=node:node lib ./lib
 COPY --chown=node:node public ./public
 
 ENV NODE_ENV=production

@@ -1,9 +1,23 @@
 import { initializeApp, applicationDefault, getApps } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
+import {
+  ADMIN_ROLES,
+  ACCOUNT_STATUSES,
+  PLAN_TIERS,
+  WORKSPACE_ROLES,
+  emailToDocId,
+  normalizeEmail,
+  isValidEmail,
+  sanitizeExternalUrl,
+} from '../lib/admin-metrics.mjs';
 
 const DEFAULT_COLLECTION = 'tournaments';
 const USERS_COLLECTION = 'users';
+const MEMBERS_COLLECTION = 'members';
+const ADMIN_USERS_COLLECTION = 'adminUsers';
+const ADMIN_AUDIT_COLLECTION = 'adminAuditLogs';
+const ADMIN_SERVICES_COLLECTION = 'adminServices';
 
 function ensureFirebaseApp(projectId) {
   const existing = getApps();
@@ -225,17 +239,23 @@ export function createFirestoreStore({ projectId } = {}) {
     return items;
   }
 
-  async function insertTournament(doc, { uid } = {}) {
+  async function insertTournament(doc, { uid, ownerMeta } = {}) {
     if (!isConnected()) throw new Error('Firestore no disponible');
     if (!uid || typeof uid !== 'string') throw new Error('uid requerido');
+    const now = new Date().toISOString();
     const payload = {
       ...doc,
-      createdAt: new Date().toISOString(),
+      createdAt: now,
     };
     delete payload._id;
     delete payload.id;
     delete payload.uid;
     payload.uid = String(uid);
+
+    const userPatch = { updatedAt: now };
+    if (ownerMeta?.email) userPatch.email = normalizeEmail(ownerMeta.email).slice(0, 160);
+    if (ownerMeta?.displayName) userPatch.displayName = String(ownerMeta.displayName).trim().slice(0, 100);
+    await getUserDocRef(uid).set(userPatch, { merge: true });
 
     const ref = await getUserTournamentsRef(uid).add(payload);
     return normalizeDoc(ref.id, payload);
@@ -258,6 +278,465 @@ export function createFirestoreStore({ projectId } = {}) {
     return computeSummary(items);
   }
 
+  function getUserMembersRef(uid) {
+    return getUserDocRef(uid).collection(MEMBERS_COLLECTION);
+  }
+
+  async function listAccountMembers(ownerUid) {
+    if (!isConnected()) throw new Error('Firestore no disponible');
+    const snap = await getUserMembersRef(ownerUid).get();
+    return snap.docs
+      .map((doc) => normalizeDoc(doc.id, doc.data()))
+      .sort((a, b) => String(a.email || '').localeCompare(String(b.email || '')));
+  }
+
+  async function getMemberAccess(ownerUid, email) {
+    if (!isConnected()) throw new Error('Firestore no disponible');
+    const norm = normalizeEmail(email);
+    if (!ownerUid || !isValidEmail(norm)) return null;
+    const docId = emailToDocId(norm);
+    const snap = await getUserMembersRef(ownerUid).doc(docId).get();
+    if (!snap.exists) return null;
+    const data = snap.data() || {};
+    if (data.status && data.status !== 'active') return null;
+    return normalizeDoc(snap.id, data);
+  }
+
+  async function getUserAdminStatus(uid) {
+    if (!isConnected() || !uid) return 'active';
+    const snap = await getUserDocRef(uid).get();
+    if (!snap.exists) return 'active';
+    const status = String(snap.data()?.adminMeta?.status || 'active');
+    return ACCOUNT_STATUSES.includes(status) ? status : 'active';
+  }
+
+  async function hasAnySharedWorkspaceMembership(email) {
+    const norm = normalizeEmail(email);
+    if (!isValidEmail(norm)) return { exists: false };
+    try {
+      const sharedSnap = await db
+        .collectionGroup(MEMBERS_COLLECTION)
+        .where('email', '==', norm)
+        .limit(1)
+        .get();
+      return { exists: !sharedSnap.empty };
+    } catch {
+      // Fallback when collectionGroup single-field index is not yet deployed.
+      try {
+        const usersSnap = await db.collection(USERS_COLLECTION).limit(201).get();
+        if (usersSnap.size > 200) {
+          return { exists: false, error: 'membership_scan_incomplete' };
+        }
+        const docId = emailToDocId(norm);
+        const snaps = await Promise.all(
+          usersSnap.docs.map((userDoc) => userDoc.ref.collection(MEMBERS_COLLECTION).doc(docId).get())
+        );
+        return { exists: snaps.some((s) => s.exists) };
+      } catch (err) {
+        return { exists: false, error: err?.code || err?.message || 'membership_check_failed' };
+      }
+    }
+  }
+
+  async function deleteOrphanAuthUserIfNoAppData(uid, { email } = {}) {
+    if (!isConnected() || !uid) return { deleted: false, reason: 'unavailable' };
+    if (!auth || typeof auth.deleteUser !== 'function') return { deleted: false, reason: 'auth_unavailable' };
+    const targetUid = String(uid).trim();
+    if (!targetUid) return { deleted: false, reason: 'invalid_uid' };
+    try {
+      const [userSnap, tournamentsSnap, membersSnap] = await Promise.all([
+        getUserDocRef(targetUid).get(),
+        getUserTournamentsRef(targetUid).limit(1).get(),
+        getUserMembersRef(targetUid).limit(1).get(),
+      ]);
+      if (userSnap.exists || !tournamentsSnap.empty || !membersSnap.empty) {
+        return { deleted: false, reason: 'has_app_data' };
+      }
+      if (email) {
+        const membership = await hasAnySharedWorkspaceMembership(email);
+        if (membership.error) {
+          return { deleted: false, reason: membership.error };
+        }
+        if (membership.exists) {
+          return { deleted: false, reason: 'has_shared_workspace_access' };
+        }
+      }
+      if (typeof auth.getUser === 'function') {
+        const userRecord = await auth.getUser(targetUid);
+        const createdMs = Date.parse(userRecord?.metadata?.creationTime || '');
+        const lastSignInMs = Date.parse(userRecord?.metadata?.lastSignInTime || '');
+        if (
+          Number.isFinite(createdMs) &&
+          Number.isFinite(lastSignInMs) &&
+          Math.abs(lastSignInMs - createdMs) > 60_000
+        ) {
+          return { deleted: false, reason: 'existing_auth_account' };
+        }
+      }
+      await auth.deleteUser(targetUid);
+      return { deleted: true };
+    } catch (error) {
+      return { deleted: false, reason: error?.code || error?.message || 'delete_failed' };
+    }
+  }
+
+  async function addAccountMember(ownerUid, { email, role = 'viewer', displayName = '', invitedBy = '', ownerMeta } = {}) {
+    if (!isConnected()) throw new Error('Firestore no disponible');
+    const norm = normalizeEmail(email);
+    if (!isValidEmail(norm)) throw new Error('Email de Google inválido');
+    const requestedRole = role === undefined || role === null || role === '' ? 'viewer' : String(role);
+    if (!WORKSPACE_ROLES.includes(requestedRole)) throw new Error('Rol inválido');
+    const docId = emailToDocId(norm);
+    const now = new Date().toISOString();
+
+    const ownerPatch = { updatedAt: now };
+    if (ownerMeta?.email) ownerPatch.email = normalizeEmail(ownerMeta.email).slice(0, 160);
+    if (ownerMeta?.displayName) ownerPatch.displayName = String(ownerMeta.displayName).trim().slice(0, 100);
+    await getUserDocRef(ownerUid).set(ownerPatch, { merge: true });
+
+    const record = {
+      ownerUid: String(ownerUid),
+      email: norm,
+      displayName: String(displayName || '').trim().slice(0, 100),
+      role: requestedRole,
+      status: 'active',
+      invitedBy: String(invitedBy || '').trim().slice(0, 160),
+      createdAt: now,
+      updatedAt: now,
+    };
+    await getUserMembersRef(ownerUid).doc(docId).set(record, { merge: true });
+    return normalizeDoc(docId, record);
+  }
+
+  async function updateAccountMemberRole(ownerUid, memberId, role) {
+    if (!isConnected()) throw new Error('Firestore no disponible');
+    if (!WORKSPACE_ROLES.includes(String(role))) throw new Error('Rol inválido');
+    const ref = getUserMembersRef(ownerUid).doc(String(memberId));
+    const snap = await ref.get();
+    if (!snap.exists) return null;
+    const patch = { role: String(role), updatedAt: new Date().toISOString() };
+    await ref.set(patch, { merge: true });
+    return normalizeDoc(snap.id, { ...snap.data(), ...patch });
+  }
+
+  async function removeAccountMember(ownerUid, memberId) {
+    if (!isConnected()) throw new Error('Firestore no disponible');
+    const ref = getUserMembersRef(ownerUid).doc(String(memberId));
+    const snap = await ref.get();
+    if (!snap.exists) return false;
+    await ref.delete();
+    return true;
+  }
+
+  async function listWorkspacesForEmail(email) {
+    if (!isConnected()) throw new Error('Firestore no disponible');
+    const norm = normalizeEmail(email);
+    if (!isValidEmail(norm)) return [];
+
+    const matches = [];
+    try {
+      const snap = await db
+        .collectionGroup(MEMBERS_COLLECTION)
+        .where('email', '==', norm)
+        .get();
+      for (const doc of snap.docs) {
+        const data = doc.data() || {};
+        if (data.status && data.status !== 'active') continue;
+        const ownerUid = data.ownerUid || doc.ref.parent.parent?.id || '';
+        if (!ownerUid) continue;
+        matches.push({ ownerUid, role: data.role || 'viewer', memberId: doc.id });
+      }
+    } catch {
+      // Fallback when collectionGroup single-field index is not yet deployed.
+      const usersSnap = await db.collection(USERS_COLLECTION).get();
+      const docId = emailToDocId(norm);
+      for (const userDoc of usersSnap.docs) {
+        const mSnap = await userDoc.ref.collection(MEMBERS_COLLECTION).doc(docId).get();
+        if (!mSnap.exists) continue;
+        const data = mSnap.data() || {};
+        if (data.status && data.status !== 'active') continue;
+        matches.push({ ownerUid: userDoc.id, role: data.role || 'viewer', memberId: mSnap.id });
+      }
+    }
+
+    const results = [];
+    for (const m of matches) {
+      const ownerSnap = await getUserDocRef(m.ownerUid).get();
+      const ownerData = ownerSnap.exists ? ownerSnap.data() || {} : {};
+      results.push({
+        ownerUid: m.ownerUid,
+        ownerEmail: ownerData.email || '',
+        ownerName: ownerData.displayName || ownerData.email || 'Cuenta compartida',
+        role: m.role,
+        memberId: m.memberId,
+      });
+    }
+    return results;
+  }
+
+  async function listAdminUsers() {
+    if (!isConnected()) throw new Error('Firestore no disponible');
+    const snap = await db.collection(ADMIN_USERS_COLLECTION).get();
+    return snap.docs
+      .map((doc) => normalizeDoc(doc.id, doc.data()))
+      .sort((a, b) => String(a.email || '').localeCompare(String(b.email || '')));
+  }
+
+  async function getAdminUserByEmail(email) {
+    if (!isConnected()) throw new Error('Firestore no disponible');
+    const norm = normalizeEmail(email);
+    if (!isValidEmail(norm)) return null;
+    const snap = await db.collection(ADMIN_USERS_COLLECTION).doc(emailToDocId(norm)).get();
+    if (!snap.exists) return null;
+    const data = snap.data() || {};
+    if (data.active === false) return null;
+    return normalizeDoc(snap.id, data);
+  }
+
+  async function upsertAdminUser({ email, role = 'viewer', displayName = '', addedBy = '' } = {}) {
+    if (!isConnected()) throw new Error('Firestore no disponible');
+    const norm = normalizeEmail(email);
+    if (!isValidEmail(norm)) throw new Error('Email de Google inválido');
+    const requestedRole = role === undefined || role === null || role === '' ? 'viewer' : String(role);
+    if (!ADMIN_ROLES.includes(requestedRole)) throw new Error('Rol de administrador inválido');
+    const docId = emailToDocId(norm);
+    const ref = db.collection(ADMIN_USERS_COLLECTION).doc(docId);
+    const existing = await ref.get();
+    const now = new Date().toISOString();
+    const record = {
+      email: norm,
+      role: requestedRole,
+      displayName: String(displayName || '').trim().slice(0, 100),
+      active: true,
+      addedBy: existing.exists ? existing.data()?.addedBy || addedBy : String(addedBy || '').slice(0, 160),
+      createdAt: existing.exists ? existing.data()?.createdAt || now : now,
+      updatedAt: now,
+    };
+    await ref.set(record, { merge: true });
+    return normalizeDoc(docId, record);
+  }
+
+  async function removeAdminUser(idOrEmail) {
+    if (!isConnected()) throw new Error('Firestore no disponible');
+    const raw = String(idOrEmail || '').trim();
+    if (!raw) return false;
+    const docId = raw.includes('@') ? emailToDocId(raw) : raw;
+    const ref = db.collection(ADMIN_USERS_COLLECTION).doc(docId);
+    const snap = await ref.get();
+    if (!snap.exists) return false;
+    await ref.delete();
+    return true;
+  }
+
+  async function appendAdminAuditLog(entry = {}) {
+    if (!isConnected()) return null;
+    try {
+      const payload = {
+        action: String(entry.action || 'unknown').slice(0, 64),
+        actorEmail: String(entry.actorEmail || '').slice(0, 160),
+        actorRole: String(entry.actorRole || '').slice(0, 32),
+        target: String(entry.target || '').slice(0, 160),
+        details: entry.details && typeof entry.details === 'object' ? entry.details : {},
+        createdAt: new Date().toISOString(),
+      };
+      const ref = await db.collection(ADMIN_AUDIT_COLLECTION).add(payload);
+      return normalizeDoc(ref.id, payload);
+    } catch {
+      return null;
+    }
+  }
+
+  async function listAdminAuditLogs({ limit = 100 } = {}) {
+    if (!isConnected()) throw new Error('Firestore no disponible');
+    const safeLimit = Math.min(300, Math.max(1, Math.trunc(Number(limit) || 100)));
+    const snap = await db
+      .collection(ADMIN_AUDIT_COLLECTION)
+      .orderBy('createdAt', 'desc')
+      .limit(safeLimit)
+      .get();
+    return snap.docs.map((doc) => normalizeDoc(doc.id, doc.data()));
+  }
+
+  async function listAdminServices() {
+    if (!isConnected()) throw new Error('Firestore no disponible');
+    const snap = await db.collection(ADMIN_SERVICES_COLLECTION).get();
+    return snap.docs
+      .map((doc) => ({ ...normalizeDoc(doc.id, doc.data()), custom: true }))
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+  }
+
+  async function upsertAdminService(service = {}) {
+    if (!isConnected()) throw new Error('Firestore no disponible');
+    const name = String(service.name || '').trim().slice(0, 80);
+    if (!name) throw new Error('Nombre de servicio requerido');
+    const now = new Date().toISOString();
+
+    let monthlyCostUsd = null;
+    if (service.monthlyCostUsd !== null && service.monthlyCostUsd !== '' && service.monthlyCostUsd !== undefined) {
+      const parsed = Number(service.monthlyCostUsd);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        throw new Error('Coste mensual inválido (debe ser un número mayor o igual a 0)');
+      }
+      monthlyCostUsd = parsed;
+    }
+
+    const rawUrl = String(service.consoleUrl || '').trim();
+    const safeUrl = rawUrl ? sanitizeExternalUrl(rawUrl) : '';
+    if (rawUrl && !safeUrl) {
+      throw new Error('La URL de consola debe ser una URL HTTPS válida');
+    }
+
+    const rawCurrency =
+      service.currency === undefined || service.currency === null || String(service.currency).trim() === ''
+        ? 'USD'
+        : String(service.currency).trim().slice(0, 8).toUpperCase();
+    if (!['EUR', 'USD'].includes(rawCurrency)) {
+      throw new Error('Divisa inválida. Valores permitidos: EUR, USD');
+    }
+
+    const payload = {
+      name,
+      category: String(service.category || 'external-api').trim().slice(0, 40),
+      monthlyCostUsd,
+      currency: rawCurrency,
+      monthlyUsageLabel: String(service.monthlyUsageLabel || '').trim().slice(0, 120),
+      consoleUrl: safeUrl,
+      notes: String(service.notes || '').trim().slice(0, 240),
+      source: monthlyCostUsd !== null ? 'configured' : 'link-only',
+      updatedAt: now,
+      updatedBy: String(service.updatedBy || '').slice(0, 160),
+    };
+    const id = service.id ? String(service.id).replace(/[^a-zA-Z0-9_-]/g, '') : '';
+    if (id) {
+      await db.collection(ADMIN_SERVICES_COLLECTION).doc(id).set(payload, { merge: true });
+      return { id, ...payload, custom: true };
+    }
+    payload.createdAt = now;
+    const ref = await db.collection(ADMIN_SERVICES_COLLECTION).add(payload);
+    return { id: ref.id, ...payload, custom: true };
+  }
+
+  async function removeAdminService(id) {
+    if (!isConnected()) throw new Error('Firestore no disponible');
+    if (!id) return false;
+    const ref = db.collection(ADMIN_SERVICES_COLLECTION).doc(String(id));
+    const snap = await ref.get();
+    if (!snap.exists) return false;
+    await ref.delete();
+    return true;
+  }
+
+  async function listAllUsersDataForAdmin({ maxUsers = 500, maxTournamentsPerUser = 500 } = {}) {
+    if (!isConnected()) throw new Error('Firestore no disponible');
+    const usersSnap = await db.collection(USERS_COLLECTION).limit(maxUsers).get();
+    const users = [];
+    const tournamentsByUser = new Map();
+    const membersByUser = new Map();
+
+    // Include Firebase Auth accounts that may not yet have a Firestore users/{uid} doc.
+    const byUid = new Map();
+    for (const doc of usersSnap.docs) {
+      const data = doc.data() || {};
+      const entry = {
+        uid: doc.id,
+        displayName: data.displayName || '',
+        email: data.email || '',
+        updatedAt: data.updatedAt || null,
+        adminMeta: data.adminMeta || { planTier: null, status: 'active', adminNote: '' },
+      };
+      byUid.set(doc.id, entry);
+    }
+
+    if (auth && typeof auth.listUsers === 'function') {
+      try {
+        const listed = await auth.listUsers(maxUsers);
+        for (const u of listed.users || []) {
+          if (byUid.has(u.uid)) {
+            const existing = byUid.get(u.uid);
+            if (!existing.email && u.email) existing.email = u.email;
+            if (!existing.displayName && u.displayName) existing.displayName = u.displayName;
+            existing.disabled = Boolean(u.disabled);
+            existing.lastSignInTime = u.metadata?.lastSignInTime || null;
+            existing.creationTime = u.metadata?.creationTime || null;
+          } else {
+            byUid.set(u.uid, {
+              uid: u.uid,
+              displayName: u.displayName || '',
+              email: u.email || '',
+              disabled: Boolean(u.disabled),
+              lastSignInTime: u.metadata?.lastSignInTime || null,
+              creationTime: u.metadata?.creationTime || null,
+              updatedAt: u.metadata?.lastSignInTime || null,
+              adminMeta: { planTier: null, status: u.disabled ? 'suspended' : 'active', adminNote: '' },
+            });
+          }
+        }
+      } catch {
+        // Ignore if service account lacks Firebase Auth Viewer scope.
+      }
+    }
+
+    const entries = Array.from(byUid.values());
+    const BATCH_SIZE = 10;
+    for (let i = 0; i < entries.length; i += BATCH_SIZE) {
+      const batch = entries.slice(i, i + BATCH_SIZE);
+      await Promise.all(
+        batch.map(async (user) => {
+          users.push(user);
+          const [tSnap, mSnap] = await Promise.all([
+            getUserTournamentsRef(user.uid).limit(maxTournamentsPerUser).get(),
+            getUserMembersRef(user.uid).get(),
+          ]);
+          tournamentsByUser.set(
+            user.uid,
+            tSnap.docs.map((d) => normalizeDoc(d.id, d.data()))
+          );
+          membersByUser.set(
+            user.uid,
+            mSnap.docs.map((d) => normalizeDoc(d.id, d.data()))
+          );
+        })
+      );
+    }
+
+    return { users, tournamentsByUser, membersByUser };
+  }
+
+  async function updateUserAdminMeta(uid, patch = {}, updatedBy = '') {
+    if (!isConnected()) throw new Error('Firestore no disponible');
+    const targetUid = String(uid || '').trim();
+    if (!targetUid) throw new Error('uid requerido');
+    const ref = getUserDocRef(targetUid);
+    const snap = await ref.get();
+    const prev = snap.exists ? snap.data()?.adminMeta || {} : {};
+    const nextMeta = {
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      updatedBy: String(updatedBy || '').slice(0, 160),
+    };
+    if ('planTier' in patch) {
+      if (patch.planTier === null || patch.planTier === '') {
+        nextMeta.planTier = null;
+      } else if (PLAN_TIERS.includes(String(patch.planTier))) {
+        nextMeta.planTier = String(patch.planTier);
+      } else {
+        throw new Error(`Plan inválido. Valores permitidos: ${PLAN_TIERS.join(', ')}`);
+      }
+    }
+    if ('status' in patch) {
+      if (ACCOUNT_STATUSES.includes(String(patch.status))) {
+        nextMeta.status = String(patch.status);
+      } else {
+        throw new Error(`Estado inválido. Valores permitidos: ${ACCOUNT_STATUSES.join(', ')}`);
+      }
+    }
+    if ('adminNote' in patch) {
+      nextMeta.adminNote = String(patch.adminNote || '').trim().slice(0, 500);
+    }
+    await ref.set({ adminMeta: nextMeta }, { merge: true });
+    return nextMeta;
+  }
+
   async function closeMongo() {
     connected = false;
     db = null;
@@ -272,11 +751,30 @@ export function createFirestoreStore({ projectId } = {}) {
     getDbName,
     verifyIdToken,
     getUserProfile,
+    getUserAdminStatus,
+    deleteOrphanAuthUserIfNoAppData,
     upsertUserProfile,
     listTournaments,
     insertTournament,
     deleteTournament,
     aggregateMongoSummary,
+    listAccountMembers,
+    getMemberAccess,
+    addAccountMember,
+    updateAccountMemberRole,
+    removeAccountMember,
+    listWorkspacesForEmail,
+    listAdminUsers,
+    getAdminUserByEmail,
+    upsertAdminUser,
+    removeAdminUser,
+    appendAdminAuditLog,
+    listAdminAuditLogs,
+    listAdminServices,
+    upsertAdminService,
+    removeAdminService,
+    listAllUsersDataForAdmin,
+    updateUserAdminMeta,
     closeMongo,
   };
 }

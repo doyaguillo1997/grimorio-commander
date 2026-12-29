@@ -41,18 +41,25 @@ import {
 } from './charts.js';
 import {
   API_BASE,
+  addAccountMember,
   checkBackendHealth,
   clearLocalSessionCache,
   deleteHistoryItem,
   exportHistoryJson,
+  fetchAccountMembers,
   fetchInsightsData,
   fetchProfile,
   fetchPublicConfig,
+  fetchWorkspaces,
+  getActiveWorkspaceUid,
   isCloudAuthRequired,
   listHistory,
+  removeAccountMember,
   saveProfile,
   saveTournament,
+  setActiveWorkspaceUid,
   setAuthTokenProvider,
+  updateAccountMemberRole,
 } from './storage.js';
 import {
   formatAuthError,
@@ -4834,6 +4841,148 @@ const authEls = {
   toggleModeBtn: $('btn-auth-toggle-mode'),
 };
 
+const iamEls = {
+  workspaceWrap: $('iam-workspace-wrap'),
+  workspaceSelect: $('iam-workspace-select'),
+  workspaceHint: $('iam-workspace-hint'),
+  addForm: $('iam-add-form'),
+  emailInput: $('iam-email-input'),
+  roleSelect: $('iam-role-select'),
+  statusMsg: $('iam-status-msg'),
+  membersList: $('iam-members-list'),
+};
+
+function showIamStatus(msg = '', isError = true) {
+  if (!iamEls.statusMsg) return;
+  if (!msg) {
+    iamEls.statusMsg.textContent = '';
+    iamEls.statusMsg.classList.add('hidden');
+    return;
+  }
+  iamEls.statusMsg.textContent = msg;
+  iamEls.statusMsg.classList.toggle('iam-ok', !isError);
+  iamEls.statusMsg.classList.remove('hidden');
+}
+
+function renderIamMembers(members = []) {
+  if (!iamEls.membersList) return;
+  iamEls.membersList.textContent = '';
+  if (members.length === 0) {
+    const empty = document.createElement('li');
+    empty.className = 'iam-empty field-hint';
+    empty.textContent = 'Solo tú tienes acceso a tu cuenta.';
+    iamEls.membersList.appendChild(empty);
+    return;
+  }
+  for (const m of members) {
+    const li = document.createElement('li');
+    li.className = 'iam-member-row';
+
+    const info = document.createElement('div');
+    info.className = 'iam-member-info';
+    const emailEl = document.createElement('span');
+    emailEl.className = 'iam-member-email';
+    emailEl.textContent = m.email || '';
+    info.appendChild(emailEl);
+
+    const actions = document.createElement('div');
+    actions.className = 'iam-member-actions';
+
+    const sel = document.createElement('select');
+    sel.className = 'mac-select iam-role-mini';
+    sel.setAttribute('aria-label', `Permisos de ${m.email || 'colaborador'}`);
+    for (const [val, label] of [
+      ['viewer', 'Solo lectura'],
+      ['editor', 'Editor'],
+    ]) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = label;
+      if (m.role === val) opt.selected = true;
+      sel.appendChild(opt);
+    }
+    sel.addEventListener('change', async () => {
+      const res = await updateAccountMemberRole(m.id, sel.value);
+      if (!res.ok) {
+        showIamStatus(res.error || 'No se pudo cambiar el rol.', true);
+        await refreshIamPanel();
+      } else {
+        showIamStatus(`Permisos actualizados para ${m.email}.`, false);
+      }
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'mac-btn mac-btn-secondary mac-btn-sm';
+    delBtn.textContent = 'Revocar';
+    delBtn.addEventListener('click', async () => {
+      const res = await removeAccountMember(m.id);
+      if (!res.ok) {
+        showIamStatus(res.error || 'No se pudo revocar el acceso.', true);
+      } else {
+        showIamStatus(`Acceso revocado para ${m.email}.`, false);
+        await refreshIamPanel();
+      }
+    });
+
+    actions.appendChild(sel);
+    actions.appendChild(delBtn);
+    li.appendChild(info);
+    li.appendChild(actions);
+    iamEls.membersList.appendChild(li);
+  }
+}
+
+async function refreshIamPanel() {
+  const user = getCurrentUser();
+  if (!user) return;
+  showIamStatus('');
+
+  const [workspaces, membersRes] = await Promise.all([
+    fetchWorkspaces(),
+    fetchAccountMembers(),
+  ]);
+
+  if (iamEls.workspaceWrap && iamEls.workspaceSelect) {
+    iamEls.workspaceSelect.textContent = '';
+    const currentWsUid = getActiveWorkspaceUid();
+    if (currentWsUid && !workspaces.some((ws) => !ws.isOwn && ws.ownerUid === currentWsUid)) {
+      setActiveWorkspaceUid('');
+      cachedHistoryItems = [];
+      showIamStatus('Ya no tienes acceso a la cuenta compartida anterior; volviste a tu cuenta.', true);
+      refreshHistoryCount();
+      if (activeView === 'history') refreshHistoryView();
+      if (activeView === 'insights') refreshInsightsView();
+    }
+    const hasShared = workspaces.length > 1;
+    iamEls.workspaceWrap.classList.toggle('hidden', !hasShared);
+    const activeUid = getActiveWorkspaceUid() || user.uid;
+    let activeWs = null;
+    for (const ws of workspaces) {
+      const opt = document.createElement('option');
+      opt.value = ws.isOwn ? '' : ws.ownerUid;
+      const roleTag = ws.isOwn ? 'Propietario' : ws.role === 'editor' ? 'Editor' : 'Solo lectura';
+      opt.textContent = `${ws.isOwn ? 'Mi cuenta' : ws.ownerName || ws.ownerEmail} (${roleTag})`;
+      if ((ws.isOwn && !getActiveWorkspaceUid()) || ws.ownerUid === activeUid) {
+        opt.selected = true;
+        activeWs = ws;
+      }
+      iamEls.workspaceSelect.appendChild(opt);
+    }
+    if (iamEls.workspaceHint) {
+      if (activeWs && !activeWs.isOwn) {
+        iamEls.workspaceHint.textContent = `Operando en la cuenta compartida de ${activeWs.ownerEmail || activeWs.ownerName} como ${activeWs.role === 'editor' ? 'editor' : 'solo lectura'}.`;
+        iamEls.workspaceHint.classList.remove('hidden');
+      } else {
+        iamEls.workspaceHint.textContent = '';
+        iamEls.workspaceHint.classList.add('hidden');
+      }
+    }
+  }
+
+  renderIamMembers(membersRes.members || []);
+}
+
 let authRegisterMode = false;
 
 function showAuthError(msg = '') {
@@ -4855,6 +5004,7 @@ function openAuthDialog(registerMode = false) {
   showAuthError('');
   setAuthFormMode(Boolean(registerMode));
   updateAuthUI(getCurrentUser());
+  if (getCurrentUser()) refreshIamPanel();
   authEls.dialog?.showModal();
 }
 
@@ -4992,6 +5142,7 @@ async function setupCloudAuth() {
 
     if (prevUid && !nextUid) {
       // Signed out: wipe any cached user records from memory & local storage
+      setActiveWorkspaceUid('');
       clearLocalSessionCache();
       cachedHistoryItems = [];
       els.historyCount.textContent = '0';
@@ -5059,9 +5210,37 @@ async function setupCloudAuth() {
   });
 
   authEls.logoutBtn?.addEventListener('click', async () => {
+    setActiveWorkspaceUid('');
     await signOutUser();
     authEls.dialog?.close();
     showToast('Sesión cerrada.');
+  });
+
+  iamEls.workspaceSelect?.addEventListener('change', async () => {
+    const nextUid = iamEls.workspaceSelect.value || '';
+    setActiveWorkspaceUid(nextUid);
+    cachedHistoryItems = [];
+    await refreshIamPanel();
+    await refreshHistoryCount();
+    if (activeView === 'history') await refreshHistoryView();
+    if (activeView === 'insights') await refreshInsightsView();
+    showToast(nextUid ? 'Cambiado a cuenta compartida.' : 'Volviste a tu cuenta propia.');
+  });
+
+  iamEls.addForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    showIamStatus('');
+    const email = iamEls.emailInput?.value.trim() || '';
+    const role = iamEls.roleSelect?.value || 'viewer';
+    if (!email) return;
+    const res = await addAccountMember({ email, role });
+    if (!res.ok) {
+      showIamStatus(res.error || 'No se pudo añadir el acceso.', true);
+      return;
+    }
+    if (iamEls.emailInput) iamEls.emailInput.value = '';
+    showIamStatus(`Acceso concedido a ${email}.`, false);
+    await refreshIamPanel();
   });
 }
 

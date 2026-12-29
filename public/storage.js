@@ -13,9 +13,18 @@ export const HISTORY_KEY = 'mtg-tournament-history:v1';
 
 let authTokenProvider = null;
 let cloudAuthRequired = true;
+let activeWorkspaceUid = '';
 
 export function setAuthTokenProvider(fn) {
   authTokenProvider = typeof fn === 'function' ? fn : null;
+}
+
+export function setActiveWorkspaceUid(uid) {
+  activeWorkspaceUid = String(uid || '').trim();
+}
+
+export function getActiveWorkspaceUid() {
+  return activeWorkspaceUid;
 }
 
 export function isCloudAuthRequired() {
@@ -31,13 +40,19 @@ export function clearLocalSessionCache() {
 }
 
 async function getAuthHeaders() {
-  if (!authTokenProvider) return {};
-  try {
-    const token = await authTokenProvider();
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  } catch {
-    return {};
+  const headers = {};
+  if (authTokenProvider) {
+    try {
+      const token = await authTokenProvider();
+      if (token) headers.Authorization = `Bearer ${token}`;
+    } catch {
+      // ignore token error
+    }
   }
+  if (activeWorkspaceUid) {
+    headers['X-Workspace-Uid'] = activeWorkspaceUid;
+  }
+  return headers;
 }
 
 async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 4000) {
@@ -131,6 +146,79 @@ export async function saveProfile(patch = {}) {
   } catch {
     return null;
   }
+}
+
+export async function fetchWorkspaces() {
+  if (API_BASE === null) return [];
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(`${API_BASE}/api/account/workspaces`, {}, 3500);
+    return ok && Array.isArray(data?.workspaces) ? data.workspaces : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchAccountMembers() {
+  if (API_BASE === null) return { ok: false, members: [] };
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(`${API_BASE}/api/account/members`, {}, 3500);
+    return {
+      ok: Boolean(ok && data?.ok),
+      members: Array.isArray(data?.members) ? data.members : [],
+      error: data?.error || '',
+    };
+  } catch {
+    return { ok: false, members: [], error: 'Error de conexión' };
+  }
+}
+
+export async function addAccountMember({ email, role = 'viewer', displayName = '' }) {
+  if (API_BASE === null) return { ok: false, error: 'Servicio no disponible' };
+  const { ok, data } = await fetchJsonWithTimeout(
+    `${API_BASE}/api/account/members`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, role, displayName }),
+    },
+    4000
+  );
+  return {
+    ok: Boolean(ok && data?.ok),
+    member: data?.member || null,
+    error: data?.error || (ok ? '' : 'No se pudo añadir el acceso.'),
+  };
+}
+
+export async function updateAccountMemberRole(memberId, role) {
+  if (API_BASE === null) return { ok: false, error: 'Servicio no disponible' };
+  const { ok, data } = await fetchJsonWithTimeout(
+    `${API_BASE}/api/account/members/${encodeURIComponent(memberId)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role }),
+    },
+    4000
+  );
+  return {
+    ok: Boolean(ok && data?.ok),
+    member: data?.member || null,
+    error: data?.error || (ok ? '' : 'No se pudo actualizar el rol.'),
+  };
+}
+
+export async function removeAccountMember(memberId) {
+  if (API_BASE === null) return { ok: false, error: 'Servicio no disponible' };
+  const { ok, data } = await fetchJsonWithTimeout(
+    `${API_BASE}/api/account/members/${encodeURIComponent(memberId)}`,
+    { method: 'DELETE' },
+    4000
+  );
+  return {
+    ok: Boolean(ok && data?.ok),
+    error: data?.error || (ok ? '' : 'No se pudo revocar el acceso.'),
+  };
 }
 
 function readLocalHistory() {
@@ -330,18 +418,25 @@ export async function deleteHistoryItem(id) {
 
   if (API_BASE !== null && targetId && !targetId.startsWith('local-')) {
     try {
-      const { ok } = await fetchJsonWithTimeout(
+      const { ok, data } = await fetchJsonWithTimeout(
         `${API_BASE}/api/tournaments/${encodeURIComponent(targetId)}`,
         { method: 'DELETE' },
         4000
       );
       if (ok) return { ok: true, source: cloudAuthRequired ? 'firestore' : 'mongo' };
-      if (cloudAuthRequired) return { ok: false, source: 'none' };
+      if (cloudAuthRequired) {
+        return { ok: false, source: 'none', error: data?.error || 'No se pudo eliminar el torneo.' };
+      }
+      return { ok: false, source: 'none', error: data?.error || 'No se pudo eliminar el torneo.' };
     } catch {
-      if (cloudAuthRequired) return { ok: false, source: 'none' };
+      if (cloudAuthRequired) {
+        return { ok: false, source: 'none', error: 'Error de conexión al eliminar el torneo.' };
+      }
     }
   }
-  return cloudAuthRequired ? { ok: false, source: 'none' } : { ok: true, source: 'local' };
+  return cloudAuthRequired
+    ? { ok: false, source: 'none', error: 'Inicia sesión para eliminar torneos.' }
+    : { ok: true, source: 'local' };
 }
 
 export function exportHistoryJson(items = []) {

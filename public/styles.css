@@ -1615,3 +1615,51 @@ textarea.mac-input { height: auto; padding: 8px 10px; resize: vertical; }
   .selected-preview { grid-template-columns: 1fr; }
   .toast { left: 12px; right: 12px; bottom: 12px; text-align: center; }
 }
+
+/* Account IAM Panel inside Account Dialog */
+.auth-dialog { max-width: 560px; width: min(94vw, 560px); }
+.iam-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.iam-head { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.iam-label { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.iam-add-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 130px auto;
+  gap: 8px;
+  align-items: center;
+}
+.iam-members-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+.iam-member-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.iam-member-info { min-width: 0; }
+.iam-member-email { font-size: 12.5px; word-break: break-all; }
+.iam-member-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.iam-role-mini { padding: 4px 24px 4px 8px; font-size: 12px; }
+.iam-ok { color: var(--positive) !important; background: var(--positive-soft) !important; border-color: rgba(52, 211, 153, 0.3) !important; }
+@media (max-width: 640px) {
+  .iam-add-form { grid-template-columns: 1fr; }
+  .iam-member-row { flex-direction: column; align-items: stretch; }
+}

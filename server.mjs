@@ -6,6 +6,21 @@ import { createMongoStore } from './db/mongo.mjs';
 import * as calc from './public/calc.mjs';
 import { SALT_SCORES_SNAPSHOT } from './public/salt-scores.mjs';
 import {
+  ACCOUNT_STATUSES,
+  ADMIN_ROLES,
+  PLAN_TIERS,
+  WORKSPACE_ROLES,
+  aggregateServiceCosts,
+  computeGlobalAdminStats,
+  computeUserConsumption,
+  extractTournamentStats,
+  getPermissionsForRole,
+  hasPermission,
+  isValidEmail,
+  normalizeEmail,
+  parseOwnerEmailsFromEnv,
+} from './lib/admin-metrics.mjs';
+import {
   META_STAPLES_SNAPSHOT,
   MTGTOP8_FORMATS,
   extractMtgTop8MetaId,
@@ -238,8 +253,8 @@ function getAllowedOrigins({ useFirestore }) {
 function buildCorsHeaders(req, allowedOrigins) {
   const origin = String(req.headers.origin || '').trim();
   const headers = {
-    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Accept, Authorization',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Accept, Authorization, X-Workspace-Uid',
   };
   if (!origin) return headers;
 
@@ -460,13 +475,19 @@ function fallbackNormalizeTournament(body = {}) {
 }
 
 function serveStatic(req, reqPath, res) {
-  const rawPath = reqPath === '/' ? '/index.html' : reqPath;
+  let rawPath = reqPath;
+  if (rawPath === '/') rawPath = '/index.html';
+  else if (rawPath === '/admin' || rawPath === '/admin/') rawPath = '/admin/index.html';
+  const isAdminPath = rawPath === '/admin/index.html' || rawPath.startsWith('/admin/');
+  const extraHeaders = isAdminPath ? { 'X-Robots-Tag': 'noindex, nofollow' } : {};
+
   const normalized = path.posix.normalize(rawPath);
   const segments = normalized.split('/').filter(Boolean);
   if (segments.some((seg) => seg.startsWith('.') || seg === '..')) {
     res.writeHead(403, {
       'Content-Type': 'text/plain; charset=utf-8',
       ...buildSecurityHeaders(req),
+      ...extraHeaders,
     });
     res.end('Forbidden');
     return;
@@ -477,6 +498,7 @@ function serveStatic(req, reqPath, res) {
     res.writeHead(403, {
       'Content-Type': 'text/plain; charset=utf-8',
       ...buildSecurityHeaders(req),
+      ...extraHeaders,
     });
     res.end('Forbidden');
     return;
@@ -487,6 +509,7 @@ function serveStatic(req, reqPath, res) {
       res.writeHead(404, {
         'Content-Type': 'text/plain; charset=utf-8',
         ...buildSecurityHeaders(req),
+        ...extraHeaders,
       });
       res.end('Not found');
       return;
@@ -495,6 +518,7 @@ function serveStatic(req, reqPath, res) {
     res.writeHead(200, {
       'Content-Type': MIME[ext] || 'application/octet-stream',
       ...buildSecurityHeaders(req),
+      ...extraHeaders,
     });
     fs.createReadStream(filePath).pipe(res);
   });
@@ -509,6 +533,9 @@ export async function createAppServer({
   rateLimitMax = Number(process.env.RATE_LIMIT_MAX) || 120,
   rateLimitWindowMs = 60_000,
   connectOnCreate = true,
+  env = process.env,
+  adminFetchImpl,
+  adminTokenProvider,
 } = {}) {
   const useFirestore = customStore
     ? customStore.backend === 'firestore' || Boolean(customAuthRequired)
@@ -520,7 +547,7 @@ export async function createAppServer({
   } else if (useFirestore) {
     const { createFirestoreStore } = await import('./db/firestore.mjs');
     store = createFirestoreStore({
-      projectId: process.env.GOOGLE_CLOUD_PROJECT || process.env.FIREBASE_PROJECT_ID,
+      projectId: env.GOOGLE_CLOUD_PROJECT || env.FIREBASE_PROJECT_ID,
     });
   } else {
     store = createMongoStore({ uri: mongoUri, dbName });
@@ -530,33 +557,241 @@ export async function createAppServer({
     typeof customAuthRequired === 'boolean' ? customAuthRequired : useFirestore;
   const allowedOrigins = getAllowedOrigins({ useFirestore });
   const checkRateLimit = createRateLimiter({ max: rateLimitMax, windowMs: rateLimitWindowMs });
+  const ownerEmails = new Set(parseOwnerEmailsFromEnv(env));
+  const adminNoIndexHeaders = { 'X-Robots-Tag': 'noindex, nofollow' };
 
   if (connectOnCreate && typeof store.connectMongo === 'function') {
     await store.connectMongo();
   }
 
-  async function requireUser(req, res, corsHeaders) {
-    if (!authRequired) return { uid: 'local' };
+  async function requireUser(req, res, corsHeaders, { extraHeaders = {} } = {}) {
+    if (!authRequired) return { uid: 'local', email: '', emailVerified: false, displayName: 'Local' };
     const token = extractBearerToken(req);
     if (!token) {
-      sendJson(req, res, 401, { ok: false, error: 'Inicia sesión para continuar' }, { corsHeaders });
+      sendJson(req, res, 401, { ok: false, error: 'Inicia sesión para continuar' }, { corsHeaders, extraHeaders });
       return null;
     }
     try {
       const decoded = await store.verifyIdToken(token);
       if (!decoded || !decoded.uid) {
-        sendJson(req, res, 401, { ok: false, error: 'Sesión inválida o caducada' }, { corsHeaders });
+        sendJson(req, res, 401, { ok: false, error: 'Sesión inválida o caducada' }, { corsHeaders, extraHeaders });
         return null;
       }
       return {
         uid: String(decoded.uid),
-        email: decoded.email || '',
+        email: normalizeEmail(decoded.email || ''),
+        emailVerified: decoded.email_verified === true,
         displayName: decoded.name || '',
+        signInProvider: String(decoded.firebase?.sign_in_provider || ''),
       };
     } catch {
-      sendJson(req, res, 401, { ok: false, error: 'Sesión inválida o caducada' }, { corsHeaders });
+      sendJson(req, res, 401, { ok: false, error: 'Sesión inválida o caducada' }, { corsHeaders, extraHeaders });
       return null;
     }
+  }
+
+  async function ensureAccountNotSuspended(req, res, targetUid, corsHeaders) {
+    if (!authRequired || typeof store.getUserAdminStatus !== 'function') return true;
+    const status = await store.getUserAdminStatus(targetUid);
+    if (status === 'suspended') {
+      sendJson(
+        req,
+        res,
+        403,
+        { ok: false, error: 'Esta cuenta está suspendida temporalmente.' },
+        { corsHeaders }
+      );
+      return false;
+    }
+    return true;
+  }
+
+  async function resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess = 'read' } = {}) {
+    const requested = String(req.headers['x-workspace-uid'] || '').trim();
+    if (!requested || requested === user.uid) {
+      return { workspaceUid: user.uid, role: 'owner', isShared: false };
+    }
+    if (!authRequired || typeof store.getMemberAccess !== 'function') {
+      sendJson(req, res, 403, { ok: false, error: 'Acceso a espacio compartido no disponible' }, { corsHeaders });
+      return null;
+    }
+    if (!user.email || !user.emailVerified) {
+      sendJson(
+        req,
+        res,
+        403,
+        { ok: false, error: 'Verifica tu correo de Google para acceder a cuentas compartidas' },
+        { corsHeaders }
+      );
+      return null;
+    }
+    const membership = await store.getMemberAccess(requested, user.email);
+    if (!membership) {
+      sendJson(req, res, 403, { ok: false, error: 'No tienes acceso a esta cuenta' }, { corsHeaders });
+      return null;
+    }
+    const role = WORKSPACE_ROLES.includes(String(membership.role)) ? String(membership.role) : 'viewer';
+    if (requiredAccess === 'write' && role !== 'editor') {
+      sendJson(
+        req,
+        res,
+        403,
+        { ok: false, error: 'Tu acceso en esta cuenta es de solo lectura' },
+        { corsHeaders }
+      );
+      return null;
+    }
+    return { workspaceUid: requested, role, isShared: true };
+  }
+
+  async function resolveAdminIdentity(user) {
+    if (!user || !user.email || !user.emailVerified) return null;
+    if (ownerEmails.has(user.email)) {
+      return {
+        uid: user.uid,
+        email: user.email,
+        displayName: user.displayName || user.email,
+        role: 'owner',
+        source: 'env',
+        protected: true,
+        permissions: getPermissionsForRole('owner'),
+      };
+    }
+    if (typeof store.getAdminUserByEmail === 'function') {
+      const record = await store.getAdminUserByEmail(user.email);
+      if (record && record.active !== false) {
+        const role = ADMIN_ROLES.includes(String(record.role)) ? String(record.role) : 'viewer';
+        return {
+          uid: user.uid,
+          email: user.email,
+          displayName: record.displayName || user.displayName || user.email,
+          role,
+          source: 'firestore',
+          protected: false,
+          permissions: getPermissionsForRole(role),
+        };
+      }
+    }
+    return null;
+  }
+
+  async function auditLog(action, admin, target = '', details = {}) {
+    if (typeof store.appendAdminAuditLog !== 'function') return;
+    await store.appendAdminAuditLog({
+      action,
+      actorEmail: admin?.email || '',
+      actorRole: admin?.role || '',
+      target,
+      details,
+    });
+  }
+
+  async function requireAdmin(req, res, corsHeaders, permission = null) {
+    const user = await requireUser(req, res, corsHeaders, { extraHeaders: adminNoIndexHeaders });
+    if (!user) return null;
+    if (user.signInProvider && user.signInProvider !== 'google.com') {
+      await auditLog('admin.login_denied', { email: user.email || user.uid, role: 'non-google' }, '/admin', {
+        reason: 'non_google_provider',
+        provider: user.signInProvider,
+      });
+      sendJson(
+        req,
+        res,
+        403,
+        { ok: false, code: 'non_google_provider', error: 'El portal de administración requiere iniciar sesión con una cuenta de Google.' },
+        { corsHeaders, extraHeaders: adminNoIndexHeaders }
+      );
+      return null;
+    }
+    if (!user.email || !user.emailVerified) {
+      await auditLog('admin.login_denied', { email: user.email || user.uid, role: 'unverified' }, '/admin', {
+        reason: 'email_not_verified',
+      });
+      sendJson(
+        req,
+        res,
+        403,
+        { ok: false, code: 'email_not_verified', error: 'Se requiere una cuenta de Google con correo verificado para acceder a /admin.' },
+        { corsHeaders, extraHeaders: adminNoIndexHeaders }
+      );
+      return null;
+    }
+    const admin = await resolveAdminIdentity(user);
+    if (!admin) {
+      let cleanup = null;
+      let deletedOrphanAuthUser = false;
+      if (typeof store.deleteOrphanAuthUserIfNoAppData === 'function') {
+        cleanup = await store.deleteOrphanAuthUserIfNoAppData(user.uid, { email: user.email }).catch((err) => ({
+          deleted: false,
+          reason: err?.code || err?.message || 'delete_failed',
+        }));
+        deletedOrphanAuthUser = Boolean(cleanup?.deleted);
+      }
+      const skipAuditReasons = new Set([
+        'has_app_data',
+        'has_shared_workspace_access',
+        'existing_auth_account',
+      ]);
+      await auditLog('admin.login_denied', { email: user.email, role: 'none' }, '/admin', {
+        reason: 'not_in_allowlist',
+        ...(deletedOrphanAuthUser ? { deletedOrphanAuthUser: true } : {}),
+        ...(cleanup && !cleanup.deleted && cleanup.reason && !skipAuditReasons.has(cleanup.reason)
+          ? { orphanCleanupReason: String(cleanup.reason).slice(0, 120) }
+          : {}),
+      });
+      sendJson(
+        req,
+        res,
+        403,
+        { ok: false, code: 'not_in_allowlist', error: 'No tienes permisos de administrador. El acceso es solo por invitación.' },
+        { corsHeaders, extraHeaders: adminNoIndexHeaders }
+      );
+      return null;
+    }
+    if (permission && !hasPermission(admin.role, permission)) {
+      sendJson(
+        req,
+        res,
+        403,
+        { ok: false, error: 'Tu rol de administrador no tiene permiso para esta acción.' },
+        { corsHeaders, extraHeaders: adminNoIndexHeaders }
+      );
+      return null;
+    }
+    return admin;
+  }
+
+  async function readCombinedAdminList() {
+    const list = [];
+    const seen = new Set();
+    for (const email of ownerEmails) {
+      seen.add(email);
+      list.push({
+        id: `env:${email}`,
+        email,
+        displayName: 'Propietario (Entorno)',
+        role: 'owner',
+        source: 'env',
+        protected: true,
+        active: true,
+      });
+    }
+    if (typeof store.listAdminUsers === 'function') {
+      const dbAdmins = await store.listAdminUsers();
+      for (const rec of dbAdmins) {
+        const email = normalizeEmail(rec.email);
+        if (!email || seen.has(email)) continue;
+        seen.add(email);
+        list.push({
+          ...rec,
+          email,
+          source: 'firestore',
+          protected: false,
+          active: rec.active !== false,
+        });
+      }
+    }
+    return list;
   }
 
   const server = http.createServer(async (req, res) => {
@@ -711,6 +946,641 @@ export async function createAppServer({
 
         const unavailableMsg = useFirestore ? 'Firestore no disponible' : 'MongoDB no disponible';
 
+        if (req.method === 'GET' && pathname === '/api/account/workspaces') {
+          if (!store.isConnected()) {
+            sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
+            return;
+          }
+          const user = await requireUser(req, res, corsHeaders);
+          if (!user) return;
+          const own = {
+            ownerUid: user.uid,
+            ownerEmail: user.email || '',
+            ownerName: user.displayName || user.email || 'Mi cuenta',
+            role: 'owner',
+            isOwn: true,
+          };
+          const shared =
+            user.email && user.emailVerified && typeof store.listWorkspacesForEmail === 'function'
+              ? await store.listWorkspacesForEmail(user.email)
+              : [];
+          const workspaces = [
+            own,
+            ...shared
+              .filter((w) => w.ownerUid && w.ownerUid !== user.uid)
+              .map((w) => ({ ...w, isOwn: false })),
+          ];
+          sendJson(req, res, 200, { ok: true, workspaces }, { corsHeaders });
+          return;
+        }
+
+        if (pathname === '/api/account/members') {
+          if (!store.isConnected()) {
+            sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
+            return;
+          }
+          if (typeof store.listAccountMembers !== 'function') {
+            sendJson(req, res, 404, { ok: false, error: 'IAM solo disponible con Firestore' }, { corsHeaders });
+            return;
+          }
+          const user = await requireUser(req, res, corsHeaders);
+          if (!user) return;
+          if (req.method === 'GET') {
+            const members = await store.listAccountMembers(user.uid);
+            sendJson(req, res, 200, { ok: true, members }, { corsHeaders });
+            return;
+          }
+          if (req.method === 'POST') {
+            if (!isJsonContentType(req)) {
+              sendJson(req, res, 415, { ok: false, error: 'Content-Type debe ser application/json' }, { corsHeaders });
+              return;
+            }
+            let body;
+            try {
+              body = await readJsonBody(req);
+            } catch (err) {
+              sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, {
+                corsHeaders,
+                extraHeaders: err.statusCode === 413 ? { Connection: 'close' } : {},
+              });
+              return;
+            }
+            const allowed = await ensureAccountNotSuspended(req, res, user.uid, corsHeaders);
+            if (!allowed) return;
+            const email = normalizeEmail(body.email);
+            if (!isValidEmail(email)) {
+              sendJson(req, res, 400, { ok: false, error: 'Introduce un correo de Google válido' }, { corsHeaders });
+              return;
+            }
+            if (user.email && email === user.email) {
+              sendJson(req, res, 400, { ok: false, error: 'Ya eres el propietario de esta cuenta' }, { corsHeaders });
+              return;
+            }
+            const rawRole = body.role === undefined || body.role === null || body.role === '' ? 'viewer' : String(body.role);
+            if (!WORKSPACE_ROLES.includes(rawRole)) {
+              sendJson(req, res, 400, { ok: false, error: `Rol inválido. Valores permitidos: ${WORKSPACE_ROLES.join(', ')}` }, { corsHeaders });
+              return;
+            }
+            const member = await store.addAccountMember(user.uid, {
+              email,
+              role: rawRole,
+              displayName: String(body.displayName || '').trim().slice(0, 100),
+              invitedBy: user.email || user.uid,
+              ownerMeta: { email: user.email, displayName: user.displayName },
+            });
+            sendJson(req, res, 201, { ok: true, member }, { corsHeaders });
+            return;
+          }
+        }
+
+        const memberMatch = pathname.match(/^\/api\/account\/members\/([^/]+)$/);
+        if (memberMatch) {
+          if (!store.isConnected()) {
+            sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
+            return;
+          }
+          if (typeof store.updateAccountMemberRole !== 'function') {
+            sendJson(req, res, 404, { ok: false, error: 'IAM solo disponible con Firestore' }, { corsHeaders });
+            return;
+          }
+          const user = await requireUser(req, res, corsHeaders);
+          if (!user) return;
+          const allowed = await ensureAccountNotSuspended(req, res, user.uid, corsHeaders);
+          if (!allowed) return;
+          const memberId = memberMatch[1];
+          if (req.method === 'PATCH') {
+            if (!isJsonContentType(req)) {
+              sendJson(req, res, 415, { ok: false, error: 'Content-Type debe ser application/json' }, { corsHeaders });
+              return;
+            }
+            let body;
+            try {
+              body = await readJsonBody(req);
+            } catch (err) {
+              sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, {
+                corsHeaders,
+                extraHeaders: err.statusCode === 413 ? { Connection: 'close' } : {},
+              });
+              return;
+            }
+            if (!WORKSPACE_ROLES.includes(String(body.role))) {
+              sendJson(req, res, 400, { ok: false, error: 'Rol inválido' }, { corsHeaders });
+              return;
+            }
+            const member = await store.updateAccountMemberRole(user.uid, memberId, String(body.role));
+            if (!member) {
+              sendJson(req, res, 404, { ok: false, error: 'Acceso no encontrado' }, { corsHeaders });
+              return;
+            }
+            sendJson(req, res, 200, { ok: true, member }, { corsHeaders });
+            return;
+          }
+          if (req.method === 'DELETE') {
+            const deleted = await store.removeAccountMember(user.uid, memberId);
+            if (!deleted) {
+              sendJson(req, res, 404, { ok: false, error: 'Acceso no encontrado' }, { corsHeaders });
+              return;
+            }
+            sendJson(req, res, 200, { ok: true }, { corsHeaders });
+            return;
+          }
+        }
+
+        if (pathname.startsWith('/api/admin/')) {
+          if (!store.isConnected()) {
+            sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+            return;
+          }
+
+          if (req.method === 'GET' && pathname === '/api/admin/me') {
+            const admin = await requireAdmin(req, res, corsHeaders);
+            if (!admin) return;
+            sendJson(req, res, 200, { ok: true, admin }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+            return;
+          }
+
+          if (req.method === 'GET' && pathname === '/api/admin/overview') {
+            const admin = await requireAdmin(req, res, corsHeaders, 'stats:read');
+            if (!admin) return;
+            const [{ users, tournamentsByUser, membersByUser }, admins, customServices] = await Promise.all([
+              typeof store.listAllUsersDataForAdmin === 'function'
+                ? store.listAllUsersDataForAdmin()
+                : { users: [], tournamentsByUser: new Map(), membersByUser: new Map() },
+              readCombinedAdminList(),
+              typeof store.listAdminServices === 'function' ? store.listAdminServices() : [],
+            ]);
+            const stats = computeGlobalAdminStats({ users, tournamentsByUser, membersByUser, admins });
+            const costs = await aggregateServiceCosts({
+              env,
+              globalTotals: stats.totals,
+              customServices,
+              ...(adminFetchImpl ? { fetchImpl: adminFetchImpl } : {}),
+              ...(adminTokenProvider ? { tokenProvider: adminTokenProvider } : {}),
+            });
+            sendJson(
+              req,
+              res,
+              200,
+              {
+                ok: true,
+                totals: stats.totals,
+                byCurrency: stats.byCurrency,
+                byFormat: stats.byFormat,
+                byMonth: stats.byMonth,
+                topUsers: stats.topUsers,
+                costSummary: {
+                  totalMonthlyCost: costs.totalMonthlyCost,
+                  totalsByCurrency: costs.totalsByCurrency,
+                  hasMixedCurrencies: costs.hasMixedCurrencies,
+                  currency: costs.currency,
+                  mode: costs.mode,
+                  generatedAt: costs.generatedAt,
+                },
+              },
+              { corsHeaders, extraHeaders: adminNoIndexHeaders }
+            );
+            return;
+          }
+
+          if (req.method === 'GET' && pathname === '/api/admin/costs') {
+            const admin = await requireAdmin(req, res, corsHeaders, 'costs:read');
+            if (!admin) return;
+            const [{ users, tournamentsByUser, membersByUser }, admins, customServices] = await Promise.all([
+              typeof store.listAllUsersDataForAdmin === 'function'
+                ? store.listAllUsersDataForAdmin()
+                : { users: [], tournamentsByUser: new Map(), membersByUser: new Map() },
+              readCombinedAdminList(),
+              typeof store.listAdminServices === 'function' ? store.listAdminServices() : [],
+            ]);
+            const stats = computeGlobalAdminStats({ users, tournamentsByUser, membersByUser, admins });
+            const costs = await aggregateServiceCosts({
+              env,
+              globalTotals: stats.totals,
+              customServices,
+              ...(adminFetchImpl ? { fetchImpl: adminFetchImpl } : {}),
+              ...(adminTokenProvider ? { tokenProvider: adminTokenProvider } : {}),
+            });
+            sendJson(req, res, 200, { ok: true, ...costs }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+            return;
+          }
+
+          const ALLOWED_SERVICE_CURRENCIES = ['EUR', 'USD'];
+          function validateAdminServicePayload(body) {
+            if (body.monthlyCostUsd !== undefined && body.monthlyCostUsd !== null && body.monthlyCostUsd !== '') {
+              const parsedCost = Number(body.monthlyCostUsd);
+              if (!Number.isFinite(parsedCost) || parsedCost < 0) {
+                return 'Coste mensual inválido (debe ser >= 0)';
+              }
+            }
+            if (body.currency !== undefined && body.currency !== null && String(body.currency).trim() !== '') {
+              const cur = String(body.currency).trim().toUpperCase();
+              if (!ALLOWED_SERVICE_CURRENCIES.includes(cur)) {
+                return `Divisa inválida. Valores permitidos: ${ALLOWED_SERVICE_CURRENCIES.join(', ')}`;
+              }
+            }
+            if (body.consoleUrl !== undefined && String(body.consoleUrl || '').trim() !== '') {
+              if (!sanitizeHttpsUrl(String(body.consoleUrl))) {
+                return 'La URL de consola debe empezar por https://';
+              }
+            }
+            return null;
+          }
+
+          if (pathname === '/api/admin/services') {
+            if (req.method === 'GET') {
+              const admin = await requireAdmin(req, res, corsHeaders, 'costs:read');
+              if (!admin) return;
+              const services = typeof store.listAdminServices === 'function' ? await store.listAdminServices() : [];
+              sendJson(req, res, 200, { ok: true, services }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+              return;
+            }
+            if (req.method === 'POST') {
+              const admin = await requireAdmin(req, res, corsHeaders, 'admins:manage');
+              if (!admin) return;
+              if (!isJsonContentType(req)) {
+                sendJson(req, res, 415, { ok: false, error: 'Content-Type debe ser application/json' }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+                return;
+              }
+              let body;
+              try {
+                body = await readJsonBody(req);
+              } catch (err) {
+                sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, {
+                  corsHeaders,
+                  extraHeaders: { ...adminNoIndexHeaders, ...(err.statusCode === 413 ? { Connection: 'close' } : {}) },
+                });
+                return;
+              }
+              if (typeof store.upsertAdminService !== 'function') {
+                sendJson(req, res, 501, { ok: false, error: 'No soportado en este backend' }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+                return;
+              }
+              const validationErr = validateAdminServicePayload(body);
+              if (validationErr) {
+                sendJson(req, res, 400, { ok: false, error: validationErr }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+                return;
+              }
+              try {
+                const hasRawId = body.id !== undefined && body.id !== null && String(body.id).trim() !== '';
+                const requestedId = hasRawId ? String(body.id).replace(/[^a-zA-Z0-9_-]/g, '') : '';
+                if (hasRawId && !requestedId) {
+                  sendJson(req, res, 400, { ok: false, error: 'ID de servicio inválido' }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+                  return;
+                }
+                const prev = requestedId && typeof store.listAdminServices === 'function'
+                  ? (await store.listAdminServices()).find((s) => s.id === requestedId) || null
+                  : null;
+                const existing = Boolean(prev);
+                const normalizedCurrency =
+                  body.currency === undefined || body.currency === null || String(body.currency).trim() === ''
+                    ? String(prev?.currency || 'USD').trim().toUpperCase()
+                    : String(body.currency).trim().toUpperCase();
+                const service = await store.upsertAdminService({
+                  ...(prev || {}),
+                  ...body,
+                  ...(requestedId ? { id: requestedId } : {}),
+                  currency: normalizedCurrency,
+                  updatedBy: admin.email,
+                });
+                await auditLog(existing ? 'service.updated' : 'service.added', admin, service.name, {
+                  id: service.id,
+                  monthlyCostUsd: service.monthlyCostUsd,
+                  currency: service.currency || normalizedCurrency,
+                });
+                sendJson(req, res, existing ? 200 : 201, { ok: true, service }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+              } catch (err) {
+                sendJson(req, res, 400, { ok: false, error: err.message }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+              }
+              return;
+            }
+          }
+
+          const adminServiceMatch = pathname.match(/^\/api\/admin\/services\/([^/]+)$/);
+          if (adminServiceMatch && req.method === 'PUT') {
+            const admin = await requireAdmin(req, res, corsHeaders, 'admins:manage');
+            if (!admin) return;
+            if (!isJsonContentType(req)) {
+              sendJson(req, res, 415, { ok: false, error: 'Content-Type debe ser application/json' }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+              return;
+            }
+            let body;
+            try {
+              body = await readJsonBody(req);
+            } catch (err) {
+              sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, {
+                corsHeaders,
+                extraHeaders: { ...adminNoIndexHeaders, ...(err.statusCode === 413 ? { Connection: 'close' } : {}) },
+              });
+              return;
+            }
+            if (typeof store.upsertAdminService !== 'function') {
+              sendJson(req, res, 501, { ok: false, error: 'No soportado en este backend' }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+              return;
+            }
+            const id = String(adminServiceMatch[1] || '').replace(/[^a-zA-Z0-9_-]/g, '');
+            const currentServices = typeof store.listAdminServices === 'function' ? await store.listAdminServices() : [];
+            const prev = currentServices.find((s) => s.id === id);
+            if (!prev) {
+              sendJson(req, res, 404, { ok: false, error: 'Servicio no encontrado' }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+              return;
+            }
+            const validationErr = validateAdminServicePayload(body);
+            if (validationErr) {
+              sendJson(req, res, 400, { ok: false, error: validationErr }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+              return;
+            }
+            try {
+              const normalizedCurrency =
+                body.currency === undefined || body.currency === null || String(body.currency).trim() === ''
+                  ? String(prev.currency || 'USD').trim().toUpperCase()
+                  : String(body.currency).trim().toUpperCase();
+              const service = await store.upsertAdminService({
+                ...prev,
+                ...body,
+                id,
+                currency: normalizedCurrency,
+                updatedBy: admin.email,
+              });
+              await auditLog('service.updated', admin, service.name, {
+                id: service.id,
+                monthlyCostUsd: service.monthlyCostUsd,
+                currency: service.currency || normalizedCurrency,
+              });
+              sendJson(req, res, 200, { ok: true, service }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+            } catch (err) {
+              sendJson(req, res, 400, { ok: false, error: err.message }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+            }
+            return;
+          }
+          if (req.method === 'DELETE' && adminServiceMatch) {
+            const admin = await requireAdmin(req, res, corsHeaders, 'admins:manage');
+            if (!admin) return;
+            const id = adminServiceMatch[1];
+            const deleted = typeof store.removeAdminService === 'function' ? await store.removeAdminService(id) : false;
+            if (!deleted) {
+              sendJson(req, res, 404, { ok: false, error: 'Servicio no encontrado' }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+              return;
+            }
+            await auditLog('service.removed', admin, id);
+            sendJson(req, res, 200, { ok: true }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+            return;
+          }
+
+          if (req.method === 'GET' && pathname === '/api/admin/users') {
+            const admin = await requireAdmin(req, res, corsHeaders, 'users:read');
+            if (!admin) return;
+            const [{ users, tournamentsByUser, membersByUser }, admins] = await Promise.all([
+              typeof store.listAllUsersDataForAdmin === 'function'
+                ? store.listAllUsersDataForAdmin()
+                : { users: [], tournamentsByUser: new Map(), membersByUser: new Map() },
+              readCombinedAdminList(),
+            ]);
+            const stats = computeGlobalAdminStats({ users, tournamentsByUser, membersByUser, admins });
+            const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
+            const tier = String(url.searchParams.get('tier') || '').trim().toLowerCase();
+            let list = stats.users;
+            if (q) {
+              list = list.filter((u) =>
+                `${u.email} ${u.displayName} ${u.uid}`.toLowerCase().includes(q)
+              );
+            }
+            if (tier && tier !== 'all') {
+              list = list.filter((u) => (u.adminMeta?.planTier || u.suggestedPlan?.tier) === tier);
+            }
+            sendJson(req, res, 200, { ok: true, users: list, totals: stats.totals }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+            return;
+          }
+
+          const adminUserMatch = pathname.match(/^\/api\/admin\/users\/([^/]+)$/);
+          if (adminUserMatch) {
+            const targetUid = adminUserMatch[1];
+            if (req.method === 'GET') {
+              const admin = await requireAdmin(req, res, corsHeaders, 'users:read');
+              if (!admin) return;
+              const { users, tournamentsByUser, membersByUser } =
+                typeof store.listAllUsersDataForAdmin === 'function'
+                  ? await store.listAllUsersDataForAdmin()
+                  : { users: [], tournamentsByUser: new Map(), membersByUser: new Map() };
+              const userRec = users.find((u) => u.uid === targetUid);
+              if (!userRec) {
+                sendJson(req, res, 404, { ok: false, error: 'Usuario no encontrado' }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+                return;
+              }
+              const tournaments = tournamentsByUser.get(targetUid) || [];
+              const members = membersByUser.get(targetUid) || [];
+              const summary = computeUserConsumption(userRec, tournaments, members);
+              const recentTournaments = [...tournaments]
+                .sort((a, b) => String(b.playedAt || '').localeCompare(String(a.playedAt || '')))
+                .slice(0, 25)
+                .map((t) => {
+                  const st = extractTournamentStats(t);
+                  return {
+                    id: t.id,
+                    name: t.name || 'Torneo',
+                    playedAt: t.playedAt || '',
+                    format: t.format || 'commander',
+                    currency: t.currency || 'eur',
+                    players: st.players,
+                    totalRevenue: st.revenue,
+                    totalCost: st.cost,
+                    netProfit: st.netProfit,
+                    prizeMarket: st.prizeMarket,
+                    prizeCost: st.prizeCost,
+                  };
+                });
+              sendJson(
+                req,
+                res,
+                200,
+                { ok: true, user: summary, members, recentTournaments },
+                { corsHeaders, extraHeaders: adminNoIndexHeaders }
+              );
+              return;
+            }
+            if (req.method === 'PATCH') {
+              const admin = await requireAdmin(req, res, corsHeaders, 'users:manage');
+              if (!admin) return;
+              if (!isJsonContentType(req)) {
+                sendJson(req, res, 415, { ok: false, error: 'Content-Type debe ser application/json' }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+                return;
+              }
+              let body;
+              try {
+                body = await readJsonBody(req);
+              } catch (err) {
+                sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, {
+                  corsHeaders,
+                  extraHeaders: { ...adminNoIndexHeaders, ...(err.statusCode === 413 ? { Connection: 'close' } : {}) },
+                });
+                return;
+              }
+              if (typeof store.updateUserAdminMeta !== 'function') {
+                sendJson(req, res, 501, { ok: false, error: 'No soportado en este backend' }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+                return;
+              }
+              if ('planTier' in body && body.planTier !== null && body.planTier !== '' && !PLAN_TIERS.includes(String(body.planTier))) {
+                sendJson(req, res, 400, { ok: false, error: `Plan inválido. Valores permitidos: ${PLAN_TIERS.join(', ')}` }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+                return;
+              }
+              if ('status' in body && !ACCOUNT_STATUSES.includes(String(body.status))) {
+                sendJson(req, res, 400, { ok: false, error: `Estado inválido. Valores permitidos: ${ACCOUNT_STATUSES.join(', ')}` }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+                return;
+              }
+              try {
+                const adminMeta = await store.updateUserAdminMeta(targetUid, body, admin.email);
+                await auditLog('user.meta_updated', admin, targetUid, {
+                  planTier: adminMeta.planTier ?? null,
+                  status: adminMeta.status || 'active',
+                });
+                sendJson(req, res, 200, { ok: true, adminMeta }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+              } catch (err) {
+                sendJson(req, res, 400, { ok: false, error: err.message }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+              }
+              return;
+            }
+          }
+
+          if (pathname === '/api/admin/iam') {
+            if (req.method === 'GET') {
+              const admin = await requireAdmin(req, res, corsHeaders, 'admins:manage');
+              if (!admin) return;
+              const admins = await readCombinedAdminList();
+              sendJson(req, res, 200, { ok: true, admins }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+              return;
+            }
+            if (req.method === 'POST') {
+              const admin = await requireAdmin(req, res, corsHeaders, 'admins:manage');
+              if (!admin) return;
+              if (!isJsonContentType(req)) {
+                sendJson(req, res, 415, { ok: false, error: 'Content-Type debe ser application/json' }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+                return;
+              }
+              let body;
+              try {
+                body = await readJsonBody(req);
+              } catch (err) {
+                sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, {
+                  corsHeaders,
+                  extraHeaders: { ...adminNoIndexHeaders, ...(err.statusCode === 413 ? { Connection: 'close' } : {}) },
+                });
+                return;
+              }
+              const email = normalizeEmail(body.email);
+              if (!isValidEmail(email)) {
+                sendJson(req, res, 400, { ok: false, error: 'Introduce un email de Google válido' }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+                return;
+              }
+              if (ownerEmails.has(email)) {
+                sendJson(req, res, 409, { ok: false, error: 'Este email ya es propietario por configuración de entorno' }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+                return;
+              }
+              const role = body.role === undefined || body.role === null || body.role === '' ? 'viewer' : String(body.role);
+              if (!ADMIN_ROLES.includes(role)) {
+                sendJson(req, res, 400, { ok: false, error: `Rol de administrador inválido. Valores permitidos: ${ADMIN_ROLES.join(', ')}` }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+                return;
+              }
+              const currentAdmins = await readCombinedAdminList();
+              const existingTarget = currentAdmins.find((a) => a.email === email);
+              const ownersCount = currentAdmins.filter((a) => a.role === 'owner' && a.active !== false).length;
+              if (existingTarget && existingTarget.role === 'owner' && role !== 'owner' && ownersCount <= 1) {
+                sendJson(req, res, 400, { ok: false, error: 'Debe existir al menos un propietario activo' }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+                return;
+              }
+              const created = await store.upsertAdminUser({
+                email,
+                role,
+                displayName: String(body.displayName || '').trim().slice(0, 100),
+                addedBy: admin.email,
+              });
+              await auditLog(existingTarget ? 'admin.updated' : 'admin.added', admin, email, existingTarget ? { from: existingTarget.role, to: role } : { role });
+              sendJson(req, res, existingTarget ? 200 : 201, { ok: true, admin: created }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+              return;
+            }
+          }
+
+          const adminIamMatch = pathname.match(/^\/api\/admin\/iam\/([^/]+)$/);
+          if (adminIamMatch) {
+            const targetId = adminIamMatch[1];
+            const admin = await requireAdmin(req, res, corsHeaders, 'admins:manage');
+            if (!admin) return;
+            const currentAdmins = await readCombinedAdminList();
+            const target = currentAdmins.find(
+              (a) => a.id === targetId || a.email === normalizeEmail(targetId)
+            );
+            if (!target) {
+              sendJson(req, res, 404, { ok: false, error: 'Administrador no encontrado' }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+              return;
+            }
+            if (target.protected || target.source === 'env') {
+              sendJson(req, res, 400, { ok: false, error: 'Los propietarios definidos por entorno están protegidos' }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+              return;
+            }
+            const ownersCount = currentAdmins.filter((a) => a.role === 'owner' && a.active !== false).length;
+
+            if (req.method === 'PATCH') {
+              if (!isJsonContentType(req)) {
+                sendJson(req, res, 415, { ok: false, error: 'Content-Type debe ser application/json' }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+                return;
+              }
+              let body;
+              try {
+                body = await readJsonBody(req);
+              } catch (err) {
+                sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, {
+                  corsHeaders,
+                  extraHeaders: { ...adminNoIndexHeaders, ...(err.statusCode === 413 ? { Connection: 'close' } : {}) },
+                });
+                return;
+              }
+              const nextRole = String(body.role || '');
+              if (!ADMIN_ROLES.includes(nextRole)) {
+                sendJson(req, res, 400, { ok: false, error: 'Rol de administrador inválido' }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+                return;
+              }
+              if (target.role === 'owner' && nextRole !== 'owner' && ownersCount <= 1) {
+                sendJson(req, res, 400, { ok: false, error: 'Debe existir al menos un propietario activo' }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+                return;
+              }
+              const updated = await store.upsertAdminUser({
+                email: target.email,
+                role: nextRole,
+                displayName: body.displayName ?? target.displayName,
+                addedBy: target.addedBy || admin.email,
+              });
+              await auditLog('admin.updated', admin, target.email, { from: target.role, to: nextRole });
+              sendJson(req, res, 200, { ok: true, admin: updated }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+              return;
+            }
+
+            if (req.method === 'DELETE') {
+              if (target.role === 'owner' && ownersCount <= 1) {
+                sendJson(req, res, 400, { ok: false, error: 'No puedes eliminar al último propietario activo' }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+                return;
+              }
+              const deleted = await store.removeAdminUser(target.id);
+              if (!deleted) {
+                sendJson(req, res, 404, { ok: false, error: 'Administrador no encontrado' }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+                return;
+              }
+              await auditLog('admin.removed', admin, target.email, { previousRole: target.role });
+              sendJson(req, res, 200, { ok: true }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+              return;
+            }
+          }
+
+          if (req.method === 'GET' && pathname === '/api/admin/audit') {
+            const admin = await requireAdmin(req, res, corsHeaders, 'audit:read');
+            if (!admin) return;
+            const limit = Math.min(300, Math.max(1, Math.trunc(Number(url.searchParams.get('limit')) || 100)));
+            const logs = typeof store.listAdminAuditLogs === 'function' ? await store.listAdminAuditLogs({ limit }) : [];
+            sendJson(req, res, 200, { ok: true, logs }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+            return;
+          }
+
+          sendJson(req, res, 404, { ok: false, error: 'Endpoint de administración no encontrado' }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+          return;
+        }
+
         if (req.method === 'GET' && pathname === '/api/tournaments') {
           if (!store.isConnected()) {
             sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
@@ -718,6 +1588,8 @@ export async function createAppServer({
           }
           const user = await requireUser(req, res, corsHeaders);
           if (!user) return;
+          const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'read' });
+          if (!ws) return;
           const items = await store.listTournaments(
             {
               format: url.searchParams.get('format') || undefined,
@@ -728,13 +1600,13 @@ export async function createAppServer({
               q: url.searchParams.get('q') || undefined,
               limit: url.searchParams.get('limit') || 200,
             },
-            { uid: user.uid }
+            { uid: ws.workspaceUid }
           );
           sendJson(
             req,
             res,
             200,
-            { ok: true, source: useFirestore ? 'firestore' : 'mongo', items },
+            { ok: true, source: useFirestore ? 'firestore' : 'mongo', workspaceRole: ws.role, items },
             { corsHeaders }
           );
           return;
@@ -747,6 +1619,10 @@ export async function createAppServer({
           }
           const user = await requireUser(req, res, corsHeaders);
           if (!user) return;
+          const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'write' });
+          if (!ws) return;
+          const allowed = await ensureAccountNotSuspended(req, res, ws.workspaceUid, corsHeaders);
+          if (!allowed) return;
           if (!isJsonContentType(req)) {
             sendJson(req, res, 415, { ok: false, error: 'Content-Type debe ser application/json' }, { corsHeaders });
             return;
@@ -769,7 +1645,11 @@ export async function createAppServer({
           delete record.uid;
           delete record._id;
           delete record.id;
-          const item = await store.insertTournament(record, { uid: user.uid });
+          const ownerMeta =
+            ws.workspaceUid === user.uid
+              ? { email: user.email, displayName: user.displayName }
+              : undefined;
+          const item = await store.insertTournament(record, { uid: ws.workspaceUid, ownerMeta });
           sendJson(req, res, 201, { ok: true, item }, { corsHeaders });
           return;
         }
@@ -782,8 +1662,12 @@ export async function createAppServer({
           }
           const user = await requireUser(req, res, corsHeaders);
           if (!user) return;
+          const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'write' });
+          if (!ws) return;
+          const allowed = await ensureAccountNotSuspended(req, res, ws.workspaceUid, corsHeaders);
+          if (!allowed) return;
           const id = deleteMatch[1];
-          const deleted = await store.deleteTournament(id, { uid: user.uid });
+          const deleted = await store.deleteTournament(id, { uid: ws.workspaceUid });
           if (!deleted) {
             sendJson(req, res, 404, { ok: false, error: 'Torneo no encontrado' }, { corsHeaders });
             return;
@@ -799,14 +1683,16 @@ export async function createAppServer({
           }
           const user = await requireUser(req, res, corsHeaders);
           if (!user) return;
+          const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'read' });
+          if (!ws) return;
           const currency = url.searchParams.get('currency') || 'eur';
           const format = url.searchParams.get('format') || undefined;
           const from = url.searchParams.get('from') || undefined;
           const to = url.searchParams.get('to') || undefined;
 
           const [items, mongoAggregation] = await Promise.all([
-            store.listTournaments({ format, from, to, limit: 500 }, { uid: user.uid }),
-            store.aggregateMongoSummary({ currency, format, from, to }, { uid: user.uid }),
+            store.listTournaments({ format, from, to, limit: 500 }, { uid: ws.workspaceUid }),
+            store.aggregateMongoSummary({ currency, format, from, to }, { uid: ws.workspaceUid }),
           ]);
 
           const insights =
@@ -814,7 +1700,7 @@ export async function createAppServer({
               ? calc.calcTemporalInsights(items, currency)
               : null;
 
-          sendJson(req, res, 200, { ok: true, mongoAggregation, insights }, { corsHeaders });
+          sendJson(req, res, 200, { ok: true, workspaceRole: ws.role, mongoAggregation, insights }, { corsHeaders });
           return;
         }
 

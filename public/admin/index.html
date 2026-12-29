@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>TopCut · Portal de Administración</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/admin/admin.css" />
+  </head>
+  <body>
+    <!-- Gate: Google-only Login (NO self-registration allowed) -->
+    <main id="admin-gate" class="admin-gate">
+      <section class="admin-gate-card surface-card" aria-labelledby="admin-gate-title">
+        <div class="admin-gate-brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 64 64" fill="none" width="26" height="26">
+              <path class="spark-outer" d="M32 4L40 25L58 32L40 39L32 60L24 39L6 32L24 25L32 4Z" fill="currentColor" />
+              <polygon class="spark-core" points="32,19 38,32 32,45 26,32" />
+            </svg>
+          </div>
+          <div>
+            <h1 id="admin-gate-title">Administración TopCut</h1>
+            <p class="field-hint">Consola global de uso, costes e IAM</p>
+          </div>
+        </div>
+
+        <p class="admin-gate-notice">
+          Acceso restringido únicamente a cuentas de Google previamente autorizadas.
+          No existe registro público desde este portal.
+        </p>
+
+        <p id="admin-gate-error" class="auth-error hidden" role="alert"></p>
+
+        <button type="button" id="btn-admin-google" class="mac-btn mac-btn-primary admin-google-btn">
+          Identificarse con Google
+        </button>
+
+        <div class="admin-gate-foot">
+          <button type="button" id="btn-admin-gate-theme" class="mac-btn mac-btn-secondary mac-btn-sm">
+            Cambiar tema
+          </button>
+          <span class="field-hint">Solo personal autorizado</span>
+        </div>
+      </section>
+    </main>
+
+    <!-- Authenticated Admin Shell -->
+    <div id="admin-shell" class="app-shell hidden" role="application" aria-label="Portal de Administración TopCut">
+      <aside class="app-rail" aria-label="Navegación de administración">
+        <div class="rail-brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 64 64" fill="none" width="26" height="26">
+              <path class="spark-outer" d="M32 4L40 25L58 32L40 39L32 60L24 39L6 32L24 25L32 4Z" fill="currentColor" />
+              <polygon class="spark-core" points="32,19 38,32 32,45 26,32" />
+            </svg>
+          </div>
+          <div class="guild-title">
+            <h1>TopCut Admin</h1>
+            <span class="guild-sub" id="admin-role-badge">Administración</span>
+          </div>
+        </div>
+
+        <nav class="rail-nav" role="tablist" aria-label="Secciones de administración">
+          <button type="button" class="rail-nav-btn active" data-admin-view="overview" role="tab" aria-selected="true">
+            Resumen global
+          </button>
+          <button type="button" class="rail-nav-btn" data-admin-view="costs" role="tab" aria-selected="false">
+            Costes y servicios
+          </button>
+          <button type="button" class="rail-nav-btn" data-admin-view="users" role="tab" aria-selected="false">
+            Consumo por usuario
+          </button>
+          <button type="button" class="rail-nav-btn" data-admin-view="iam" id="nav-admin-iam" role="tab" aria-selected="false">
+            IAM Administradores
+          </button>
+          <button type="button" class="rail-nav-btn" data-admin-view="audit" id="nav-admin-audit" role="tab" aria-selected="false">
+            Auditoría
+          </button>
+        </nav>
+
+        <div class="rail-footer admin-rail-footer">
+          <span class="subnav-hint" id="admin-identity-label"></span>
+        </div>
+      </aside>
+
+      <div class="app-main">
+        <header class="titlebar admin-titlebar">
+          <div class="admin-titlebar-left">
+            <h2 id="admin-view-title" class="admin-view-title">Resumen global</h2>
+          </div>
+          <div class="titlebar-right admin-titlebar-actions">
+            <span id="admin-last-updated" class="admin-last-updated field-hint" aria-live="polite">Sin actualizar</span>
+            <button
+              type="button"
+              id="btn-admin-autorefresh"
+              class="mac-btn mac-btn-toolbar"
+              aria-pressed="true"
+              title="Pausar actualización automática (30 s)"
+            >
+              Auto: 30s
+            </button>
+            <button type="button" id="btn-admin-refresh" class="mac-btn mac-btn-toolbar">Actualizar</button>
+            <button type="button" id="btn-admin-theme" class="mac-btn mac-btn-toolbar">Tema</button>
+            <button type="button" id="btn-admin-logout" class="mac-btn mac-btn-secondary">Salir</button>
+          </div>
+        </header>
+
+        <main class="page-view admin-content">
+          <!-- View: Overview -->
+          <section id="admin-view-overview" class="admin-section">
+            <div class="admin-kpi-grid" id="overview-kpis"></div>
+
+            <div class="admin-two-col">
+              <div class="surface-card admin-card">
+                <div class="admin-card-head">
+                  <h3>Torneos por formato</h3>
+                  <span class="field-hint">Agregado global</span>
+                </div>
+                <div id="overview-formats-chart" class="admin-bars"></div>
+              </div>
+
+              <div class="surface-card admin-card">
+                <div class="admin-card-head">
+                  <h3>Actividad mensual</h3>
+                  <span class="field-hint">Torneos y volumen</span>
+                </div>
+                <div id="overview-months-chart" class="admin-bars"></div>
+              </div>
+            </div>
+
+            <div class="surface-card admin-card">
+              <div class="admin-card-head">
+                <h3>Cuentas con mayor consumo</h3>
+                <button type="button" class="mac-btn mac-btn-secondary mac-btn-sm" id="btn-goto-users">
+                  Ver todas
+                </button>
+              </div>
+              <div class="admin-table-wrap">
+                <table class="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Usuario</th>
+                      <th>Torneos</th>
+                      <th>Jugadores</th>
+                      <th>Vol. premios</th>
+                      <th>Colaboradores</th>
+                      <th>Plan sugerido</th>
+                    </tr>
+                  </thead>
+                  <tbody id="overview-top-users"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- View: Costs & Services -->
+          <section id="admin-view-costs" class="admin-section hidden">
+            <div class="admin-kpi-grid" id="costs-kpis"></div>
+
+            <div class="surface-card admin-card">
+              <div class="admin-card-head">
+                <div>
+                  <h3>Servicios integrados (Cloud Run, Firebase y APIs)</h3>
+                  <p class="field-hint" id="costs-mode-note"></p>
+                </div>
+                <button type="button" id="btn-open-add-service" class="mac-btn mac-btn-primary mac-btn-sm hidden">
+                  Añadir servicio
+                </button>
+              </div>
+
+              <div class="admin-table-wrap">
+                <table class="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Servicio</th>
+                      <th>Categoría</th>
+                      <th>Uso</th>
+                      <th>Coste mes</th>
+                      <th>Fuente</th>
+                      <th>Consola</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody id="costs-services-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="surface-card admin-card">
+              <div class="admin-card-head">
+                <h3>Accesos directos a consolas externas</h3>
+                <span class="field-hint">Para métricas no expuestas vía API</span>
+              </div>
+              <div id="costs-links-grid" class="admin-links-grid"></div>
+            </div>
+          </section>
+
+          <!-- View: Users Consumption -->
+          <section id="admin-view-users" class="admin-section hidden">
+            <div class="surface-card admin-card">
+              <div class="admin-toolbar">
+                <input
+                  id="users-search"
+                  class="mac-input"
+                  type="search"
+                  placeholder="Buscar por email, nombre o UID…"
+                  aria-label="Buscar usuarios"
+                />
+                <select id="users-tier-filter" class="mac-select" aria-label="Filtrar por plan">
+                  <option value="all">Todos los planes</option>
+                  <option value="free">Free</option>
+                  <option value="pro">Pro</option>
+                  <option value="enterprise">Enterprise</option>
+                </select>
+                <select id="users-sort" class="mac-select" aria-label="Ordenar usuarios">
+                  <option value="tournaments">Ordenar: Torneos</option>
+                  <option value="players">Ordenar: Jugadores</option>
+                  <option value="prizes">Ordenar: Vol. premios</option>
+                  <option value="members">Ordenar: Colaboradores</option>
+                  <option value="revenue">Ordenar: Ingresos</option>
+                </select>
+              </div>
+
+              <div class="admin-table-wrap">
+                <table class="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Usuario</th>
+                      <th>Torneos</th>
+                      <th>Jugadores</th>
+                      <th>Vol. premios</th>
+                      <th>Ingresos</th>
+                      <th>IAM</th>
+                      <th>Plan / Sugerido</th>
+                      <th>Estado</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody id="users-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- View: Admin IAM -->
+          <section id="admin-view-iam" class="admin-section hidden">
+            <div class="surface-card admin-card">
+              <div class="admin-card-head">
+                <div>
+                  <h3>Control de acceso de administradores (IAM)</h3>
+                  <p class="field-hint">
+                    Solo las cuentas de Google listadas aquí o en <code>ADMIN_OWNER_EMAILS</code> pueden iniciar sesión en <code>/admin</code>.
+                  </p>
+                </div>
+              </div>
+
+              <form id="admin-iam-form" class="admin-iam-form">
+                <input
+                  id="admin-iam-email"
+                  class="mac-input"
+                  type="email"
+                  required
+                  placeholder="admin@tudominio.com"
+                />
+                <input
+                  id="admin-iam-name"
+                  class="mac-input"
+                  type="text"
+                  maxlength="100"
+                  placeholder="Nombre (opcional)"
+                />
+                <select id="admin-iam-role" class="mac-select" aria-label="Rol de administrador">
+                  <option value="viewer">Viewer (solo lectura)</option>
+                  <option value="admin">Admin (estadísticas + usuarios)</option>
+                  <option value="owner">Owner (control total + IAM)</option>
+                </select>
+                <button type="submit" class="mac-btn mac-btn-primary">Autorizar email</button>
+              </form>
+              <p id="admin-iam-msg" class="auth-error hidden" role="status"></p>
+
+              <div class="admin-table-wrap">
+                <table class="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Correo de Google</th>
+                      <th>Nombre</th>
+                      <th>Rol</th>
+                      <th>Origen</th>
+                      <th>Alta por</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody id="admin-iam-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- View: Audit Logs -->
+          <section id="admin-view-audit" class="admin-section hidden">
+            <div class="surface-card admin-card">
+              <div class="admin-card-head">
+                <h3>Registro de auditoría</h3>
+                <span class="field-hint">Acciones administrativas e intentos denegados</span>
+              </div>
+              <div class="admin-table-wrap">
+                <table class="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Fecha</th>
+                      <th>Acción</th>
+                      <th>Actor</th>
+                      <th>Objetivo</th>
+                      <th>Detalles</th>
+                    </tr>
+                  </thead>
+                  <tbody id="admin-audit-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <!-- User Detail Dialog -->
+    <dialog id="admin-user-dialog" class="save-dialog admin-dialog">
+      <div class="dialog-inner">
+        <div class="dialog-head">
+          <strong id="user-dialog-title">Detalle de cuenta</strong>
+          <button type="button" id="user-dialog-close" class="mac-btn mac-btn-secondary mac-btn-sm">Cerrar</button>
+        </div>
+        <div id="user-dialog-summary" class="admin-detail-grid"></div>
+
+        <form id="user-meta-form" class="admin-meta-form hidden">
+          <div class="field-stack">
+            <label for="meta-plan-tier">Plan asignado</label>
+            <select id="meta-plan-tier" class="mac-select">
+              <option value="">Automático (según consumo)</option>
+              <option value="free">Free</option>
+              <option value="pro">Pro</option>
+              <option value="enterprise">Enterprise</option>
+            </select>
+          </div>
+          <div class="field-stack">
+            <label for="meta-status">Estado de la cuenta</label>
+            <select id="meta-status" class="mac-select">
+              <option value="active">Activa</option>
+              <option value="review">En revisión</option>
+              <option value="suspended">Suspendida</option>
+            </select>
+          </div>
+          <div class="field-stack span-2">
+            <label for="meta-note">Notas internas</label>
+            <textarea id="meta-note" class="mac-input" rows="2" maxlength="500" placeholder="Notas comerciales o de seguimiento…"></textarea>
+          </div>
+          <div class="dialog-foot span-2">
+            <button type="submit" class="mac-btn mac-btn-primary">Guardar cambios</button>
+          </div>
+        </form>
+
+        <div class="admin-detail-block">
+          <h4>Colaboradores IAM</h4>
+          <ul id="user-dialog-members" class="iam-members-list"></ul>
+        </div>
+
+        <div class="admin-detail-block">
+          <h4>Torneos recientes</h4>
+          <div class="admin-table-wrap">
+            <table class="admin-table">
+              <thead>
+                <tr>
+                  <th>Fecha</th>
+                  <th>Torneo</th>
+                  <th>Formato</th>
+                  <th>Jugadores</th>
+                  <th>Ingresos</th>
+                </tr>
+              </thead>
+              <tbody id="user-dialog-tournaments"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Add / Edit External Service Dialog -->
+    <dialog id="admin-service-dialog" class="save-dialog admin-dialog">
+      <form id="admin-service-form" class="dialog-inner">
+        <div class="dialog-head">
+          <strong id="service-dialog-title">Integrar servicio o API externa</strong>
+          <button type="button" id="service-dialog-close" class="mac-btn mac-btn-secondary mac-btn-sm">Cancelar</button>
+        </div>
+        <div class="save-form-grid">
+          <div class="field-stack">
+            <label for="svc-name">Nombre del servicio</label>
+            <input id="svc-name" class="mac-input" type="text" required maxlength="80" placeholder="Ej. Resend Email API" />
+          </div>
+          <div class="field-stack">
+            <label for="svc-category">Categoría</label>
+            <select id="svc-category" class="mac-select">
+              <option value="external-api">API externa</option>
+              <option value="compute">Compute / Hosting</option>
+              <option value="database">Base de datos</option>
+              <option value="monitoring">Monitorización</option>
+              <option value="email">Email / Notificaciones</option>
+            </select>
+          </div>
+          <div class="field-stack">
+            <label for="svc-cost">Coste mensual (opcional)</label>
+            <input id="svc-cost" class="mac-input" type="number" min="0" step="0.01" placeholder="Dejar vacío si solo enlace" />
+          </div>
+          <div class="field-stack">
+            <label for="svc-currency">Divisa</label>
+            <select id="svc-currency" class="mac-select">
+              <option value="EUR">EUR (€)</option>
+              <option value="USD">USD ($)</option>
+            </select>
+          </div>
+          <div class="field-stack span-2">
+            <label for="svc-usage">Resumen de uso</label>
+            <input id="svc-usage" class="mac-input" type="text" maxlength="120" placeholder="Ej. 1.200 emails / mes" />
+          </div>
+          <div class="field-stack span-2">
+            <label for="svc-url">URL de consola (HTTPS)</label>
+            <input id="svc-url" class="mac-input" type="url" pattern="https://.*" placeholder="https://..." />
+          </div>
+          <div class="field-stack span-2">
+            <label for="svc-notes">Notas</label>
+            <textarea id="svc-notes" class="mac-input" rows="2" maxlength="240" placeholder="Cómo se factura o qué revisar…"></textarea>
+          </div>
+        </div>
+        <div class="dialog-foot">
+          <button type="submit" id="service-dialog-submit" class="mac-btn mac-btn-primary">Guardar servicio</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div id="admin-toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <script type="module" src="/admin/admin.js"></script>
+  </body>
+</html>
