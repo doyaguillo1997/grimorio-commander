@@ -1131,6 +1131,7 @@ textarea.mac-input { height: auto; padding: 8px 10px; resize: vertical; }
 .data-table tbody tr:hover, .prize-table tbody tr:hover { background: var(--surface-alt); }
 .data-table .num, .prize-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .subtotal-cell { font-weight: 700; color: var(--text); }
+.contrib-cell { font-weight: 700; color: var(--accent); }
 
 .prize-cell { display: flex; align-items: center; gap: 9px; min-width: 145px; }
 .thumb-btn { padding: 0; border: 0; background: transparent; cursor: var(--cursor-pointer); flex-shrink: 0; }
@@ -1143,6 +1144,7 @@ textarea.mac-input { height: auto; padding: 8px 10px; resize: vertical; }
 .row-input { height: 28px; padding: 0 7px; font-size: 12px; }
 .row-place { width: 72px; }
 .row-price { width: 76px; text-align: right; font-variant-numeric: tabular-nums; }
+.row-margin { width: 62px; text-align: right; font-variant-numeric: tabular-nums; }
 .row-finish-sel { width: 78px; padding-right: 22px; }
 .row-condition { display: block; margin-top: 4px; width: 78px; padding-right: 22px; }
 
@@ -1234,7 +1236,7 @@ textarea.mac-input { height: auto; padding: 8px 10px; resize: vertical; }
 /* --- Simulators, History & Insights --- */
 .empty-state { border: 1px dashed var(--border); padding: 34px 20px; text-align: center; color: var(--text-secondary); font-size: 13px; background: var(--surface); }
 .empty-state p { margin: 0 0 5px; font-size: 15px; font-weight: 700; color: var(--text); }
-.vsim-controls { display: grid; grid-template-columns: 1.55fr 1fr 1fr 0.9fr; gap: 12px; margin-bottom: 12px; align-items: start; }
+.vsim-controls { display: grid; grid-template-columns: 1.45fr 1fr 0.9fr 1fr 0.85fr; gap: 12px; margin-bottom: 12px; align-items: start; }
 .vsim-pool-field { gap: 4px; }
 .vsim-static-label { font-size: 11.5px; font-weight: 600; color: var(--text-secondary); white-space: nowrap; }
 .vsim-auto-pool {
@@ -1575,7 +1577,7 @@ textarea.mac-input { height: auto; padding: 8px 10px; resize: vertical; }
   .example-lists-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .example-list-card, .example-list-card.is-cedh { grid-column: span 1; }
   .analytics-grid { grid-template-columns: 1fr; }
-  .cedh-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cedh-controls, .vsim-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 960px) {

@@ -96,7 +96,7 @@
               </div>
               <p class="landing-tier-desc">Ideal para comprobar al instante la viabilidad de un torneo usando vales de tienda.</p>
               <ul class="landing-feature-list">
-                <li>Modos <strong>Beneficio fijo</strong> y <strong>% Margen</strong> sobre costes reales</li>
+                <li>Modos <strong>Beneficio fijo</strong> y <strong>Premios fijos</strong> sobre costes reales</li>
                 <li>Reparto editable en <strong>crédito de tienda</strong> por el total recaudado</li>
                 <li>Diferencia clara entre PVP percibido y coste real según margen</li>
                 <li>Gráficas interactivas de <strong>punto de equilibrio</strong> y retorno por jugador</li>
@@ -128,7 +128,7 @@
               <div class="segmented mode-switcher-seg" role="group" aria-label="Modo de cálculo">
                 <button type="button" class="seg-btn active" data-mode="entry" title="Define una entrada fija por jugador y diseña los premios a partir de la recaudación">Entrada fija</button>
                 <button type="button" class="seg-btn" data-mode="fixed" title="Fija un beneficio exacto en dinero y calcula la entrada recomendada">Beneficio fijo</button>
-                <button type="button" class="seg-btn" data-mode="percent" title="Fija un porcentaje de margen sobre tus costes totales">% Margen</button>
+                <button type="button" class="seg-btn" data-mode="fixed-prizes" title="Asigna un margen independiente a cada premio para calcular la entrada recomendada">Premios fijos</button>
               </div>
             </div>
 
@@ -336,7 +336,7 @@
                     </svg>
                     <h2>Premios en crédito de tienda</h2>
                   </button>
-                  <span id="vsim-subtitle" class="field-hint">Reparte siempre el 100% de lo recaudado en crédito de tienda; edita puestos, % y añade los que necesites.</span>
+                  <span id="vsim-subtitle" class="field-hint">Calcula el crédito disponible según el % a repartir del recaudado, descontando el PVP de los premios no-vale ya seleccionados.</span>
                 </div>
                 <span id="vsim-collapsed-summary" class="badge badge-neutral"></span>
               </div>
@@ -344,9 +344,14 @@
               <div id="vsim-body" class="collapsible-body">
                 <div class="vsim-controls">
                   <div class="field-stack vsim-pool-field" id="vsim-pool-group">
-                    <span class="vsim-static-label">Bote a repartir · 100% recaudado</span>
+                    <span class="vsim-static-label">Crédito disponible en bote</span>
                     <div class="vsim-auto-pool" id="vsim-auto-pool">0,00 €</div>
-                    <span class="vsim-field-note" id="vsim-pool-note">Si pagan 100, entregas 100 en crédito</span>
+                    <span class="vsim-field-note" id="vsim-pool-note">Bote (100%): 0,00 € − No-vale: 0,00 €</span>
+                  </div>
+                  <div class="field-stack">
+                    <label for="vsim-dist-pct">% a repartir del recaudado</label>
+                    <input id="vsim-dist-pct" class="mac-input" type="number" min="0" max="200" step="5" value="100" />
+                    <span class="vsim-field-note">Recaudado × % − PVP no-vale</span>
                   </div>
                   <div class="field-stack">
                     <label for="vsim-margin">Margen tienda (%)</label>
@@ -440,7 +445,7 @@
                   <span class="badge badge-scryfall">Cuenta gratuita</span>
                   <h3>Desbloquea premios con cartas, tramos por asistencia e historial</h3>
                   <p class="field-hint">
-                    Sin registro puedes calcular torneos con <strong>Beneficio fijo</strong>, <strong>% Margen</strong> y <strong>premios en crédito</strong>. Crea tu cuenta gratis para usar el modo <strong>Entrada fija</strong>, el selector de cartas, las propuestas automáticas Commander/cEDH, los <strong>tramos por asistencia</strong>, el <strong>Simulador cEDH</strong> y tu <strong>Historial</strong> y <strong>Analítica</strong> privados.
+                    Sin registro puedes calcular torneos con <strong>Beneficio fijo</strong>, <strong>Premios fijos</strong> y <strong>premios en crédito</strong> o manuales. Crea tu cuenta gratis para usar el modo <strong>Entrada fija</strong>, el selector de cartas, las propuestas automáticas Commander/cEDH, los <strong>tramos por asistencia</strong>, el <strong>Simulador cEDH</strong> y tu <strong>Historial</strong> y <strong>Analítica</strong> privados.
                   </p>
                 </div>
                 <div class="upgrade-cta-actions">

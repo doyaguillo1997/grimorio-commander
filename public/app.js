@@ -7,6 +7,7 @@ import {
   calcPrizeUnitPrice,
   calcTournament,
   calcVoucherDistribution,
+  copyTierPrizes,
   formatMoney,
   getMarketPrice,
   getPlaceMultiplier,
@@ -127,6 +128,14 @@ const defaultState = () => ({
   prizes: [],
 });
 
+function migrateProfitMode(mode) {
+  if (mode === 'percent' || mode === 'fixedPrizes' || mode === 'fixed-prizes') {
+    return 'fixed-prizes';
+  }
+  if (mode === 'entry' || mode === 'fixed') return mode;
+  return 'entry';
+}
+
 function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -135,6 +144,7 @@ function loadState() {
     return {
       ...defaultState(),
       ...parsed,
+      profitMode: migrateProfitMode(parsed?.profitMode),
       format: 'commander',
       // Prizes and empty conditional panels are not restored between sessions.
       tierTargets: [],
@@ -236,12 +246,14 @@ function getFixedNonSimCosts(effectivePlayers) {
   let activePrizeCost = 0;
   for (const prize of nonSim) {
     const qty = Math.max(1, Math.floor(Number(prize?.qty) || 1));
-    const totalQty = qty * getPlaceMultiplier(prize?.place);
+    const baseMult = getPlaceMultiplier(prize?.place, state.players);
+    const activeMult = getPlaceMultiplier(prize?.place, effectivePlayers);
     const minPlayers = Math.max(0, Math.floor(Number(prize?.minPlayers) || 0));
     const { unitPrice } = calcPrizeUnitPrice(prize, state.currency);
-    const line = unitPrice * totalQty;
-    if (minPlayers <= 0) basePrizeCost += line;
-    if (minPlayers <= 0 || effectivePlayers >= minPlayers) activePrizeCost += line;
+    if (minPlayers <= 0) basePrizeCost += unitPrice * qty * baseMult;
+    if (minPlayers <= 0 || effectivePlayers >= minPlayers) {
+      activePrizeCost += unitPrice * qty * activeMult;
+    }
   }
   return {
     nonSimPrizes: nonSim,
@@ -250,24 +262,46 @@ function getFixedNonSimCosts(effectivePlayers) {
   };
 }
 
-function computeCreditEquilibrium() {
+function getNonVoucherMarketTotal(effectivePlayers) {
+  let total = 0;
+  for (const prize of state.prizes) {
+    if (!prize || prize.kind === 'voucher') continue;
+    const mp = Math.max(0, Math.floor(Number(prize?.minPlayers) || 0));
+    if (mp > 0 && effectivePlayers < mp) continue;
+    const qty = Math.max(1, Math.floor(Number(prize?.qty) || 1));
+    const mult = getPlaceMultiplier(prize?.place, effectivePlayers);
+    const { marketPrice } = calcPrizeUnitPrice(prize, state.currency);
+    total += marketPrice * qty * mult;
+  }
+  return Math.round(total * 100) / 100;
+}
+
+function computeCreditEquilibrium(derivedEntryFee = null) {
   const effectivePlayers = simulatedPlayers !== null ? simulatedPlayers : state.players;
   const { nonSimPrizes, fixedBaseCost, fixedActiveCost } = getFixedNonSimCosts(effectivePlayers);
+  const nonVoucherMarketTotal = getNonVoucherMarketTotal(effectivePlayers);
+  const distributePct = Math.min(200, Math.max(0, parseNumInput(els.vsimDistPct) ?? 100));
   const storeMarginPct = Math.min(95, Math.max(0, parseNumInput(els.vsimMargin) ?? 40));
   const preset = els.vsimPreset?.value || 'top4';
   const voucherRoundingStep = parseNumInput(els.vsimRounding) ?? 1;
   if (preset !== 'custom') {
     seedVsimSharesFromPreset(preset, state.players);
   }
+  const entryFeeForEq =
+    state.profitMode === 'fixed-prizes'
+      ? (derivedEntryFee !== null ? derivedEntryFee : calcTournament(getCalcInput()).entryFee)
+      : state.fixedEntryFee;
   const eq = solveCreditTournamentEquilibrium({
     players: effectivePlayers,
     basePlayers: state.players,
     profitMode: state.profitMode,
     targetProfit: state.targetProfit,
     targetProfitPct: state.targetProfitPct,
-    fixedEntryFee: state.fixedEntryFee,
+    fixedEntryFee: entryFeeForEq,
     fixedBaseCost,
     fixedActiveCost,
+    distributePct,
+    nonVoucherMarketTotal,
     storeMarginPct,
     entryRoundingStep: state.roundingStep,
     voucherRoundingStep,
@@ -431,6 +465,7 @@ const els = {
   vsimPctTotalBadge: $('vsim-pct-total-badge'),
   btnVsimNormalize: $('btn-vsim-normalize'),
   btnVsimAddRow: $('btn-vsim-add-row'),
+  vsimDistPct: $('vsim-dist-pct'),
   vsimMargin: $('vsim-margin'),
   vsimPreset: $('vsim-preset'),
   vsimRounding: $('vsim-rounding'),
@@ -824,16 +859,53 @@ function isUserAuthenticated() {
   return Boolean(getCurrentUser()) || !isCloudAuthRequired();
 }
 
+function syncGuestComposerTabs() {
+  const authed = isUserAuthenticated();
+  const cardTabBtn = document.querySelector('[data-add-tab="card"]');
+  const staplesTabBtn = document.querySelector('[data-add-tab="staples"]');
+  cardTabBtn?.classList.toggle('hidden', !authed);
+  staplesTabBtn?.classList.toggle('hidden', !authed);
+  document.querySelector('.dest-bar')?.classList.toggle('hidden', !authed);
+  document.querySelector('.tier-create-bar')?.classList.toggle('hidden', !authed);
+
+  if (!authed && (activeAddTab === 'card' || activeAddTab === 'staples')) {
+    activeAddTab = 'voucher';
+  }
+  document
+    .querySelectorAll('[data-add-tab]')
+    .forEach((b) => b.classList.toggle('active', b.dataset.addTab === activeAddTab));
+  els.tabCard?.classList.toggle('hidden', !authed || activeAddTab !== 'card');
+  els.tabStaples?.classList.toggle('hidden', !authed || activeAddTab !== 'staples');
+  els.tabVoucher?.classList.toggle('hidden', activeAddTab !== 'voucher');
+  els.tabRaffle?.classList.toggle('hidden', activeAddTab !== 'raffle');
+}
+
 function syncCreditAutoPrizes() {
   const authed = isUserAuthenticated();
   if (!authed && state.profitMode === 'entry') {
     state.profitMode = 'fixed';
   }
+  if (state.profitMode === 'fixed-prizes') {
+    creditAutoApplied = false;
+    state.prizes = state.prizes.filter((p) => !p.fromSimulator);
+    if (!authed) {
+      state.tierTargets = [];
+      activeTierTarget = 0;
+    }
+    lastCreditEq = null;
+    return null;
+  }
   if (!authed || creditAutoApplied) {
     const { eq, nonSimPrizes } = computeCreditEquilibrium();
     lastCreditEq = eq;
-    const creditItems = buildCreditPrizeItems(eq.sim.rows, eq.storeMarginPct, state.currency);
-    state.prizes = authed ? [...nonSimPrizes, ...creditItems] : creditItems;
+    const effectivePlayers = simulatedPlayers !== null ? simulatedPlayers : state.players;
+    const creditItems = buildCreditPrizeItems(
+      eq.sim.rows,
+      eq.storeMarginPct,
+      state.currency,
+      effectivePlayers
+    );
+    state.prizes = [...nonSimPrizes, ...creditItems];
     if (!authed) {
       state.tierTargets = [];
       activeTierTarget = 0;
@@ -850,7 +922,10 @@ function applyAuthModeUI() {
   els.navWorkspace?.classList.toggle('hidden', !authed);
   els.btnOpenSave?.classList.toggle('hidden', !authed);
   els.btnApplyVouchers?.classList.toggle('hidden', !authed);
-  els.btnClearAutoVouchers?.classList.toggle('hidden', !(authed && creditAutoApplied));
+  els.btnClearAutoVouchers?.classList.toggle(
+    'hidden',
+    !(authed && creditAutoApplied && state.profitMode !== 'fixed-prizes')
+  );
   els.guestUpgradeCard?.classList.toggle('hidden', authed);
   els.tutorialGuestCta?.classList.toggle('hidden', authed);
   els.tutorialAuthSection?.classList.toggle('hidden', !authed);
@@ -864,25 +939,27 @@ function applyAuthModeUI() {
   // Hide Entry mode & full Prize Forge in guest mode
   const entryBtn = document.querySelector('[data-mode="entry"]');
   if (entryBtn) entryBtn.classList.toggle('hidden', !authed);
+  syncGuestComposerTabs();
+
+  const panelsSection = $('prize-panels-section');
   if (!authed) {
     if (state.profitMode === 'entry') state.profitMode = 'fixed';
+    const showGuestFixedPrizes = state.profitMode === 'fixed-prizes';
     els.stapleListsCard?.classList.add('hidden');
-    els.composerCard?.classList.add('hidden');
-    const panelsSection = $('prize-panels-section');
-    panelsSection?.classList.add('hidden');
+    els.composerCard?.classList.toggle('hidden', !showGuestFixedPrizes);
+    panelsSection?.classList.toggle('hidden', !showGuestFixedPrizes);
     els.profitAdviceBanner?.classList.add('hidden');
     if (els.vsimSubtitle) {
       els.vsimSubtitle.textContent =
-        'Reparte siempre el 100% de lo recaudado en crédito de tienda; añade tu beneficio y tu margen.';
+        'Calcula el crédito disponible según el % a repartir del recaudado, descontando el PVP de premios no-vale.';
     }
     syncCreditAutoPrizes();
   } else {
     els.composerCard?.classList.remove('hidden');
-    const panelsSection = $('prize-panels-section');
     panelsSection?.classList.remove('hidden');
     if (els.vsimSubtitle) {
       els.vsimSubtitle.textContent =
-        'Reparte siempre el 100% de lo recaudado en crédito de tienda; edita puestos, % y añade los que necesites.';
+        'Calcula el crédito disponible según el % a repartir del recaudado, descontando el PVP de los premios no-vale ya seleccionados.';
     }
     ensureExamplePoolsLoaded();
   }
@@ -982,6 +1059,14 @@ function syncControlsFromState() {
     btn.classList.toggle('active', Number(btn.dataset.players) === Number(state.players));
   });
 
+  const authed = isUserAuthenticated();
+  const entryBtn = document.querySelector('[data-mode="entry"]');
+  if (entryBtn) entryBtn.classList.toggle('hidden', !authed);
+  syncGuestComposerTabs();
+  const showComposerAndPanels = authed || state.profitMode === 'fixed-prizes';
+  els.composerCard?.classList.toggle('hidden', !showComposerAndPanels);
+  $('prize-panels-section')?.classList.toggle('hidden', !showComposerAndPanels);
+
   els.groupFixed.classList.toggle('hidden', state.profitMode !== 'fixed');
   els.groupPercent.classList.toggle('hidden', state.profitMode !== 'percent');
   els.groupEntry.classList.toggle('hidden', state.profitMode !== 'entry');
@@ -992,7 +1077,9 @@ function syncControlsFromState() {
         ? 'Cambia de modo en la barra superior. La entrada base permanece fija al subir tramos.'
         : state.profitMode === 'fixed'
           ? 'Cambia de modo en la barra superior. Calcula la entrada para asegurar tu beneficio fijo.'
-          : 'Cambia de modo en la barra superior. Calcula la entrada aplicando tu margen sobre el coste total.';
+          : state.profitMode === 'fixed-prizes'
+            ? 'Asigna un % de margen independiente a cada premio para calcular la entrada recomendada.'
+            : 'Cambia de modo en la barra superior. Calcula la entrada aplicando tu margen sobre el coste total.';
   }
 }
 
@@ -1237,7 +1324,7 @@ function buildPrizeRow(item, result, tiers) {
     sub.appendChild(verBtn);
   }
 
-  if (tiers.length > 1) {
+  if (tiers.length > 1 && isUserAuthenticated()) {
     const moveSel = document.createElement('select');
     moveSel.className = 'tier-move-sel';
     moveSel.setAttribute('aria-label', `Mover ${item.name} de tramo`);
@@ -1388,6 +1475,31 @@ function buildPrizeRow(item, result, tiers) {
   tdSub.textContent = formatMoney(item.lineTotal, result.currency);
   tr.appendChild(tdSub);
 
+  if (state.profitMode === 'fixed-prizes') {
+    const tdMargin = document.createElement('td');
+    tdMargin.className = 'num';
+    const marginInput = document.createElement('input');
+    marginInput.type = 'number';
+    marginInput.min = '0';
+    marginInput.max = '99';
+    marginInput.step = '1';
+    marginInput.className = 'row-input row-margin';
+    marginInput.value = String(item.marginPct ?? 0);
+    marginInput.setAttribute('aria-label', `Margen (%) para ${item.name}`);
+    marginInput.addEventListener('change', () => {
+      const parsed = Number(String(marginInput.value).replace(',', '.'));
+      const clamped = Number.isFinite(parsed) ? Math.min(99, Math.max(0, parsed)) : 0;
+      updatePrize(item.id, { marginPct: clamped });
+    });
+    tdMargin.appendChild(marginInput);
+    tr.appendChild(tdMargin);
+
+    const tdContrib = document.createElement('td');
+    tdContrib.className = 'num contrib-cell';
+    tdContrib.textContent = formatMoney(item.prizeContribution ?? item.lineTotal, result.currency);
+    tr.appendChild(tdContrib);
+  }
+
   // Delete
   const tdDel = document.createElement('td');
   const delBtn = document.createElement('button');
@@ -1407,8 +1519,10 @@ function buildPrizeRow(item, result, tiers) {
 }
 
 function renderPrizePanels(result) {
+  const authed = isUserAuthenticated();
+  const isFixedPrizes = state.profitMode === 'fixed-prizes';
   const cur = result.currency;
-  const scenarios = Array.isArray(result.tierScenarios) ? result.tierScenarios : [];
+  const scenarios = authed && Array.isArray(result.tierScenarios) ? result.tierScenarios : [];
   const tiers = [
     { minPlayers: 0, scenario: null },
     ...scenarios.map((s) => ({ minPlayers: s.minPlayers, scenario: s })),
@@ -1423,6 +1537,7 @@ function renderPrizePanels(result) {
     const items = result.prizeItems.filter((i) => (i.minPlayers || 0) === mp);
     const tierMarket = items.reduce((s, i) => s + (i.marketLineTotal || 0), 0);
     const tierCost = items.reduce((s, i) => s + (i.lineTotal || 0), 0);
+    const tierContrib = items.reduce((s, i) => s + (i.prizeContribution ?? i.lineTotal ?? 0), 0);
 
     const panel = document.createElement('article');
     panel.className = 'tier-panel';
@@ -1510,6 +1625,28 @@ function renderPrizePanels(result) {
     }
     if (stats.textContent) actions.appendChild(stats);
 
+    if (isConditional && authed && state.profitMode === 'entry') {
+      const copyPrevBtn = document.createElement('button');
+      copyPrevBtn.type = 'button';
+      copyPrevBtn.className = 'mac-btn mac-btn-secondary mac-btn-sm btn-copy-prev-tier';
+      copyPrevBtn.dataset.copyTier = String(mp);
+      copyPrevBtn.textContent = 'Copiar tramo anterior';
+      copyPrevBtn.addEventListener('click', () => {
+        const nextPrizes = copyTierPrizes(state.prizes, mp, {
+          tierTargets: state.tierTargets,
+          idFactory: makeId,
+        });
+        if (nextPrizes.length === state.prizes.length) {
+          showToast('El tramo anterior no tiene premios para copiar.');
+          return;
+        }
+        state.prizes = nextPrizes;
+        render();
+        showToast(`Premios copiados al tramo ≥${mp}.`);
+      });
+      actions.appendChild(copyPrevBtn);
+    }
+
     if (isConditional) {
       const isSimHere = simulatedPlayers === mp;
       const simBtn = document.createElement('button');
@@ -1523,18 +1660,20 @@ function renderPrizePanels(result) {
       actions.appendChild(simBtn);
     }
 
-    const addHereBtn = document.createElement('button');
-    addHereBtn.type = 'button';
-    addHereBtn.className = `mac-btn ${
-      activeTierTarget === mp ? 'mac-btn-primary' : 'mac-btn-secondary'
-    } mac-btn-sm`;
-    addHereBtn.textContent = '+ Añadir aquí';
-    addHereBtn.addEventListener('click', () => {
-      activeTierTarget = mp;
-      render();
-      els.composerCard?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    });
-    actions.appendChild(addHereBtn);
+    if (authed) {
+      const addHereBtn = document.createElement('button');
+      addHereBtn.type = 'button';
+      addHereBtn.className = `mac-btn ${
+        activeTierTarget === mp ? 'mac-btn-primary' : 'mac-btn-secondary'
+      } mac-btn-sm`;
+      addHereBtn.textContent = '+ Añadir aquí';
+      addHereBtn.addEventListener('click', () => {
+        activeTierTarget = mp;
+        render();
+        els.composerCard?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
+      actions.appendChild(addHereBtn);
+    }
 
     if (isConditional) {
       const delTierBtn = document.createElement('button');
@@ -1575,8 +1714,9 @@ function renderPrizePanels(result) {
         const table = document.createElement('table');
         table.className = 'prize-table';
         const thead = document.createElement('thead');
-        thead.innerHTML =
-          '<tr><th>Premio</th><th>Puesto</th><th>Estado</th><th>Cant.</th><th class="num">Mercado</th><th class="num">Coste</th><th class="num">Subtotal</th><th></th></tr>';
+        thead.innerHTML = isFixedPrizes
+          ? '<tr><th>Premio</th><th>Puesto</th><th>Estado</th><th>Cant.</th><th class="num">Mercado</th><th class="num">Coste</th><th class="num">Subtotal</th><th class="num">Margen (%)</th><th class="num">Aportación</th><th></th></tr>'
+          : '<tr><th>Premio</th><th>Puesto</th><th>Estado</th><th>Cant.</th><th class="num">Mercado</th><th class="num">Coste</th><th class="num">Subtotal</th><th></th></tr>';
         const tbody = document.createElement('tbody');
         for (const item of items) tbody.appendChild(buildPrizeRow(item, result, tiers));
         table.append(thead, tbody);
@@ -1585,10 +1725,21 @@ function renderPrizePanels(result) {
 
         const foot = document.createElement('div');
         foot.className = 'tier-panel-foot';
-        foot.innerHTML = `<span>Subtotal mercado <strong>${formatMoney(
-          tierMarket,
-          cur
-        )}</strong></span><span>Subtotal coste <strong>${formatMoney(tierCost, cur)}</strong></span>`;
+        foot.innerHTML = isFixedPrizes
+          ? `<span>Subtotal mercado <strong>${formatMoney(
+              tierMarket,
+              cur
+            )}</strong></span><span>Subtotal coste <strong>${formatMoney(
+              tierCost,
+              cur
+            )}</strong></span><span>Subtotal aportación <strong>${formatMoney(
+              tierContrib,
+              cur
+            )}</strong></span>`
+          : `<span>Subtotal mercado <strong>${formatMoney(
+              tierMarket,
+              cur
+            )}</strong></span><span>Subtotal coste <strong>${formatMoney(tierCost, cur)}</strong></span>`;
         panel.appendChild(foot);
       }
     }
@@ -1650,42 +1801,74 @@ function renderVoucherSimulator(result) {
   panelsSection?.classList.toggle('is-collapsed', tiersSectionCollapsed);
   els.btnToggleTiersSection?.setAttribute('aria-expanded', tiersSectionCollapsed ? 'false' : 'true');
 
-  const { eq } = computeCreditEquilibrium();
+  const { eq } = computeCreditEquilibrium(result.entryFee);
   const sim = eq.sim;
   const storeMarginPct = eq.storeMarginPct;
   lastVoucherSim = { sim, storeMarginPct, eq };
 
   if (els.vsimAutoPool) {
-    els.vsimAutoPool.textContent = formatMoney(eq.poolFaceValue, result.currency);
+    els.vsimAutoPool.textContent = formatMoney(sim.poolFaceValue, result.currency);
   }
   if (els.vsimPoolNote) {
-    els.vsimPoolNote.textContent =
-      eq.poolFaceValue > 0
-        ? `Pagados ${formatMoney(eq.poolFaceValue, result.currency)} → entregas ${formatMoney(eq.poolFaceValue, result.currency)} en crédito`
-        : 'Si pagan 100, entregas 100 en crédito';
+    els.vsimPoolNote.textContent = `Bote (${eq.distributePct}%): ${formatMoney(
+      sim.grossPoolFace,
+      result.currency
+    )} − No-vale: ${formatMoney(sim.nonVoucherMarketTotal, result.currency)}`;
   }
   if (els.vsimAlert) {
+    const alerts = [];
     if (eq.reason === 'zero_store_margin') {
-      els.vsimAlert.textContent =
-        'Con margen de tienda 0%, entregar el 100% recaudado en crédito no genera beneficio. Sube el margen de tienda (> 0%) para cubrir tu beneficio objetivo.';
-      els.vsimAlert.classList.remove('hidden');
+      alerts.push(
+        'Con margen de tienda 0%, entregar el 100% recaudado en crédito no genera beneficio. Sube el margen de tienda (> 0%) para cubrir tu beneficio objetivo.'
+      );
+    } else if (eq.reason === 'pot_exceeds_margin') {
+      alerts.push(
+        `Con un ${eq.distributePct}% a repartir y margen de tienda del ${storeMarginPct}%, el bote supera lo cubierto por el margen. Baja el % a repartir o sube el margen de tienda.`
+      );
     } else if (eq.reason === 'margin_exceeds_cap') {
-      els.vsimAlert.textContent = `El % de margen pedido supera el máximo alcanzable con un margen de tienda del ${storeMarginPct}% (máximo ~${eq.maxProfitPct.toFixed(1)}%). Baja el % de margen o sube el margen de tienda.`;
-      els.vsimAlert.classList.remove('hidden');
+      alerts.push(
+        `El % de margen pedido supera el máximo alcanzable con un margen de tienda del ${storeMarginPct}% (máximo ~${eq.maxProfitPct.toFixed(1)}%). Baja el % de margen o sube el margen de tienda.`
+      );
     } else if (eq.reason === 'zero_fixed_cost') {
-      els.vsimAlert.textContent =
-        'Sin gastos fijos ni otros premios, el % de beneficio lo determina únicamente tu margen de tienda. Añade gastos fijos o cambia a Beneficio fijo para resolver la entrada exacta.';
-      els.vsimAlert.classList.remove('hidden');
-    } else {
-      els.vsimAlert.textContent = '';
-      els.vsimAlert.classList.add('hidden');
+      alerts.push(
+        'Sin gastos fijos ni otros premios, el % de beneficio lo determina únicamente tu margen de tienda. Añade gastos fijos o cambia a Beneficio fijo para resolver la entrada exacta.'
+      );
     }
+    if (sim.isPoolExhausted) {
+      const excessText =
+        sim.poolExcess > 0.005
+          ? ` (exceso de ${formatMoney(sim.poolExcess, result.currency)})`
+          : '';
+      alerts.push(
+        `Los premios no-vale seleccionados (${formatMoney(
+          sim.nonVoucherMarketTotal,
+          result.currency
+        )} PVP) igualan o superan el bote asignado (${formatMoney(
+          sim.grossPoolFace,
+          result.currency
+        )})${excessText}. El crédito disponible queda en 0.`
+      );
+    }
+    els.vsimAlert.textContent = alerts.join(' · ');
+    els.vsimAlert.classList.toggle('hidden', alerts.length === 0);
   }
-  els.btnClearAutoVouchers?.classList.toggle('hidden', !(isUserAuthenticated() && creditAutoApplied));
+  const isFixedPrizes = state.profitMode === 'fixed-prizes';
+  const showClearAuto = isUserAuthenticated() && creditAutoApplied && !isFixedPrizes;
+  els.btnClearAutoVouchers?.classList.toggle('hidden', !showClearAuto);
   if (els.btnApplyVouchers) {
-    els.btnApplyVouchers.textContent = creditAutoApplied
-      ? 'Actualizar vales automáticos'
-      : 'Aplicar vales al torneo';
+    if (isFixedPrizes) {
+      els.btnApplyVouchers.textContent = 'Añadir vales al torneo';
+      els.btnApplyVouchers.classList.remove('is-auto-active');
+      els.btnApplyVouchers.setAttribute('aria-pressed', 'false');
+    } else if (creditAutoApplied) {
+      els.btnApplyVouchers.textContent = 'Actualizar vales automáticos';
+      els.btnApplyVouchers.classList.add('is-auto-active');
+      els.btnApplyVouchers.setAttribute('aria-pressed', 'true');
+    } else {
+      els.btnApplyVouchers.textContent = 'Aplicar vales al torneo';
+      els.btnApplyVouchers.classList.remove('is-auto-active');
+      els.btnApplyVouchers.setAttribute('aria-pressed', 'false');
+    }
   }
 
   if (els.vsimCollapsedSummary) {
@@ -1750,7 +1933,7 @@ function renderVoucherSimulator(result) {
     placeInp.addEventListener('change', () => {
       const nextPlace = placeInp.value.trim() || `${idx + 1}º`;
       shareRow.place = nextPlace;
-      const mult = getPlaceMultiplier(nextPlace);
+      const mult = getPlaceMultiplier(nextPlace, state.players);
       if (mult >= 1) shareRow.recipients = mult;
       els.vsimPreset.value = 'custom';
       render();
@@ -1825,7 +2008,7 @@ function renderVoucherSimulator(result) {
     els.vsimTbody.appendChild(tr);
   });
 
-  const poolModeText = `Bote = 100% recaudado (${formatMoney(eq.poolFaceValue, result.currency)})`;
+  const poolModeText = `Bote (${eq.distributePct}% − no-vale): ${formatMoney(sim.poolFaceValue, result.currency)}`;
   els.vsimRemainder.textContent =
     sim.remainderFace > 0.005
       ? `${poolModeText} · Sobrante por redondeo: ${formatMoney(sim.remainderFace, result.currency)}`
@@ -1838,7 +2021,7 @@ function applySlopeToState(entryFee, revenueAtPlayers, cost) {
     state.targetProfit = Math.max(0, Math.round(revenueAtPlayers - cost));
   } else if (state.profitMode === 'percent') {
     if (cost > 0) state.targetProfitPct = Math.max(0, Math.round((revenueAtPlayers / cost - 1) * 100));
-  } else {
+  } else if (state.profitMode === 'entry') {
     state.fixedEntryFee = Math.max(0, Math.round(entryFee * 2) / 2);
   }
 }
@@ -2115,9 +2298,10 @@ function render() {
   const eq = syncCreditAutoPrizes();
   saveState();
   syncControlsFromState();
-  const calcOverrides = eq
-    ? { lockedEntryFee: eq.entryFee, lockedRawEntryFee: eq.rawEntryFee }
-    : {};
+  const calcOverrides =
+    eq && state.profitMode !== 'fixed-prizes'
+      ? { lockedEntryFee: eq.entryFee, lockedRawEntryFee: eq.rawEntryFee }
+      : {};
   const result = calcTournament(getCalcInput(calcOverrides));
   syncTierTargets(result);
   renderSummary(result);
@@ -2128,7 +2312,14 @@ function render() {
   } else {
     els.profitAdviceBanner?.classList.add('hidden');
     els.stapleListsCard?.classList.add('hidden');
+    if (state.profitMode === 'fixed-prizes') {
+      renderPrizePanels(result);
+    } else {
+      els.prizePanels.textContent = '';
+      els.prizeGrandTotals?.classList.add('hidden');
+    }
   }
+  const allowChartSlopeEdit = state.profitMode !== 'fixed-prizes';
   renderBreakEvenChart(els.breakevenChart, {
     totalCost: result.totalCost,
     prizeTotal: result.prizeTotal,
@@ -2139,38 +2330,45 @@ function render() {
     currency: result.currency,
     prizeItems: result.prizeItems,
     tierCutoffs: result.tierCutoffs,
-    onPreviewSlope: ({ entryFee, revenueAtPlayers }) => {
-      applySlopeToState(entryFee, revenueAtPlayers, result.baseTotalCost);
-      syncControlsFromState();
-      renderSummary(calcTournament(getCalcInput()));
-    },
-    onCommitSlope: ({ entryFee, revenueAtPlayers }) => {
-      applySlopeToState(entryFee, revenueAtPlayers, result.baseTotalCost);
-      render();
-      showToast(
-        `Pendiente fijada: entrada ~${formatMoney(entryFee, state.currency)} · beneficio ${formatMoney(
-          revenueAtPlayers - result.baseTotalCost,
-          state.currency
-        )}`
-      );
-    },
-    onSelectPoint: ({ players: n, revenue }) => {
-      const cost = result.baseTotalCost;
-      const np = Math.max(1, Math.round(n));
-      simulatedPlayers = null;
-      state.players = np;
-      if (state.profitMode === 'fixed') {
-        state.targetProfit = Math.max(0, Math.round(revenue - cost));
-      } else if (state.profitMode === 'percent') {
-        if (cost > 0) state.targetProfitPct = Math.max(0, Math.round((revenue / cost - 1) * 100));
-      } else {
-        state.fixedEntryFee = Math.max(0, Math.round((revenue / np) * 2) / 2);
-      }
-      render();
-      showToast(
-        `Fijado: ${np} jugadores base · beneficio objetivo ${formatMoney(revenue - cost, state.currency)}`
-      );
-    },
+    onPreviewSlope: allowChartSlopeEdit
+      ? ({ entryFee, revenueAtPlayers }) => {
+          applySlopeToState(entryFee, revenueAtPlayers, result.baseTotalCost);
+          syncControlsFromState();
+          renderSummary(calcTournament(getCalcInput()));
+        }
+      : null,
+    onCommitSlope: allowChartSlopeEdit
+      ? ({ entryFee, revenueAtPlayers }) => {
+          applySlopeToState(entryFee, revenueAtPlayers, result.baseTotalCost);
+          render();
+          showToast(
+            `Pendiente fijada: entrada ~${formatMoney(entryFee, state.currency)} · beneficio ${formatMoney(
+              revenueAtPlayers - result.baseTotalCost,
+              state.currency
+            )}`
+          );
+        }
+      : null,
+    onSelectPoint: allowChartSlopeEdit
+      ? ({ players: n, revenue }) => {
+          if (state.profitMode === 'fixed-prizes') return;
+          const cost = result.baseTotalCost;
+          const np = Math.max(1, Math.round(n));
+          simulatedPlayers = null;
+          state.players = np;
+          if (state.profitMode === 'fixed') {
+            state.targetProfit = Math.max(0, Math.round(revenue - cost));
+          } else if (state.profitMode === 'percent') {
+            if (cost > 0) state.targetProfitPct = Math.max(0, Math.round((revenue / cost - 1) * 100));
+          } else if (state.profitMode === 'entry') {
+            state.fixedEntryFee = Math.max(0, Math.round((revenue / np) * 2) / 2);
+          }
+          render();
+          showToast(
+            `Fijado: ${np} jugadores base · beneficio objetivo ${formatMoney(revenue - cost, state.currency)}`
+          );
+        }
+      : null,
   });
   renderPayoutChart(
     els.payoutChart,
@@ -2881,6 +3079,10 @@ document.querySelectorAll('[data-currency]').forEach((btn) => {
 document.querySelectorAll('[data-mode]').forEach((btn) => {
   btn.addEventListener('click', () => {
     state.profitMode = btn.dataset.mode;
+    if (state.profitMode === 'fixed-prizes') {
+      creditAutoApplied = false;
+      state.prizes = state.prizes.filter((p) => !p.fromSimulator);
+    }
     render();
   });
 });
@@ -2912,6 +3114,9 @@ els.rounding.addEventListener('change', () => {
 
 els.btnReset.addEventListener('click', () => {
   state = defaultState();
+  if (!isUserAuthenticated() && state.profitMode === 'entry') {
+    state.profitMode = 'fixed';
+  }
   simulatedPlayers = null;
   activeTierTarget = 0;
   creditAutoApplied = false;
@@ -2919,6 +3124,7 @@ els.btnReset.addEventListener('click', () => {
   vsimCollapsed = false;
   tiersSectionCollapsed = false;
   collapsedTierPanels.clear();
+  if (els.vsimDistPct) els.vsimDistPct.value = '100';
   if (els.vsimPreset) els.vsimPreset.value = 'top4';
   seedVsimSharesFromPreset('top4', state.players);
   exampleBudgetPct = 85;
@@ -3733,10 +3939,15 @@ async function refreshHistoryView() {
         state = {
           ...defaultState(),
           ...item.config,
+          profitMode: migrateProfitMode(item.config.profitMode),
           prizes: Array.isArray(item.config.prizes)
             ? item.config.prizes.map((p) => ({ ...p, id: p.id || makeId() }))
             : [],
         };
+        if (state.profitMode === 'fixed-prizes') {
+          creditAutoApplied = false;
+          state.prizes = state.prizes.filter((p) => !p.fromSimulator);
+        }
         render();
         switchView('designer');
         showToast(`Plantilla "${item.name}" cargada`);
@@ -3906,7 +4117,7 @@ els.vsimPreset?.addEventListener('change', () => {
 
 els.btnVsimAddRow?.addEventListener('click', () => {
   const place = suggestNextPlaceLabel();
-  const recipients = getPlaceMultiplier(place);
+  const recipients = getPlaceMultiplier(place, state.players);
   vsimCustomShares.push({ place, recipients, sharePct: 10 });
   els.vsimPreset.value = 'custom';
   render();
@@ -3929,7 +4140,7 @@ els.btnVsimNormalize?.addEventListener('click', () => {
   showToast('Porcentajes normalizados al 100%.');
 });
 
-[els.vsimMargin, els.vsimRounding].forEach((el) => {
+[els.vsimDistPct, els.vsimMargin, els.vsimRounding].forEach((el) => {
   if (!el) return;
   const handler = () => render();
   el.addEventListener('input', handler);
@@ -3945,11 +4156,45 @@ els.btnClearAutoVouchers?.addEventListener('click', () => {
 });
 
 els.btnApplyVouchers.addEventListener('click', () => {
+  if (state.profitMode === 'fixed-prizes') {
+    creditAutoApplied = false;
+    state.prizes = state.prizes.filter((p) => !p.fromSimulator);
+    const derivedEntryFee = calcTournament(getCalcInput()).entryFee;
+    const { eq } = computeCreditEquilibrium(derivedEntryFee);
+    const effectivePlayers = simulatedPlayers !== null ? simulatedPlayers : state.players;
+    const staticItems = buildCreditPrizeItems(
+      eq.sim.rows,
+      eq.storeMarginPct,
+      state.currency,
+      effectivePlayers
+    ).map((item) => ({
+      ...item,
+      id: makeId(),
+      fromSimulator: false,
+      marginPct: 0,
+    }));
+
+    if (staticItems.length === 0) {
+      showToast('No hay crédito disponible para añadir vales.');
+      render();
+      return;
+    }
+
+    state.prizes = [...state.prizes, ...staticItems];
+    saveState();
+    showToast(
+      `${staticItems.length} ${staticItems.length === 1 ? 'vale añadido' : 'vales añadidos'} como premios editables (${eq.distributePct}% recaudado − no-vale).`
+    );
+    render();
+    return;
+  }
+
   creditAutoApplied = true;
   render();
   const count = lastCreditEq?.sim?.rows?.filter((r) => r.perPlayerFace > 0).length || 0;
+  const distPct = lastCreditEq?.distributePct ?? 100;
   showToast(
-    `Vales automáticos activos (${count} tramos · bote = 100% recaudado).`
+    `Vales automáticos activos (${count} tramos · ${distPct}% recaudado − no-vale).`
   );
 });
 
@@ -4097,7 +4342,7 @@ const btnThemeToggle = $('btn-theme-toggle');
 const themeToggleLabel = $('theme-toggle-label');
 
 function normalizeTheme(themeName) {
-  if (themeName === 'space-marines' || themeName === 'light' || themeName === 'eldar') {
+  if (themeName === 'space-marines' || themeName === 'light') {
     return 'space-marines';
   }
   return 'chaos';

@@ -28,7 +28,7 @@ const GUEST_SCENES = [
     id: 'mode',
     title: '1. Modo de cálculo arriba',
     caption:
-      'El selector superior agrupa la calculadora en modos claros: Beneficio fijo o % Margen. Siempre fijo junto a los KPIs.',
+      'El selector superior agrupa la calculadora en modos claros: Beneficio fijo o Premios fijos. Siempre fijo junto a los KPIs.',
     duration: 7800,
     target: '[data-tut-target="mode"]',
     calloutPos: 'bottom',
@@ -176,7 +176,7 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
   const modeSwitcher = el('div', { className: 'tut-mode-bar', 'data-tut-target': 'mode' });
   const mEntry = el('span', { className: 'tut-mode-pill tut-auth-only' }, 'Entrada fija');
   const mFixed = el('span', { className: 'tut-mode-pill is-active' }, 'Beneficio fijo');
-  const mPct = el('span', { className: 'tut-mode-pill' }, '% Margen');
+  const mPct = el('span', { className: 'tut-mode-pill' }, 'Premios fijos');
   modeSwitcher.append(mEntry, mFixed, mPct);
 
   const kpiStrip = el('div', { className: 'tut-kpi-strip' });
@@ -661,7 +661,7 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
           triggerRipple(pt.x, pt.y);
           mFixed.classList.remove('is-active');
           mPct.classList.add('is-active');
-          marginVal.textContent = 'Margen: 50%';
+          marginVal.textContent = 'Premios fijos · margen/premio';
           kpiEntryVal.textContent = '7,00 €';
           kpiProfitVal.textContent = '44,80 €';
         }, 1200);

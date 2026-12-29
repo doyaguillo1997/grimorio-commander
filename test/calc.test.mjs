@@ -1,19 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {
   CEDH_TOP_STAPLE_NAMES,
+  MAX_PRIZE_MARGIN_PCT,
   buildCommanderExampleLists,
+  buildCreditPrizeItems,
   buildTournamentRecord,
   calcBreakEvenSeries,
   calcCedhDistribution,
   calcCostAtPlayers,
+  calcCreditPotAvailable,
   calcExampleCardCost,
   calcPayouts,
+  calcPrizeMarginContribution,
   calcPrizeUnitPrice,
   calcProfitTargetAdvice,
   calcTemporalInsights,
   calcTournament,
   calcVoucherDistribution,
+  copyTierPrizes,
   getMarketPrice,
   getPlaceMultiplier,
   isCedhStaple,
@@ -957,4 +963,426 @@ test('salt-scores sorts known salty cards descending and preserves EDHREC order 
   ];
   const sorted = sortCardsBySalt(input, map).map((c) => c.name);
   assert.deepEqual(sorted, ['Stasis', 'Armageddon', 'Rhystic Study', 'Sol Ring', 'Arcane Signet']);
+});
+
+test('R1: calcPrizeMarginContribution validates, clamps negative to 0 and >=100 to 99', () => {
+  assert.equal(MAX_PRIZE_MARGIN_PCT, 99);
+
+  const m0 = calcPrizeMarginContribution(40, 0);
+  assert.deepEqual(m0, {
+    cost: 40,
+    marginPct: 0,
+    safeMarginPct: 0,
+    marginClamped: false,
+    contribution: 40,
+  });
+
+  const m20 = calcPrizeMarginContribution(40, 20);
+  assert.equal(m20.safeMarginPct, 20);
+  assert.equal(m20.marginClamped, false);
+  assert.equal(m20.contribution, 50);
+
+  const mNeg = calcPrizeMarginContribution(30, -15);
+  assert.equal(mNeg.safeMarginPct, 0);
+  assert.equal(mNeg.marginClamped, false);
+  assert.equal(mNeg.contribution, 30);
+
+  const m99 = calcPrizeMarginContribution(10, 99);
+  assert.equal(m99.safeMarginPct, 99);
+  assert.equal(m99.marginClamped, false);
+  assert.equal(m99.contribution, 1000);
+
+  for (const raw of [100, 125]) {
+    const clamped = calcPrizeMarginContribution(10, raw);
+    assert.equal(clamped.safeMarginPct, 99);
+    assert.equal(clamped.marginClamped, true);
+    assert.equal(clamped.contribution, 1000);
+  }
+});
+
+test('R1: calcTournament & buildTournamentRecord compute fixed-prizes mode with independent margins and rounding', () => {
+  // Prize 1: cost 40, margin 20% => 50
+  // Prize 2: voucher face 25, storeMarginPct 40% => cost 15, margin 50% => 30
+  // Prize 3: sealed cost 10 * qty 2 = 20, margin 100% clamped to 99% => 2000; test normal + clamped cases
+  const prizes = [
+    { id: 'c1', kind: 'card', name: 'Card A', qty: 1, place: '1º', prices: { eur: '40.00' }, marginPct: 20 },
+    { id: 'v1', kind: 'voucher', name: 'Vale 25', qty: 1, place: '2º', faceValue: 25, storeMarginPct: 40, marginPct: 50 },
+    { id: 's1', kind: 'sealed', name: 'Pack', qty: 2, place: '3º-4º', manualCost: 5, marketValue: 6, marginPct: -10 },
+  ];
+  // Prize 3 totalQty = 2 * 2 = 4, cost = 20, margin = 0% => 20
+  // Sum contributions = 50 + 30 + 20 = 100; + extraCosts 12 = 112; / 10 players = 11.2 -> roundUpToStep(0.5) = 11.5
+  const res = calcTournament({
+    players: 10,
+    currency: 'eur',
+    profitMode: 'fixed-prizes',
+    extraCosts: 12,
+    roundingStep: 0.5,
+    prizes,
+  });
+
+  assert.equal(res.profitMode, 'fixed-prizes');
+  assert.equal(res.prizeTotal, 75); // 40 + 15 + 20
+  assert.equal(res.totalCost, 87); // 75 + 12
+  assert.equal(res.requiredRevenue, 112);
+  assert.equal(res.rawEntryFee, 11.2);
+  assert.equal(res.entryFee, 11.5);
+  assert.equal(res.actualRevenue, 115);
+  assert.equal(res.actualProfit, 28);
+  assert.equal(res.prizeItems[0].prizeContribution, 50);
+  assert.equal(res.prizeItems[1].unitPrice, 15);
+  assert.equal(res.prizeItems[1].prizeContribution, 30);
+  assert.equal(res.prizeItems[2].marginPct, 0);
+  assert.equal(res.prizeItems[2].prizeContribution, 20);
+
+  // Clamped >=100% margin inside calcTournament + camelCase normalization
+  const clampedRes = calcTournament({
+    players: 8,
+    profitMode: 'fixedPrizes',
+    extraCosts: 0,
+    roundingStep: 1,
+    prizes: [{ id: 'x', kind: 'custom', name: 'X', qty: 1, place: '1º', manualPrice: 8, marginPct: 100 }],
+  });
+  assert.equal(clampedRes.profitMode, 'fixed-prizes');
+  assert.equal(clampedRes.prizeItems[0].marginPct, 99);
+  assert.equal(clampedRes.prizeItems[0].marginClamped, true);
+  assert.equal(clampedRes.prizeItems[0].prizeContribution, 800);
+  assert.equal(clampedRes.entryFee, 100);
+
+  // buildTournamentRecord preserves fixed-prizes and keeps legacy percent compatibility
+  const rec = buildTournamentRecord({
+    format: 'commander',
+    actualPlayers: 10,
+    config: {
+      currency: 'eur',
+      profitMode: 'fixed-prizes',
+      extraCosts: 12,
+      roundingStep: 0.5,
+      prizes,
+    },
+  });
+  assert.equal(rec.config.profitMode, 'fixed-prizes');
+  assert.equal(rec.metrics.entryFee, 11.5);
+  assert.equal(rec.metrics.netProfit, 28);
+});
+
+test('R2: copyTierPrizes copies from Base into first tier and chains to next tier with deep isolation', () => {
+  const basePrizes = [
+    {
+      id: 'b1',
+      kind: 'card',
+      name: 'Rhystic Study',
+      qty: 1,
+      place: '1º',
+      minPlayers: 0,
+      fromSimulator: true,
+      fromExampleList: true,
+      prices: { eur: '35.00', usd: '38.00' },
+    },
+    {
+      id: 'b2',
+      kind: 'voucher',
+      name: 'Vale 10€',
+      qty: 1,
+      place: '2º',
+      minPlayers: 0,
+      faceValue: 10,
+      storeMarginPct: 40,
+      fromSimulator: true,
+    },
+  ];
+
+  // Base (0) -> first conditional tier (16)
+  let seq = 0;
+  const after16 = copyTierPrizes(basePrizes, 16, {
+    tierTargets: [16, 32],
+    idFactory: () => `copy-${++seq}`,
+  });
+  assert.equal(after16.length, 4);
+  const t16Items = after16.filter((p) => p.minPlayers === 16);
+  assert.equal(t16Items.length, 2);
+  assert.notEqual(t16Items[0].id, basePrizes[0].id);
+  assert.notEqual(t16Items[1].id, basePrizes[1].id);
+  assert.equal(t16Items[0].fromSimulator, false);
+  assert.equal(t16Items[0].fromExampleList, false);
+  assert.equal(t16Items[1].fromSimulator, false);
+  assert.equal(t16Items[1].fromExampleList, false);
+
+  // Mutating copied item and its nested prices does not affect Base
+  t16Items[0].qty = 3;
+  t16Items[0].prices.eur = '99.00';
+  assert.equal(basePrizes[0].qty, 1);
+  assert.equal(basePrizes[0].prices.eur, '35.00');
+
+  // Tier 16 -> Tier 32 copies Tier 16 (not Base)
+  const after32 = copyTierPrizes(after16, 32, {
+    tierTargets: [16, 32],
+    idFactory: () => 'copy-1', // intentional collision to verify uniqueness guard
+  });
+  assert.equal(after32.length, 6);
+  const t32Items = after32.filter((p) => p.minPlayers === 32);
+  assert.equal(t32Items.length, 2);
+  assert.equal(t32Items[0].qty, 3);
+  assert.equal(t32Items[0].prices.eur, '99.00');
+
+  const allIds = after32.map((p) => p.id);
+  assert.equal(new Set(allIds).size, allIds.length);
+});
+
+test('R3: Participación scales getPlaceMultiplier, calcTournament, calcCostAtPlayers, and calcPayouts across all players', () => {
+  assert.equal(getPlaceMultiplier('Participación'), 1);
+  assert.equal(getPlaceMultiplier('Participación', 12), 12);
+  assert.equal(getPlaceMultiplier('Todos', 16), 16);
+  assert.equal(getPlaceMultiplier('Participación', 0), 0);
+
+  const res = calcTournament({
+    basePlayers: 8,
+    players: 12,
+    currency: 'eur',
+    profitMode: 'fixed-prizes',
+    extraCosts: 4,
+    roundingStep: 0.5,
+    tierTargets: [16],
+    prizes: [
+      { id: 'p1', kind: 'card', name: 'Top Card', qty: 1, place: '1º', prices: { eur: '20.00' }, marginPct: 0 },
+      { id: 'part', kind: 'sealed', name: 'Sobre Promo', qty: 1, place: 'Participación', manualCost: 3, marketValue: 5, marginPct: 0 },
+      { id: 't16part', kind: 'custom', name: 'Token Tier', qty: 1, minPlayers: 16, place: 'Participación', manualPrice: 1, marketValue: 2 },
+    ],
+  });
+
+  // Active at 12 players: Top Card (20) + Sobre Promo (12 * 3 = 36) = 56 cost; Market = 20 + 12 * 5 = 80
+  const partItem = res.prizeItems.find((i) => i.id === 'part');
+  assert.equal(partItem.placeMultiplier, 12);
+  assert.equal(partItem.totalQty, 12);
+  assert.equal(partItem.lineTotal, 36);
+  assert.equal(partItem.marketLineTotal, 60);
+  assert.equal(res.prizeTotal, 56);
+  assert.equal(res.prizeMarketTotal, 80);
+
+  // Base at 8 players: Top Card (20) + Sobre Promo (8 * 3 = 24) = 44; + 4 extra = 48; / 8 = 6
+  assert.equal(res.basePrizeTotal, 44);
+  assert.equal(res.entryFee, 6);
+
+  // Tier scenario at 16 players: Sobre Promo scales to 16*3=48, Token Tier adds 16*1=16
+  const s16 = res.tierScenarios[0];
+  assert.equal(s16.addedItems, 16);
+  assert.equal(s16.addedCost, 16);
+  assert.equal(s16.prizeCost, 20 + 48 + 16);
+
+  // calcCostAtPlayers scales Participación both with precomputed prizeItems and raw items
+  assert.equal(calcCostAtPlayers(res.prizeItems, 4, 10), 20 + 30 + 4);
+  assert.equal(calcCostAtPlayers(res.prizeItems, 4, 16), 20 + 48 + 16 + 4);
+  assert.equal(
+    calcCostAtPlayers(
+      [
+        { kind: 'sealed', place: 'Participación', qty: 2, manualCost: 2.5 },
+        { kind: 'card', place: '1º', qty: 1, prices: { eur: '10' } },
+      ],
+      5,
+      8
+    ),
+    8 * 2 * 2.5 + 10 + 5
+  );
+
+  // Payouts: 1st receives 20 + 5 = 25; positions 2..12 receive 5 each
+  assert.equal(res.payouts.positions[0].value, 25);
+  assert.equal(res.payouts.positions[1].value, 5);
+  assert.equal(res.payouts.positions[11].value, 5);
+  assert.equal(res.payouts.paidPlayers, 12);
+  assert.equal(res.payouts.feelGoodPct, 100);
+
+  // Raw calcPayouts without precomputed lineTotal
+  const rawPayout = calcPayouts(
+    [
+      { place: '1º', marketUnit: 15, qty: 1 },
+      { place: 'Participación', marketUnit: 4, qty: 1 },
+    ],
+    4,
+    5
+  );
+  assert.deepEqual(
+    rawPayout.positions.map((p) => p.value),
+    [19, 4, 4, 4]
+  );
+});
+
+test('R4: calcCreditPotAvailable, calcVoucherDistribution & solveCreditTournamentEquilibrium subtract non-voucher PVP and clamp at 0', () => {
+  // Pot = 200 * 80% = 160; non-voucher prizes = 45 + 15 = 60 (voucher ignored, inactive tier ignored) => available = 100
+  const pot = calcCreditPotAvailable({
+    revenue: 200,
+    distributePct: 80,
+    players: 16,
+    currency: 'eur',
+    prizes: [
+      { id: 'c1', kind: 'card', place: '1º', qty: 1, minPlayers: 0, prices: { eur: '45.00' }, manualPrice: 30 },
+      { id: 's1', kind: 'sealed', place: '2º', qty: 3, minPlayers: 0, manualCost: 3, marketValue: 5 },
+      { id: 'v1', kind: 'voucher', place: '3º-4º', qty: 1, minPlayers: 0, faceValue: 20 },
+      { id: 't32', kind: 'card', place: '1º', qty: 1, minPlayers: 32, prices: { eur: '99.00' } },
+    ],
+  });
+  assert.equal(pot.grossPoolFace, 160);
+  assert.equal(pot.nonVoucherMarketTotal, 60);
+  assert.equal(pot.availablePoolFace, 100);
+  assert.equal(pot.isPoolExhausted, false);
+  assert.equal(pot.poolExcess, 0);
+
+  // Exhausted / exceeded pot clamps at 0 and flags isPoolExhausted & poolExcess
+  const exhausted = calcCreditPotAvailable({
+    revenue: 100,
+    distributePct: 80,
+    nonVoucherMarketTotal: 95,
+  });
+  assert.equal(exhausted.grossPoolFace, 80);
+  assert.equal(exhausted.availablePoolFace, 0);
+  assert.equal(exhausted.isPoolExhausted, true);
+  assert.equal(exhausted.poolExcess, 15);
+
+  const exactTie = calcCreditPotAvailable({
+    revenue: 100,
+    distributePct: 100,
+    nonVoucherMarketTotal: 100,
+  });
+  assert.equal(exactTie.availablePoolFace, 0);
+  assert.equal(exactTie.isPoolExhausted, true);
+  assert.equal(exactTie.poolExcess, 0);
+
+  // calcVoucherDistribution uses available pot after non-voucher PVP
+  const dist = calcVoucherDistribution({
+    revenue: 200,
+    players: 16,
+    entryFee: 12.5,
+    distributePct: 80,
+    nonVoucherMarketTotal: 60,
+    storeMarginPct: 40,
+    preset: 'top4',
+    roundingStep: 1,
+  });
+  assert.equal(dist.grossPoolFace, 160);
+  assert.equal(dist.nonVoucherMarketTotal, 60);
+  assert.equal(dist.poolFaceValue, 100);
+  assert.equal(dist.isPoolExhausted, false);
+  assert.ok(dist.allocatedFace <= 100);
+
+  // solveCreditTournamentEquilibrium in fixed-prizes mode preserves passed fixedEntryFee
+  const eqFixedPrizes = solveCreditTournamentEquilibrium({
+    players: 10,
+    basePlayers: 10,
+    profitMode: 'fixed-prizes',
+    fixedEntryFee: 14,
+    distributePct: 80,
+    nonVoucherMarketTotal: 50,
+    storeMarginPct: 40,
+    voucherRoundingStep: 0,
+    preset: 'top4',
+  });
+  assert.equal(eqFixedPrizes.entryFee, 14);
+  assert.equal(eqFixedPrizes.actualRevenue, 140);
+  assert.equal(eqFixedPrizes.grossPoolFace, 112); // 140 * 80%
+  assert.equal(eqFixedPrizes.poolFaceValue, 62); // 112 - 50
+  assert.equal(eqFixedPrizes.sim.allocatedFace, 62);
+  assert.equal(eqFixedPrizes.isPoolExhausted, false);
+
+  // solveCreditTournamentEquilibrium in fixed mode with nonVoucherMarketTotal and distributePct
+  const eqFixed = solveCreditTournamentEquilibrium({
+    players: 10,
+    basePlayers: 10,
+    profitMode: 'fixed',
+    targetProfit: 40,
+    fixedBaseCost: 30,
+    fixedActiveCost: 30,
+    distributePct: 80,
+    nonVoucherMarketTotal: 50,
+    storeMarginPct: 40,
+    entryRoundingStep: 0,
+    voucherRoundingStep: 0,
+    preset: 'top4',
+  });
+  assert.equal(eqFixed.feasible, true);
+  // Check closed-form profit identity: rev - (poolFaceValue * (1 - 0.4) + fixedActiveCost) ~= targetProfit
+  assert.ok(Math.abs(eqFixed.sim.storeNetProfit - 40) < 0.05);
+});
+
+test('R5 & UI contracts: modes, no forbidden strings/inputs, themes, guest gating & simulator controls', () => {
+  const readPublic = (name) =>
+    fs.readFileSync(new URL(`../public/${name}`, import.meta.url), 'utf8');
+
+  const html = readPublic('index.html');
+  const appJs = readPublic('app.js');
+  const tutorialJs = readPublic('tutorial-player.js');
+  const stylesCss = readPublic('styles.css');
+
+  // Mode bar has Entrada fija, Beneficio fijo, Premios fijos and no % Margen / percent mode button
+  assert.match(html, /data-mode="entry"[^>]*>Entrada fija</);
+  assert.match(html, /data-mode="fixed"[^>]*>Beneficio fijo</);
+  assert.match(html, /data-mode="fixed-prizes"[^>]*>Premios fijos</);
+  assert.equal(/data-mode="percent"/.test(html), false);
+
+  // Zero "% Margen" or "eldar" or <input type="date"> across public UI files
+  for (const [name, content] of [
+    ['index.html', html],
+    ['app.js', appJs],
+    ['tutorial-player.js', tutorialJs],
+    ['styles.css', stylesCss],
+  ]) {
+    assert.equal(/% margen/i.test(content), false, `Forbidden "% Margen" found in public/${name}`);
+    assert.equal(/eldar/i.test(content), false, `Forbidden "eldar" found in public/${name}`);
+    assert.equal(/<input[^>]*type=["']date["']/i.test(content), false, `Forbidden type="date" in public/${name}`);
+  }
+
+  // Simulator distribute % input, copy prev tier button, guest auth gating, legacy migration & themes
+  assert.match(html, /id="vsim-dist-pct"/);
+  assert.match(appJs, /btn-copy-prev-tier/);
+  assert.match(appJs, /Copiar tramo anterior/);
+  assert.match(appJs, /function applyAuthModeUI\(\)/);
+  assert.match(appJs, /function syncGuestComposerTabs\(\)/);
+  assert.match(appJs, /mode === 'percent'[\s\S]*return 'fixed-prizes'/);
+  assert.match(tutorialJs, /Premios fijos/);
+  assert.match(stylesCss, /Chaos/);
+  assert.match(stylesCss, /:root\[data-theme="space-marines"\]/);
+
+  // Gate 2 UI contracts: effectivePlayers in buildCreditPrizeItems, fixed-prizes cleanup, static vouchers
+  const buildCreditCalls = appJs.match(/buildCreditPrizeItems\([\s\S]*?\)/g) || [];
+  assert.ok(buildCreditCalls.length >= 2, 'Expected buildCreditPrizeItems calls in syncCreditAutoPrizes and btnApplyVouchers');
+  for (const call of buildCreditCalls) {
+    assert.match(call, /,\s*effectivePlayers\s*\)/, `Expected effectivePlayers passed in: ${call}`);
+  }
+
+  assert.match(
+    appJs,
+    /function syncCreditAutoPrizes\(\)[\s\S]*?if\s*\(\s*state\.profitMode\s*===\s*'fixed-prizes'\s*\)\s*\{[\s\S]*?creditAutoApplied\s*=\s*false;[\s\S]*?state\.prizes\s*=\s*state\.prizes\.filter\(\(p\)\s*=>\s*!p\.fromSimulator\);/
+  );
+  assert.match(
+    appJs,
+    /els\.btnApplyVouchers\.addEventListener\(\s*'click'[\s\S]*?if\s*\(\s*state\.profitMode\s*===\s*'fixed-prizes'\s*\)\s*\{[\s\S]*?creditAutoApplied\s*=\s*false;[\s\S]*?state\.prizes\s*=\s*state\.prizes\.filter\(\(p\)\s*=>\s*!p\.fromSimulator\);[\s\S]*?buildCreditPrizeItems\([\s\S]*?effectivePlayers[\s\S]*?\)\.map\([\s\S]*?fromSimulator:\s*false[\s\S]*?state\.prizes\s*=\s*\[\.\.\.state\.prizes,\s*\.\.\.staticItems\]/
+  );
+});
+
+test('Gate 2: buildCreditPrizeItems keeps qty=1 for Participación/Todos and avoids N^2 in calcTournament', () => {
+  const N = 12;
+  const perPlayerFace = 5;
+  const storeMarginPct = 40; // unit cost = 3, market = 5
+
+  for (const place of ['Participación', 'Todos']) {
+    const rows = [{ place, recipients: N, perPlayerFace }];
+
+    for (const suppliedPlayers of [N, undefined]) {
+      const items = buildCreditPrizeItems(rows, storeMarginPct, 'eur', suppliedPlayers);
+      assert.equal(items.length, 1);
+      assert.equal(items[0].qty, 1, `${place} with players=${suppliedPlayers} must emit qty === 1`);
+      assert.equal(items[0].place, place);
+      assert.equal(items[0].faceValue, perPlayerFace);
+      assert.equal(items[0].fromSimulator, true);
+
+      const tour = calcTournament({
+        players: N,
+        currency: 'eur',
+        profitMode: 'entry',
+        fixedEntryFee: 10,
+        prizes: items,
+      });
+      assert.equal(tour.prizeItems[0].placeMultiplier, N);
+      assert.equal(tour.prizeItems[0].totalQty, N, `${place} totalQty must be N (not N^2)`);
+      assert.equal(tour.prizeTotal, 36);
+      assert.equal(tour.prizeMarketTotal, 60);
+    }
+  }
 });

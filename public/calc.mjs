@@ -133,9 +133,84 @@ export function parsePlace(label, players = 0) {
   return { kind: 'unknown', from: null, to: null };
 }
 
-export function getPlaceMultiplier(label) {
+export const MAX_PRIZE_MARGIN_PCT = 99;
+
+export function calcPrizeMarginContribution(cost, marginPct = 0) {
+  const safeCost = Math.max(0, toNum(cost) ?? 0);
+  const rawMargin = toNum(marginPct);
+  const safeMarginPct = Math.min(MAX_PRIZE_MARGIN_PCT, Math.max(0, rawMargin ?? 0));
+  const marginClamped = rawMargin !== null && rawMargin > MAX_PRIZE_MARGIN_PCT;
+  const rawContribution = safeCost / (1 - safeMarginPct / 100);
+  return {
+    cost: safeCost,
+    marginPct: safeMarginPct,
+    safeMarginPct,
+    marginClamped,
+    contribution: round2(rawContribution),
+  };
+}
+
+function normalizeProfitMode(mode) {
+  if (mode === 'fixedPrizes' || mode === 'fixed-prizes') return 'fixed-prizes';
+  if (['fixed', 'percent', 'entry'].includes(mode)) return mode;
+  return 'fixed';
+}
+
+export function copyTierPrizes(prizes = [], targetMinPlayers, { tierTargets = [], idFactory } = {}) {
+  const list = Array.isArray(prizes) ? prizes : [];
+  const target = Math.max(0, Math.floor(toNum(targetMinPlayers) ?? 0));
+  if (target <= 0) return [...list];
+
+  const positiveCutoffs = new Set([target]);
+  for (const item of list) {
+    const mp = Math.max(0, Math.floor(toNum(item?.minPlayers) ?? 0));
+    if (mp > 0) positiveCutoffs.add(mp);
+  }
+  for (const t of Array.isArray(tierTargets) ? tierTargets : []) {
+    const mp = Math.floor(toNum(t) ?? 0);
+    if (mp > 0) positiveCutoffs.add(mp);
+  }
+
+  const cutoffs = [0, ...Array.from(positiveCutoffs).sort((a, b) => a - b)];
+  const targetIdx = cutoffs.indexOf(target);
+  const prevCutoff = targetIdx > 0 ? cutoffs[targetIdx - 1] : 0;
+
+  const existingIds = new Set(list.map((p) => p?.id).filter((id) => id !== undefined && id !== null));
+  const makeUniqueId = (item, idx) => {
+    let candidate =
+      typeof idFactory === 'function'
+        ? idFactory(item, idx)
+        : `${item?.id || 'prize'}-tier-${target}-${idx}-${Math.random().toString(36).slice(2, 8)}`;
+    let attempt = 0;
+    while (existingIds.has(candidate)) {
+      attempt += 1;
+      candidate = `${candidate}-${attempt}`;
+    }
+    existingIds.add(candidate);
+    return candidate;
+  };
+
+  const cloned = list
+    .filter((item) => item && Math.max(0, Math.floor(toNum(item.minPlayers) ?? 0)) === prevCutoff)
+    .map((item, idx) => ({
+      ...item,
+      id: makeUniqueId(item, idx),
+      minPlayers: target,
+      fromSimulator: false,
+      fromExampleList: false,
+      prices: item.prices && typeof item.prices === 'object' ? { ...item.prices } : undefined,
+    }));
+
+  return [...list, ...cloned];
+}
+
+export function getPlaceMultiplier(label, players) {
   const raw = String(label ?? '').trim().toLowerCase();
-  if (!raw || /sorteo|particip|todos/.test(raw)) return 1;
+  if (!raw || /sorteo/.test(raw)) return 1;
+  if (/particip|todos/.test(raw)) {
+    if (players === undefined) return 1;
+    return Math.max(0, Math.floor(toNum(players) ?? 0));
+  }
   const parsed = parsePlace(raw, 1e6);
   if (parsed.kind === 'range' && parsed.from !== null && parsed.to !== null) {
     return Math.max(1, parsed.to - parsed.from + 1);
@@ -291,11 +366,21 @@ export function calcPayouts(prizeItems = [], players = 0, entryFee = 0) {
   let raffleUnits = 0;
 
   for (const item of Array.isArray(prizeItems) ? prizeItems : []) {
-    const val = toNum(item?.marketLineTotal) ?? toNum(item?.lineTotal) ?? 0;
-    if (val <= 0) continue;
     const parsed = parsePlace(item?.place, nPlayers);
     const isRaffle =
       parsed.kind === 'raffle' || (item?.kind === 'raffle' && parsed.kind === 'unknown');
+    let val = toNum(item?.marketLineTotal) ?? toNum(item?.lineTotal);
+    if (val === null) {
+      const qty = Math.max(1, Math.floor(toNum(item?.qty) ?? 1));
+      const unit =
+        toNum(item?.marketUnit) ??
+        toNum(item?.unitPrice) ??
+        toNum(item?.manualPrice) ??
+        calcPrizeUnitPrice(item).marketPrice;
+      const mult = parsed.kind === 'all' ? nPlayers : getPlaceMultiplier(item?.place, nPlayers);
+      val = round2(unit * qty * mult);
+    }
+    if (val <= 0) continue;
     if (isRaffle) {
       rafflePoolMarket += val;
       raffleUnits += Math.max(1, Math.floor(toNum(item?.qty) ?? 1));
@@ -389,7 +474,26 @@ export function calcCostAtPlayers(prizeItems = [], extraCosts = 0, players = 0) 
   for (const item of Array.isArray(prizeItems) ? prizeItems : []) {
     const mp = Math.max(0, Math.floor(toNum(item?.minPlayers) ?? 0));
     if (mp <= n) {
-      sum += toNum(item?.lineTotal) ?? 0;
+      const explicitUnit = toNum(item?.unitPrice);
+      let resolvedUnitPrice = explicitUnit;
+      if (resolvedUnitPrice === null) {
+        const computed = calcPrizeUnitPrice(item);
+        if (computed.priceSource !== 'missing' || toNum(item?.lineTotal) === null) {
+          resolvedUnitPrice = computed.unitPrice;
+        }
+      }
+      const qty = Math.max(1, Math.floor(toNum(item?.qty) ?? 1));
+      const parsed = parsePlace(item?.place, Math.max(n, 1));
+      if (parsed.kind === 'all') {
+        sum +=
+          resolvedUnitPrice !== null
+            ? round2(resolvedUnitPrice * qty * n)
+            : (toNum(item?.lineTotal) ?? 0);
+      } else {
+        sum +=
+          toNum(item?.lineTotal) ??
+          round2((resolvedUnitPrice ?? 0) * qty * getPlaceMultiplier(item?.place, n));
+      }
     }
   }
   return round2(sum);
@@ -480,6 +584,52 @@ export function calcProfitTargetAdvice(result = {}) {
   };
 }
 
+export function calcCreditPotAvailable({
+  revenue = 0,
+  distributePct = 100,
+  nonVoucherMarketTotal,
+  prizes = [],
+  players = 0,
+  currency = 'eur',
+} = {}) {
+  const safeRevenue = Math.max(0, toNum(revenue) ?? 0);
+  const safeDistributePct = Math.min(200, Math.max(0, toNum(distributePct) ?? 100));
+  const grossPoolFace = round2(safeRevenue * (safeDistributePct / 100));
+  const nPlayers = Math.max(0, Math.floor(toNum(players) ?? 0));
+  const safeCurrency = currency === 'usd' ? 'usd' : 'eur';
+
+  const explicitNonVoucher = toNum(nonVoucherMarketTotal);
+  let nonVoucherMarket = 0;
+  if (explicitNonVoucher !== null) {
+    nonVoucherMarket = explicitNonVoucher;
+  } else if (Array.isArray(prizes)) {
+    for (const p of prizes) {
+      if (!p || p.kind === 'voucher') continue;
+      const mp = Math.max(0, Math.floor(toNum(p.minPlayers) ?? 0));
+      if (mp > nPlayers) continue;
+      const qty = Math.max(1, Math.floor(toNum(p.qty) ?? 1));
+      const mult = getPlaceMultiplier(p.place, nPlayers);
+      const { marketPrice } = calcPrizeUnitPrice(p, safeCurrency);
+      nonVoucherMarket += round2(marketPrice * qty * mult);
+    }
+  }
+  nonVoucherMarket = round2(nonVoucherMarket);
+
+  const availablePoolFace = Math.max(0, round2(grossPoolFace - nonVoucherMarket));
+  const poolExcess = round2(Math.max(0, nonVoucherMarket - grossPoolFace));
+  const isPoolExhausted = nonVoucherMarket > 0 && nonVoucherMarket >= grossPoolFace - 1e-9;
+
+  return {
+    revenue: round2(safeRevenue),
+    distributePct: safeDistributePct,
+    grossPoolFace,
+    nonVoucherMarketTotal: nonVoucherMarket,
+    availablePoolFace,
+    poolExcess,
+    isPoolExhausted,
+  };
+}
+
 export function calcVoucherDistribution(input = {}) {
   const revenue = Math.max(0, toNum(input.revenue) ?? 0);
   const players = Math.max(0, Math.floor(toNum(input.players) ?? 0));
@@ -490,17 +640,41 @@ export function calcVoucherDistribution(input = {}) {
   const roundingStep = Math.max(0, toNum(input.roundingStep) ?? 1);
   const preset = input.preset || 'top4';
 
+  const pot = calcCreditPotAvailable({
+    revenue,
+    distributePct,
+    nonVoucherMarketTotal:
+      input.nonVoucherMarketTotal !== undefined ? input.nonVoucherMarketTotal : input.prizes ? undefined : 0,
+    prizes: input.prizes,
+    players,
+    currency: input.currency,
+  });
+
   const hasDirectPool =
     input.directPoolFace !== undefined &&
     input.directPoolFace !== null &&
     input.directPoolFace !== '';
   const poolFaceValue = hasDirectPool
     ? Math.max(0, round2(toNum(input.directPoolFace) ?? 0))
-    : round2(revenue * (distributePct / 100));
+    : pot.availablePoolFace;
+  const grossPoolFace = hasDirectPool ? poolFaceValue : pot.grossPoolFace;
+  const nonVoucherMarketTotal = pot.nonVoucherMarketTotal;
+  const isPoolExhausted = hasDirectPool
+    ? nonVoucherMarketTotal > 0 && nonVoucherMarketTotal >= grossPoolFace - 1e-9
+    : pot.isPoolExhausted;
+  const poolExcess = hasDirectPool
+    ? round2(Math.max(0, nonVoucherMarketTotal - grossPoolFace))
+    : pot.poolExcess;
+
   if (players <= 0) {
     return {
       preset,
+      distributePct: pot.distributePct,
+      grossPoolFace,
+      nonVoucherMarketTotal,
       poolFaceValue,
+      isPoolExhausted,
+      poolExcess,
       allocatedFace: 0,
       remainderFace: poolFaceValue,
       storeRealCost: 0,
@@ -612,7 +786,12 @@ export function calcVoucherDistribution(input = {}) {
 
   return {
     preset,
+    distributePct: pot.distributePct,
+    grossPoolFace,
+    nonVoucherMarketTotal,
     poolFaceValue,
+    isPoolExhausted,
+    poolExcess,
     allocatedFace,
     remainderFace,
     storeRealCost,
@@ -627,68 +806,82 @@ export function solveCreditTournamentEquilibrium(input = {}) {
   const players = Math.max(0, Math.floor(toNum(input.players) ?? 16));
   const basePlayers =
     toNum(input.basePlayers) !== null ? Math.max(0, Math.floor(toNum(input.basePlayers))) : players;
-  const profitMode = ['fixed', 'percent', 'entry'].includes(input.profitMode)
-    ? input.profitMode
-    : 'fixed';
+  const profitMode = normalizeProfitMode(input.profitMode);
   const targetProfit = Math.max(0, toNum(input.targetProfit) ?? 0);
   const targetProfitPct = Math.max(0, toNum(input.targetProfitPct) ?? 0);
   const fixedEntryFee = Math.max(0, toNum(input.fixedEntryFee) ?? 0);
   const fixedBaseCost = Math.max(0, toNum(input.fixedBaseCost) ?? 0);
   const fixedActiveCost = Math.max(0, toNum(input.fixedActiveCost) ?? 0);
+  const distributePct = Math.min(200, Math.max(0, toNum(input.distributePct) ?? 100));
+  const nonVoucherMarketTotal = Math.max(0, round2(toNum(input.nonVoucherMarketTotal) ?? 0));
   const storeMarginPct = Math.min(95, Math.max(0, toNum(input.storeMarginPct) ?? 40));
   const entryRoundingStep = Math.max(0, toNum(input.entryRoundingStep) ?? 1);
   const voucherRoundingStep = Math.max(0, toNum(input.voucherRoundingStep) ?? 1);
   const preset = input.preset || 'top4';
   const customShares = Array.isArray(input.customShares) ? input.customShares : null;
 
+  const d = distributePct / 100;
   const m = storeMarginPct / 100;
   const c = 1 - m;
-  const maxProfitPct = c > 0 ? round2((m / c) * 100) : 9999;
+  const maxProfitPct = c * d > 0 ? round2((1 / (c * d) - 1) * 100) : 9999;
 
   let feasible = true;
   let reason = null;
   let rawEntryFee = 0;
   let entryFee = 0;
 
-  if (profitMode === 'entry') {
+  if (profitMode === 'entry' || profitMode === 'fixed-prizes') {
     rawEntryFee = round2(fixedEntryFee);
     entryFee = rawEntryFee;
   } else if (profitMode === 'fixed') {
-    if (m <= 0) {
+    const denom = 1 - c * d;
+    if (denom <= 1e-6) {
       feasible = false;
-      reason = 'zero_store_margin';
+      reason = storeMarginPct <= 0 ? 'zero_store_margin' : 'pot_exceeds_margin';
       rawEntryFee = basePlayers > 0 ? round2((fixedBaseCost + targetProfit) / basePlayers) : 0;
       entryFee = basePlayers > 0 ? roundUpToStep(rawEntryFee, entryRoundingStep) : 0;
     } else {
-      const reqBaseRev = (fixedBaseCost + targetProfit) / m;
+      let reqBaseRev = Math.max(
+        0,
+        (fixedBaseCost + targetProfit - c * nonVoucherMarketTotal) / denom
+      );
+      if (d * reqBaseRev <= nonVoucherMarketTotal) {
+        reqBaseRev = fixedBaseCost + targetProfit;
+      }
       rawEntryFee = basePlayers > 0 ? round2(reqBaseRev / basePlayers) : 0;
       entryFee = basePlayers > 0 ? roundUpToStep(reqBaseRev / basePlayers, entryRoundingStep) : 0;
     }
   } else {
     const p = targetProfitPct / 100;
-    const denom = 1 - c * (1 + p);
+    const denom = 1 - c * d * (1 + p);
     if (denom <= 1e-6) {
       feasible = false;
       reason = 'margin_exceeds_cap';
       rawEntryFee = round2(fixedEntryFee || 10);
       entryFee = basePlayers > 0 ? roundUpToStep(rawEntryFee, entryRoundingStep) : 0;
-    } else if (fixedBaseCost <= 0) {
+    } else if (fixedBaseCost <= 0 && nonVoucherMarketTotal <= 0) {
       feasible = true;
       reason = 'zero_fixed_cost';
       rawEntryFee = round2(fixedEntryFee || 10);
       entryFee = basePlayers > 0 ? roundUpToStep(rawEntryFee, entryRoundingStep) : 0;
     } else {
-      const reqBaseRev = (fixedBaseCost * (1 + p)) / denom;
+      let reqBaseRev = Math.max(
+        0,
+        ((fixedBaseCost - c * nonVoucherMarketTotal) * (1 + p)) / denom
+      );
+      if (d * reqBaseRev <= nonVoucherMarketTotal) {
+        reqBaseRev = fixedBaseCost * (1 + p);
+      }
       rawEntryFee = basePlayers > 0 ? round2(reqBaseRev / basePlayers) : 0;
       entryFee = basePlayers > 0 ? roundUpToStep(reqBaseRev / basePlayers, entryRoundingStep) : 0;
     }
   }
 
   const actualRevenue = round2(entryFee * players);
-  const poolFaceValue = actualRevenue;
   const sim = calcVoucherDistribution({
     revenue: actualRevenue,
-    directPoolFace: actualRevenue,
+    distributePct,
+    nonVoucherMarketTotal,
     players,
     entryFee,
     storeMarginPct,
@@ -705,19 +898,26 @@ export function solveCreditTournamentEquilibrium(input = {}) {
     rawEntryFee,
     entryFee,
     actualRevenue,
-    poolFaceValue,
+    distributePct,
+    grossPoolFace: sim.grossPoolFace,
+    nonVoucherMarketTotal: sim.nonVoucherMarketTotal,
+    poolFaceValue: sim.poolFaceValue,
+    isPoolExhausted: sim.isPoolExhausted,
+    poolExcess: sim.poolExcess,
     storeMarginPct,
     sim,
   };
 }
 
-export function buildCreditPrizeItems(rows = [], storeMarginPct = 40, currency = 'eur') {
+export function buildCreditPrizeItems(rows = [], storeMarginPct = 40, currency = 'eur', players) {
   const safeMargin = Math.min(95, Math.max(0, toNum(storeMarginPct) ?? 40));
   return rows
     .filter((row) => row && Number(row.perPlayerFace) > 0)
     .map((row, idx) => {
-      const mult = getPlaceMultiplier(row.place);
+      const mult = getPlaceMultiplier(row.place, players);
       const recipients = Math.max(1, Math.floor(toNum(row.recipients) ?? 1));
+      const isAllPlace = /particip|todos/i.test(String(row.place ?? '').trim());
+      const qty = isAllPlace ? 1 : mult === recipients ? 1 : recipients;
       return {
         id: `credit-${idx}-${row.place}`,
         kind: 'voucher',
@@ -729,7 +929,7 @@ export function buildCreditPrizeItems(rows = [], storeMarginPct = 40, currency =
         imageUrl: '',
         finish: 'nonfoil',
         place: row.place,
-        qty: mult === recipients ? 1 : recipients,
+        qty,
         minPlayers: 0,
         faceValue: Number(row.perPlayerFace),
         storeMarginPct: safeMargin,
@@ -1008,7 +1208,7 @@ export function buildCommanderExampleLists({
 
     for (let sIdx = 0; sIdx < activeSlots.length; sIdx += 1) {
       const slot = activeSlots[sIdx];
-      const placeMult = getPlaceMultiplier(slot.place);
+      const placeMult = getPlaceMultiplier(slot.place, nPlayers);
       const totalQty = slot.qty * placeMult;
       const slotBudget = round2(targetBudget * (slot.weight / weightSum));
       const targetUnit = slotBudget / totalQty;
@@ -1084,9 +1284,7 @@ export function calcTournament(input = {}) {
   const basePlayers =
     toNum(input.basePlayers) !== null ? Math.max(0, Math.floor(toNum(input.basePlayers))) : players;
   const currency = input.currency === 'usd' ? 'usd' : 'eur';
-  const profitMode = ['fixed', 'percent', 'entry'].includes(input.profitMode)
-    ? input.profitMode
-    : 'fixed';
+  const profitMode = normalizeProfitMode(input.profitMode);
   const targetProfit = toNum(input.targetProfit) ?? 0;
   const targetProfitPct = toNum(input.targetProfitPct) ?? 0;
   const fixedEntryFee = toNum(input.fixedEntryFee) ?? 0;
@@ -1124,7 +1322,7 @@ export function calcTournament(input = {}) {
 
   const prizeItems = rawPrizes.map((prize) => {
     const qty = Math.max(1, Math.floor(toNum(prize?.qty) ?? 1));
-    const placeMultiplier = getPlaceMultiplier(prize?.place);
+    const placeMultiplier = getPlaceMultiplier(prize?.place, players);
     const totalQty = qty * placeMultiplier;
     const minPlayers = Math.max(0, Math.floor(toNum(prize?.minPlayers) ?? 0));
     const active = minPlayers <= 0 || players >= minPlayers;
@@ -1132,6 +1330,7 @@ export function calcTournament(input = {}) {
     const lineTotal = round2(unitPrice * totalQty);
     const marketUnit = marketPrice;
     const marketLineTotal = round2(marketUnit * totalQty);
+    const marginInfo = calcPrizeMarginContribution(lineTotal, prize?.marginPct);
     const category = classifyCategory(prize);
     if (active) {
       prizeTotal += lineTotal;
@@ -1155,14 +1354,23 @@ export function calcTournament(input = {}) {
       priceKey,
       marketUnit,
       marketLineTotal,
+      marginPct: marginInfo.safeMarginPct,
+      marginClamped: marginInfo.marginClamped,
+      prizeContribution: marginInfo.contribution,
       category,
     };
   });
 
   const activePrizeItems = prizeItems.filter((item) => item.active);
-  const basePrizeTotal = round2(
-    prizeItems.filter((item) => item.minPlayers <= 0).reduce((s, item) => s + item.lineTotal, 0)
+  const nonVoucherMarketTotal = round2(
+    activePrizeItems
+      .filter((item) => item.kind !== 'voucher')
+      .reduce((s, item) => s + item.marketLineTotal, 0)
   );
+  const basePrizeItems = prizeItems.filter((item) => item.minPlayers <= 0);
+  const costAtBaseOf = (item) =>
+    round2(item.unitPrice * item.qty * getPlaceMultiplier(item.place, basePlayers));
+  const basePrizeTotal = round2(basePrizeItems.reduce((s, item) => s + costAtBaseOf(item), 0));
   const baseTotalCost = round2(basePrizeTotal + extraCosts);
 
   const extraTierTargets = Array.isArray(input.tierTargets)
@@ -1195,6 +1403,21 @@ export function calcTournament(input = {}) {
     entryFee = round2(fixedEntryFee);
     rawEntryFee = entryFee;
     requiredRevenue = round2(entryFee * players);
+  } else if (profitMode === 'fixed-prizes') {
+    const baseRequired = round2(
+      basePrizeItems.reduce(
+        (s, item) => s + costAtBaseOf(item) / (1 - item.marginPct / 100),
+        0
+      ) + extraCosts
+    );
+    requiredRevenue = round2(
+      activePrizeItems.reduce(
+        (s, item) => s + item.lineTotal / (1 - item.marginPct / 100),
+        0
+      ) + extraCosts
+    );
+    rawEntryFee = basePlayers > 0 ? round2(baseRequired / basePlayers) : 0;
+    entryFee = basePlayers > 0 ? roundUpToStep(baseRequired / basePlayers, roundingStep) : 0;
   } else {
     const baseRequired =
       profitMode === 'percent'
@@ -1213,12 +1436,15 @@ export function calcTournament(input = {}) {
     let prevPlayers = basePlayers;
     for (const n of tierCutoffs) {
       const added = prizeItems.filter((i) => i.minPlayers === n);
-      const addedItems = added.reduce((s, i) => s + (i.totalQty ?? i.qty), 0);
-      const addedCost = round2(added.reduce((s, i) => s + i.lineTotal, 0));
-      const addedMarket = round2(added.reduce((s, i) => s + i.marketLineTotal, 0));
+      const itemQtyAtN = (i) => i.qty * getPlaceMultiplier(i.place, n);
+      const itemCostAtN = (i) => round2(i.unitPrice * itemQtyAtN(i));
+      const itemMarketAtN = (i) => round2(i.marketUnit * itemQtyAtN(i));
+      const addedItems = added.reduce((s, i) => s + itemQtyAtN(i), 0);
+      const addedCost = round2(added.reduce((s, i) => s + itemCostAtN(i), 0));
+      const addedMarket = round2(added.reduce((s, i) => s + itemMarketAtN(i), 0));
       const activeAtN = prizeItems.filter((i) => i.minPlayers <= n);
-      const tierPrizeCost = round2(activeAtN.reduce((s, i) => s + i.lineTotal, 0));
-      const tierPrizeMarket = round2(activeAtN.reduce((s, i) => s + i.marketLineTotal, 0));
+      const tierPrizeCost = round2(activeAtN.reduce((s, i) => s + itemCostAtN(i), 0));
+      const tierPrizeMarket = round2(activeAtN.reduce((s, i) => s + itemMarketAtN(i), 0));
       const tierTotalCost = round2(tierPrizeCost + extraCosts);
       const deltaPlayers = Math.max(0, n - prevPlayers);
       const incrementalRevenue = round2(deltaPlayers * entryFee);
@@ -1294,6 +1520,7 @@ export function calcTournament(input = {}) {
     budgetUsedPct,
     prizeTotal,
     prizeMarketTotal,
+    nonVoucherMarketTotal,
     acquisitionSavings,
     totalItems,
     missingPrices,
@@ -1377,9 +1604,7 @@ export function buildTournamentRecord(payload = {}) {
     .slice(0, 500);
 
   const currency = (rawConfig.currency ?? payload?.currency) === 'usd' ? 'usd' : 'eur';
-  const profitMode = ['fixed', 'percent', 'entry'].includes(rawConfig.profitMode)
-    ? rawConfig.profitMode
-    : 'fixed';
+  const profitMode = normalizeProfitMode(rawConfig.profitMode);
   const prizes = Array.isArray(rawConfig.prizes)
     ? rawConfig.prizes.map((p) => (p && typeof p === 'object' ? { ...p } : {}))
     : [];
