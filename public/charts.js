@@ -146,59 +146,89 @@ export function renderBreakEvenChart(
     );
   }
 
-  // Stacked cost background areas: prizes (cost) + extra costs
-  const yZero = yOf(0);
-  const yPrizes = yOf(prizeTotal);
-  const yTotal = yOf(totalCost);
-
-  if (prizeTotal > 0) {
-    svg.appendChild(
-      el('rect', {
-        x: M.left,
-        y: yPrizes,
-        width: plotW,
-        height: Math.max(0, yZero - yPrizes),
-        class: 'chart-area-prizes',
-      })
-    );
-  }
-  if (extraCosts > 0) {
-    svg.appendChild(
-      el('rect', {
-        x: M.left,
-        y: yTotal,
-        width: plotW,
-        height: Math.max(0, yPrizes - yTotal),
-        class: 'chart-area-extra',
-      })
-    );
-  }
-
-  // Loss / Profit shaded area between current revenue line and total cost line
-  const xStart = xOf(0);
-  const xEnd = xOf(maxPlayers);
-  if (totalCost <= 0) {
-    const pts = `${xStart},${yZero} ${xEnd},${yOf(entryFee * maxPlayers)} ${xEnd},${yZero}`;
-    svg.appendChild(el('polygon', { points: pts, class: 'chart-area-profit' }));
-  } else if (entryFee <= 0) {
-    const pts = `${xStart},${yTotal} ${xEnd},${yTotal} ${xEnd},${yZero} ${xStart},${yZero}`;
-    svg.appendChild(el('polygon', { points: pts, class: 'chart-area-loss' }));
+  // Piecewise shaded regions obeying prevalence: Red (Loss) > Yellow (Cost) > Green (Profit)
+  // For every x on [0, maxPlayers]:
+  //   - Below dashed cost line C(x) is Cost (Yellow) unless revenue R(x) < C(x), where [R(x), C(x)] is Loss (Red).
+  //   - Above dashed cost line C(x) and below revenue line R(x) is Profit (Green).
+  const costSegments = [];
+  if (hasTiers) {
+    let segStart = 0;
+    let segCost = costAt(0);
+    for (let n = 1; n <= maxPlayers; n += 1) {
+      const c = costAt(n);
+      if (Math.abs(c - segCost) > 0.005) {
+        costSegments.push({ x0: segStart, x1: n, cost: segCost });
+        segStart = n;
+        segCost = c;
+      }
+    }
+    costSegments.push({ x0: segStart, x1: maxPlayers, cost: segCost });
   } else {
-    const xCrossRaw = totalCost / entryFee;
-    const xCrossClamped = Math.min(maxPlayers, Math.max(0, xCrossRaw));
-    const xc = xOf(xCrossClamped);
-    const yc = yOf(Math.min(yMax, entryFee * xCrossClamped));
-    // Red (loss) region: 0 -> xCrossClamped
-    if (xCrossClamped > 0) {
-      const ptsLoss = `${xStart},${yTotal} ${xc},${yc} ${xStart},${yZero}`;
-      svg.appendChild(el('polygon', { points: ptsLoss, class: 'chart-area-loss' }));
-    }
-    // Green (profit) region: xCrossClamped -> maxPlayers
-    if (xCrossClamped < maxPlayers) {
-      const ptsGain = `${xc},${yTotal} ${xEnd},${yTotal} ${xEnd},${yOf(entryFee * maxPlayers)}`;
-      svg.appendChild(el('polygon', { points: ptsGain, class: 'chart-area-profit' }));
-    }
+    costSegments.push({ x0: 0, x1: maxPlayers, cost: totalCost });
   }
+
+  const areaLayer = el('g', { class: 'chart-shaded-layer' });
+  svg.appendChild(areaLayer);
+
+  const yZero = yOf(0);
+  const drawShadedRegions = (fee) => {
+    while (areaLayer.firstChild) areaLayer.removeChild(areaLayer.firstChild);
+
+    const profitPolys = [];
+    const costPolys = [];
+    const lossPolys = [];
+
+    const polyStr = (pairs) =>
+      pairs.map(([px, py]) => `${xOf(px).toFixed(1)},${yOf(py).toFixed(1)}`).join(' ');
+
+    for (const seg of costSegments) {
+      const { x0, x1, cost } = seg;
+      if (x1 <= x0) continue;
+
+      // Split segment at crossing where fee * x === cost
+      const cuts = [x0];
+      if (fee > 0 && cost > 0) {
+        const xCross = cost / fee;
+        if (xCross > x0 + 1e-6 && xCross < x1 - 1e-6) cuts.push(xCross);
+      }
+      cuts.push(x1);
+
+      for (let i = 0; i < cuts.length - 1; i += 1) {
+        const a = cuts[i];
+        const b = cuts[i + 1];
+        const midX = (a + b) / 2;
+        const rA = fee * a;
+        const rB = fee * b;
+        const rMid = fee * midX;
+
+        if (cost <= 0) {
+          if (rMid > 0) {
+            profitPolys.push(polyStr([[a, 0], [a, rA], [b, rB], [b, 0]]));
+          }
+        } else if (fee <= 0) {
+          lossPolys.push(polyStr([[a, 0], [a, cost], [b, cost], [b, 0]]));
+        } else if (rMid < cost) {
+          // Loss zone: [0..R] is covered cost (Yellow), [R..C] is loss (Red)
+          if (rA > 0 || rB > 0) {
+            costPolys.push(polyStr([[a, 0], [a, rA], [b, rB], [b, 0]]));
+          }
+          lossPolys.push(polyStr([[a, rA], [a, cost], [b, cost], [b, rB]]));
+        } else {
+          // Profit zone: [0..C] is cost (Yellow), [C..R] is profit (Green)
+          costPolys.push(polyStr([[a, 0], [a, cost], [b, cost], [b, 0]]));
+          profitPolys.push(polyStr([[a, cost], [a, rA], [b, rB], [b, cost]]));
+        }
+      }
+    }
+
+    // Paint order reinforces prevalence: Green (bottom) -> Yellow (middle) -> Red (top)
+    for (const pts of profitPolys) areaLayer.appendChild(el('polygon', { points: pts, class: 'chart-area-profit' }));
+    for (const pts of costPolys) areaLayer.appendChild(el('polygon', { points: pts, class: 'chart-area-cost' }));
+    for (const pts of lossPolys) areaLayer.appendChild(el('polygon', { points: pts, class: 'chart-area-loss' }));
+  };
+
+  drawShadedRegions(entryFee);
+  const yTotal = yOf(totalCost);
 
   // Total cost line (stepped when tier cutoffs exist)
   if (hasTiers) {
@@ -503,6 +533,7 @@ export function renderBreakEvenChart(
       const d = pts.join(' ');
       currentRevPath.setAttribute('d', d);
       currentRevHit.setAttribute('d', d);
+      drawShadedRegions(clampedFee);
 
       const hy = yOf(Math.min(yMax, clampedFee * handleX));
       slopeHandle.setAttribute('cy', String(hy));
@@ -601,6 +632,17 @@ export function renderBreakEvenChart(
 
   wrap.append(svg, tooltip);
   container.appendChild(wrap);
+
+  // Region legend (Red > Yellow > Green prevalence)
+  const regionLegend = document.createElement('div');
+  regionLegend.className = 'chart-region-legend';
+  regionLegend.innerHTML = `
+    <span><i class="swatch swatch-loss"></i>Pérdida</span>
+    <span><i class="swatch swatch-cost"></i>Coste (bajo discontinua)</span>
+    <span><i class="swatch swatch-profit"></i>Ganancia</span>
+    <span><i class="swatch swatch-rev"></i>Ingresos</span>
+  `;
+  container.appendChild(regionLegend);
 
   // Sensitivity chips
   if (series.length > 0) {

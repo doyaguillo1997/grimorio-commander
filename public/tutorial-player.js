@@ -1,6 +1,7 @@
 // Native Interactive Walkthrough Simulator (no video files required)
-// Drives a live simulated Commander Calc interface with animated cursor,
-// spotlight ring, click ripples, typing, scrolling, and live KPI updates.
+// Accurate in-canvas SVG mask spotlight, floating explanatory callout,
+// real Red>Yellow>Green break-even chart, theme-matched virtual cursor,
+// calm human pacing with speed & prev/next controls.
 
 function el(tag, attrs = {}, text = '') {
   const node = document.createElement(tag);
@@ -15,43 +16,47 @@ function el(tag, attrs = {}, text = '') {
 function svgEl(tag, attrs = {}) {
   const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
   for (const [k, v] of Object.entries(attrs)) {
-    node.setAttribute(k, String(v));
+    if (v !== undefined && v !== null) node.setAttribute(k, String(v));
   }
   return node;
 }
 
 const GUEST_SCENES = [
   {
-    id: 'attendance',
-    title: '1. Asistencia y mesas',
-    caption: 'Selecciona los jugadores previstos. El sistema agrupa automáticamente las mesas de 4.',
-    duration: 3800,
-    target: '[data-tut-target="players"]',
-    scrollTop: 0,
+    id: 'mode',
+    title: '1. Modo de cálculo arriba',
+    caption:
+      'El selector superior agrupa la calculadora como aplicaciones distintas: Beneficio fijo (€) o % Margen. Siempre fijo junto a los KPIs.',
+    duration: 7800,
+    target: '[data-tut-target="mode"]',
+    calloutPos: 'bottom',
   },
   {
-    id: 'margin',
-    title: '2. Beneficio fijo y % Margen',
-    caption: 'Elige cuánto quieres ganar por evento (importe fijo o porcentaje) y añade tus gastos fijos.',
-    duration: 4200,
-    target: '[data-tut-target="mode"]',
-    scrollTop: 0,
+    id: 'attendance',
+    title: '2. Asistencia y mesas',
+    caption:
+      'Ajusta el número de jugadores previstos en la barra derecha. Los KPIs de arriba se actualizan solos y agrupan mesas de 4.',
+    duration: 7800,
+    target: '[data-tut-target="players"]',
+    calloutPos: 'left',
   },
   {
     id: 'credit',
-    title: '3. Reparto en crédito',
-    caption: 'Define el bote en crédito PVP y tu margen de tienda: un vale de 120 € al 40% solo cuesta 72 € reales.',
-    duration: 4600,
+    title: '3. Premios en crédito de tienda',
+    caption:
+      'El bote parte de la recaudación. Puedes editar cada puesto, cambiar su % a mano o añadir nuevos puestos según tu margen.',
+    duration: 8800,
     target: '[data-tut-target="credit"]',
-    scrollTop: 150,
+    calloutPos: 'top',
   },
   {
     id: 'breakeven',
-    title: '4. Punto de equilibrio',
-    caption: 'Observa la curva de ingresos azul/carmesí frente al coste. Ajusta la pendiente y comprueba la entrada ideal arriba.',
-    duration: 4600,
+    title: '4. Gráfica de equilibrio',
+    caption:
+      'Amarillo marca el coste bajo la línea discontinua, rojo es pérdida y verde es ganancia (Rojo > Amarillo > Verde). Arrastra la línea azul.',
+    duration: 9200,
     target: '[data-tut-target="chart"]',
-    scrollTop: 310,
+    calloutPos: 'top',
   },
 ];
 
@@ -59,38 +64,73 @@ const AUTH_EXTRA_SCENES = [
   {
     id: 'entry-mode',
     title: '5. Entrada fija y propuestas',
-    caption: 'Con cuenta desbloqueas el modo Entrada fija y 5 propuestas automáticas Commander y cEDH (+20% RL/≤2003).',
-    duration: 4600,
+    caption:
+      'Con cuenta gratuita desbloqueas el modo Entrada fija y propuestas automáticas de cartas Commander y cEDH (+20% en RL/≤2003).',
+    duration: 8400,
     target: '[data-tut-target="proposals"]',
-    scrollTop: 220,
+    calloutPos: 'bottom',
   },
   {
     id: 'cards',
     title: '6. Cartas y stock parado',
-    caption: 'Añade singles con precios reales de mercado, sellado de distribuidor y artículos de sorteo para liberar stock.',
-    duration: 4400,
+    caption:
+      'Añade singles con precios reales de mercado, sellado de distribuidor y artículos de sorteo para dar salida a stock sin rotación.',
+    duration: 8400,
     target: '[data-tut-target="cards"]',
-    scrollTop: 420,
+    calloutPos: 'top',
   },
   {
     id: 'tiers',
-    title: '7. Tramos por asistencia',
-    caption: 'Añade tramos (+24, +32 jug.). La entrada base NO cambia y cada tramo verifica su cobertura incremental.',
-    duration: 4400,
+    title: '7. Tramos colapsables',
+    caption:
+      'Crea tramos (+24, +32 jug.) y colapsa cada bloque cuando quieras. La entrada base no cambia y ves si cada escalón se cubre.',
+    duration: 8600,
     target: '[data-tut-target="tiers"]',
-    scrollTop: 560,
+    calloutPos: 'top',
   },
   {
     id: 'history',
-    title: '8. Simulador cEDH e Historial',
-    caption: 'Guarda tus torneos de forma privada por usuario para revisar evolución, asistencia media y consejos en Analítica.',
-    duration: 4600,
+    title: '8. Guardar y Reiniciar abajo',
+    caption:
+      'Al final de la barra lateral tienes Guardar torneo y Reiniciar. Tus torneos se guardan privados para ver evolución en Analítica.',
+    duration: 8200,
     target: '[data-tut-target="save"]',
-    scrollTop: 0,
+    calloutPos: 'left',
   },
 ];
 
-export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator, onOpenRegister } = {}) {
+function getRelativeRect(target, ancestor) {
+  let left = 0;
+  let top = 0;
+  let node = target;
+  while (node && node !== ancestor) {
+    left += node.offsetLeft || 0;
+    top += node.offsetTop || 0;
+    node = node.offsetParent;
+  }
+  if (node !== ancestor) {
+    const tRect = target.getBoundingClientRect();
+    const aRect = ancestor.getBoundingClientRect();
+    return {
+      left: tRect.left - aRect.left,
+      top: tRect.top - aRect.top,
+      width: tRect.width,
+      height: tRect.height,
+    };
+  }
+  return {
+    left,
+    top,
+    width: target.offsetWidth,
+    height: target.offsetHeight,
+  };
+}
+
+function getActiveTheme() {
+  return document.documentElement.dataset.theme === 'space-marines' ? 'space-marines' : 'chaos';
+}
+
+export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {}) {
   const mount = document.getElementById('tutorial-player-mount');
   if (!mount) {
     return { start() {}, stop() {}, refreshAuthMode() {} };
@@ -100,28 +140,46 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator, onOpen
   let scenes = isAuthed ? [...GUEST_SCENES, ...AUTH_EXTRA_SCENES] : [...GUEST_SCENES];
   let currentIdx = 0;
   let playing = false;
+  let speed = 1;
   let timers = [];
   let progressRaf = null;
   let sceneStartedAt = 0;
+  let activeSceneDuration = GUEST_SCENES[0].duration;
+  let currentTargetSelector = null;
+  let currentCalloutPos = 'bottom';
 
-  // Build player chrome
   mount.textContent = '';
   const root = el('div', { className: 'tut-player surface-card' });
 
+  // Toolbar
   const toolbar = el('div', { className: 'tut-toolbar' });
   const leftCtrls = el('div', { className: 'tut-ctrls' });
+  const btnPrev = el('button', { type: 'button', className: 'mac-btn mac-btn-secondary mac-btn-sm', title: 'Paso anterior' }, '◀ Anterior');
   const btnPlay = el('button', { type: 'button', className: 'mac-btn mac-btn-primary mac-btn-sm' }, '⏸ Pausar');
+  const btnNext = el('button', { type: 'button', className: 'mac-btn mac-btn-secondary mac-btn-sm', title: 'Siguiente paso' }, 'Siguiente ▶');
   const btnRestart = el('button', { type: 'button', className: 'mac-btn mac-btn-secondary mac-btn-sm' }, '↺ Reiniciar');
   const modeBadge = el('span', { className: 'badge badge-leverage' }, '');
-  leftCtrls.append(btnPlay, btnRestart, modeBadge);
+  leftCtrls.append(btnPrev, btnPlay, btnNext, btnRestart, modeBadge);
 
   const rightCtrls = el('div', { className: 'tut-ctrls' });
+  const speedWrap = el('div', { className: 'segmented tut-speed-seg', role: 'group', 'aria-label': 'Velocidad del tutorial' });
+  const speedButtons = [0.75, 1, 1.5].map((spd) => {
+    const b = el('button', { type: 'button', className: `seg-btn${spd === 1 ? ' active' : ''}`, 'data-tut-speed': String(spd) }, `${spd}x`);
+    b.addEventListener('click', () => {
+      speed = spd;
+      speedButtons.forEach((x) => x.classList.toggle('active', x === b));
+      if (playing) runScene(currentIdx);
+    });
+    return b;
+  });
+  speedButtons.forEach((b) => speedWrap.appendChild(b));
+
   const btnGoCalc = el('button', { type: 'button', className: 'mac-btn mac-btn-secondary mac-btn-sm' }, 'Ir a la calculadora');
   btnGoCalc.addEventListener('click', () => {
     stop();
     onGoCalculator?.();
   });
-  rightCtrls.append(btnGoCalc);
+  rightCtrls.append(speedWrap, btnGoCalc);
   toolbar.append(leftCtrls, rightCtrls);
 
   const chapters = el('div', { className: 'tut-chapters', role: 'tablist', 'aria-label': 'Capítulos del tutorial' });
@@ -129,15 +187,22 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator, onOpen
   const progressFill = el('div', { className: 'tut-progress-fill' });
   progressTrack.appendChild(progressFill);
 
-  // Simulated browser window stage
+  // Stage & scrollable viewport
   const stage = el('div', { className: 'tut-stage' });
   const viewport = el('div', { className: 'tut-viewport' });
   const canvas = el('div', { className: 'tut-canvas' });
 
-  // Sticky mini 80% asymmetric KPI dock inside simulation
-  const kpiDock = el('div', { className: 'tut-kpi-dock' });
+  // Top mode bar + sticky 80% asymmetric KPI dock (mirrors real app)
+  const dock = el('div', { className: 'tut-kpi-dock' });
+  const modeSwitcher = el('div', { className: 'tut-mode-bar', 'data-tut-target': 'mode' });
+  const mEntry = el('span', { className: 'tut-mode-pill tut-auth-only' }, 'Entrada fija');
+  const mFixed = el('span', { className: 'tut-mode-pill is-active' }, 'Beneficio fijo');
+  const mPct = el('span', { className: 'tut-mode-pill' }, '% Margen');
+  modeSwitcher.append(mEntry, mFixed, mPct);
+
   const kpiStrip = el('div', { className: 'tut-kpi-strip' });
   const kpiEntryVal = el('strong', { className: 'tut-kpi-val' }, '8,00 €');
+  const kpiEntryMeta = el('span', { className: 'tut-kpi-meta' }, '16 jug. · 4 mesas');
   const kpiCostVal = el('strong', { className: 'tut-kpi-val' }, '72,00 €');
   const kpiProfitVal = el('strong', { className: 'tut-kpi-val' }, '56,00 €');
   const kpiBeVal = el('strong', { className: 'tut-kpi-val' }, '9 jug.');
@@ -147,7 +212,6 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator, onOpen
     cell.append(el('span', { className: 'tut-kpi-lbl' }, label), valNode, el('span', { className: 'tut-kpi-meta' }, meta));
     return cell;
   };
-  const kpiEntryMeta = el('span', { className: 'tut-kpi-meta' }, '16 jug. · 4 mesas');
   const kpiEntryCell = el('div', { className: 'tut-kpi-cell is-hero' });
   kpiEntryCell.append(el('span', { className: 'tut-kpi-lbl' }, 'Entrada por jugador'), kpiEntryVal, kpiEntryMeta);
   kpiStrip.append(
@@ -156,54 +220,148 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator, onOpen
     mkKpi('Beneficio neto', kpiProfitVal, 'Margen real'),
     mkKpi('Equilibrio', kpiBeVal, 'Mínimo para cubrir')
   );
-  kpiDock.appendChild(kpiStrip);
+  dock.append(modeSwitcher, kpiStrip);
 
-  // Simulated inner layout (left cards + right sidebar mirroring the real app)
+  // Body mirroring real app: main left + sidebar right
   const simBody = el('div', { className: 'tut-sim-body' });
   const simMain = el('div', { className: 'tut-sim-main' });
   const simSide = el('div', { className: 'tut-sim-side' });
 
-  // Card 1: Credit calculator
-  const creditCard = el('div', { className: 'tut-card', 'data-tut-target': 'credit' });
-  creditCard.appendChild(el('div', { className: 'tut-card-title' }, 'Premios en crédito de tienda'));
-  const creditChips = el('div', { className: 'tut-chip-row' });
-  const chip60 = el('span', { className: 'tut-chip' }, '60 €');
-  const chip120 = el('span', { className: 'tut-chip is-active' }, '120 €');
-  const chip160 = el('span', { className: 'tut-chip' }, '160 €');
-  creditChips.append(chip60, chip120, chip160);
-  const creditNote = el('div', { className: 'tut-mini-table' });
-  const creditRow1 = el('div', { className: 'tut-mini-row' });
-  creditRow1.append(el('span', {}, '1º · Top 1'), el('strong', {}, '54 € PVP (32,40 € coste)'));
-  const creditRow2 = el('div', { className: 'tut-mini-row' });
-  creditRow2.append(el('span', {}, '2º · Finalista'), el('strong', {}, '30 € PVP (18,00 € coste)'));
-  const creditRow3 = el('div', { className: 'tut-mini-row' });
-  creditRow3.append(el('span', {}, '3º-4º · Top 4'), el('strong', {}, '18 € PVP × 2'));
-  creditNote.append(creditRow1, creditRow2, creditRow3);
-  creditCard.append(creditChips, creditNote);
-
-  // Card 2: Break-even SVG chart
-  const chartCard = el('div', { className: 'tut-card', 'data-tut-target': 'chart' });
-  chartCard.appendChild(el('div', { className: 'tut-card-title' }, 'Punto de equilibrio interactivo'));
-  const chartSvg = svgEl('svg', { viewBox: '0 0 420 140', className: 'tut-svg' });
-  chartSvg.appendChild(svgEl('line', { x1: 24, y1: 118, x2: 400, y2: 118, className: 'tut-axis' }));
-  chartSvg.appendChild(svgEl('line', { x1: 24, y1: 18, x2: 24, y2: 118, className: 'tut-axis' }));
-  chartSvg.appendChild(svgEl('line', { x1: 24, y1: 72, x2: 400, y2: 72, className: 'tut-cost-line' }));
-  const revLine = svgEl('line', { x1: 24, y1: 118, x2: 390, y2: 28, className: 'tut-rev-line' });
-  const revHandle = svgEl('circle', { cx: 210, cy: 72, r: 6.5, className: 'tut-handle' });
-  chartSvg.append(revLine, revHandle);
-  chartCard.appendChild(chartSvg);
-
-  // Auth-only simulated cards
+  // Auth proposals card
   const propCard = el('div', { className: 'tut-card tut-auth-only', 'data-tut-target': 'proposals' });
   propCard.appendChild(el('div', { className: 'tut-card-title' }, 'Propuestas automáticas · Commander & cEDH'));
   const propRow = el('div', { className: 'tut-chip-row' });
   propRow.append(
     el('span', { className: 'tut-chip is-active' }, '85% bote'),
-    el('span', { className: 'tut-chip' }, 'Commander Balanced'),
+    el('span', { className: 'tut-chip' }, 'Commander equilibrada'),
     el('span', { className: 'tut-chip' }, 'cEDH Mesa Final')
   );
   propCard.appendChild(propRow);
 
+  // Credit prizes card (redesigned editable table)
+  const creditCard = el('div', { className: 'tut-card', 'data-tut-target': 'credit' });
+  const creditHead = el('div', { className: 'tut-card-head' });
+  creditHead.append(
+    el('span', { className: 'tut-card-title' }, '▾ Premios en crédito de tienda'),
+    el('span', { className: 'tut-chip is-active' }, '+ Añadir puesto')
+  );
+  const creditPool = el('div', { className: 'tut-fake-input' }, 'Bote PVP: ');
+  const creditPoolVal = el('span', { className: 'tut-typed' }, '128,00 € (= Recaudado)');
+  creditPool.appendChild(creditPoolVal);
+  const creditTable = el('div', { className: 'tut-mini-table' });
+  const mkCreditRow = (place, pct, val) => {
+    const r = el('div', { className: 'tut-mini-row' });
+    r.append(el('span', {}, place), el('span', { className: 'tut-pct-pill' }, pct), el('strong', {}, val));
+    return r;
+  };
+  const creditRow1 = mkCreditRow('1º', '45%', '57 € PVP');
+  const creditRow2 = mkCreditRow('2º', '25%', '32 € PVP');
+  const creditRow3 = mkCreditRow('3º-4º', '30%', '19 € × 2');
+  const creditRowExtra = mkCreditRow('5º', '10%', '11 € PVP');
+  creditRowExtra.classList.add('tut-row-added', 'hidden');
+  creditTable.append(creditRow1, creditRow2, creditRow3, creditRowExtra);
+  creditCard.append(creditHead, creditPool, creditTable);
+
+  // Real styled Break-even SVG Chart card
+  const chartCard = el('div', { className: 'tut-card', 'data-tut-target': 'chart' });
+  const chartHead = el('div', { className: 'tut-card-head' });
+  chartHead.append(
+    el('span', { className: 'tut-card-title' }, 'Punto de equilibrio interactivo'),
+    el('span', { className: 'tut-kpi-meta' }, 'Rojo > Amarillo > Verde')
+  );
+  const CW = 460;
+  const CH = 186;
+  const CM = { left: 42, right: 16, top: 18, bottom: 28 };
+  const cPlotW = CW - CM.left - CM.right;
+  const cPlotH = CH - CM.top - CM.bottom;
+  const cMaxN = 32;
+  const cYMax = 280;
+  const cxOf = (n) => CM.left + (n / cMaxN) * cPlotW;
+  const cyOf = (v) => CM.top + cPlotH - (Math.max(0, Math.min(cYMax, v)) / cYMax) * cPlotH;
+
+  const chartSvg = svgEl('svg', { viewBox: `0 0 ${CW} ${CH}`, className: 'tut-svg tut-be-svg' });
+  // Grid lines & Y ticks
+  for (let v = 0; v <= cYMax; v += 70) {
+    const yy = cyOf(v);
+    chartSvg.appendChild(svgEl('line', { x1: CM.left, x2: CW - CM.right, y1: yy, y2: yy, className: 'chart-grid-line' }));
+    const t = svgEl('text', { x: CM.left - 6, y: yy + 3.5, class: 'chart-tick', 'text-anchor': 'end' });
+    t.textContent = `${v} €`;
+    chartSvg.appendChild(t);
+  }
+  for (let n = 0; n <= cMaxN; n += 8) {
+    const t = svgEl('text', { x: cxOf(n), y: CH - 10, class: 'chart-tick', 'text-anchor': 'middle' });
+    t.textContent = String(n);
+    chartSvg.appendChild(t);
+  }
+
+  // Stepped cost segments: 0..24 cost 72€, 24..32 cost 128€
+  const tutSegments = [
+    { x0: 0, x1: 24, cost: 72 },
+    { x0: 24, x1: 32, cost: 128 },
+  ];
+  const tutCostAt = (n) => (n >= 24 ? 128 : 72);
+  const tutAreas = svgEl('g', { class: 'tut-areas' });
+  const costPathD = `M${cxOf(0)},${cyOf(72)} L${cxOf(24)},${cyOf(72)} L${cxOf(24)},${cyOf(128)} L${cxOf(32)},${cyOf(128)}`;
+  const costLine = svgEl('path', { d: costPathD, fill: 'none', class: 'chart-line-cost' });
+  const tierLine = svgEl('line', { x1: cxOf(24), x2: cxOf(24), y1: CM.top, y2: cyOf(0), class: 'chart-tier-line' });
+  const tierTxt = svgEl('text', { x: cxOf(24) + 3, y: CM.top + 10, class: 'chart-tier-label' });
+  tierTxt.textContent = '+24j';
+  const revLine = svgEl('line', { x1: cxOf(0), y1: cyOf(0), x2: cxOf(32), y2: cyOf(256), class: 'chart-line-rev-current' });
+  const beDot = svgEl('circle', { cx: cxOf(9), cy: cyOf(72), r: 4.5, class: 'chart-dot-current' });
+  const beLbl = svgEl('text', { x: cxOf(9) + 6, y: cyOf(72) - 8, class: 'chart-be-label' });
+  beLbl.textContent = '9 jug.';
+  const revHandle = svgEl('circle', { cx: cxOf(16), cy: cyOf(128), r: 7, class: 'chart-slope-handle' });
+  chartSvg.append(tutAreas, costLine, tierLine, tierTxt, revLine, beDot, beLbl, revHandle);
+
+  const chartLegend = el('div', { className: 'chart-region-legend tut-legend' });
+  chartLegend.innerHTML =
+    '<span><i class="swatch swatch-loss"></i>Pérdida</span><span><i class="swatch swatch-cost"></i>Coste</span><span><i class="swatch swatch-profit"></i>Ganancia</span>';
+  chartCard.append(chartHead, chartSvg, chartLegend);
+
+  function updateTutChart(fee) {
+    while (tutAreas.firstChild) tutAreas.removeChild(tutAreas.firstChild);
+    const poly = (pts) => pts.map(([px, py]) => `${cxOf(px).toFixed(1)},${cyOf(py).toFixed(1)}`).join(' ');
+    const profitPolys = [];
+    const costPolys = [];
+    const lossPolys = [];
+    for (const seg of tutSegments) {
+      const cuts = [seg.x0];
+      if (fee > 0) {
+        const xc = seg.cost / fee;
+        if (xc > seg.x0 + 1e-4 && xc < seg.x1 - 1e-4) cuts.push(xc);
+      }
+      cuts.push(seg.x1);
+      for (let i = 0; i < cuts.length - 1; i += 1) {
+        const a = cuts[i];
+        const b = cuts[i + 1];
+        const rA = fee * a;
+        const rB = fee * b;
+        const rMid = fee * ((a + b) / 2);
+        if (rMid < seg.cost) {
+          costPolys.push(poly([[a, 0], [a, rA], [b, rB], [b, 0]]));
+          lossPolys.push(poly([[a, rA], [a, seg.cost], [b, seg.cost], [b, rB]]));
+        } else {
+          costPolys.push(poly([[a, 0], [a, seg.cost], [b, seg.cost], [b, 0]]));
+          profitPolys.push(poly([[a, seg.cost], [a, rA], [b, rB], [b, seg.cost]]));
+        }
+      }
+    }
+    profitPolys.forEach((p) => tutAreas.appendChild(svgEl('polygon', { points: p, class: 'chart-area-profit' })));
+    costPolys.forEach((p) => tutAreas.appendChild(svgEl('polygon', { points: p, class: 'chart-area-cost' })));
+    lossPolys.forEach((p) => tutAreas.appendChild(svgEl('polygon', { points: p, class: 'chart-area-loss' })));
+
+    revLine.setAttribute('y2', String(cyOf(fee * cMaxN)));
+    revHandle.setAttribute('cy', String(cyOf(fee * 16)));
+    const be = Math.max(1, Math.min(cMaxN, Math.ceil(tutCostAt(0) / Math.max(0.5, fee))));
+    beDot.setAttribute('cx', String(cxOf(be)));
+    beDot.setAttribute('cy', String(cyOf(Math.min(cYMax, fee * be))));
+    beLbl.setAttribute('x', String(cxOf(be) + 6));
+    beLbl.setAttribute('y', String(Math.max(CM.top + 12, cyOf(Math.min(cYMax, fee * be)) - 8)));
+    beLbl.textContent = `${be} jug.`;
+  }
+  updateTutChart(8);
+
+  // Auth-only cards
   const cardsCard = el('div', { className: 'tut-card tut-auth-only', 'data-tut-target': 'cards' });
   cardsCard.appendChild(el('div', { className: 'tut-card-title' }, 'Añadir premios · Cartas y stock parado'));
   const searchBar = el('div', { className: 'tut-fake-input' }, 'Buscar carta: ');
@@ -214,21 +372,17 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator, onOpen
   cardsCard.append(searchBar, searchBadge);
 
   const tiersCard = el('div', { className: 'tut-card tut-auth-only', 'data-tut-target': 'tiers' });
-  tiersCard.appendChild(el('div', { className: 'tut-card-title' }, 'Premios por tramos (entrada invariante)'));
+  tiersCard.appendChild(el('div', { className: 'tut-card-title' }, '▾ Premios por tramos (colapsables)'));
   const tierChips = el('div', { className: 'tut-chip-row' });
   tierChips.append(
-    el('span', { className: 'tut-chip is-active' }, 'Base (16 jug.) · 8,00 €'),
-    el('span', { className: 'tut-chip' }, '+32 jug. · Cubierto ✓')
+    el('span', { className: 'tut-chip is-active' }, '▾ Base (16 jug.) · 8,00 €'),
+    el('span', { className: 'tut-chip' }, '▸ ≥24 jug. · Cubierto')
   );
   tiersCard.appendChild(tierChips);
 
-  simMain.append(creditCard, chartCard, propCard, cardsCard, tiersCard);
+  simMain.append(propCard, creditCard, chartCard, cardsCard, tiersCard);
 
-  // Right sidebar inside simulation
-  const saveCard = el('div', { className: 'tut-card tut-auth-only', 'data-tut-target': 'save' });
-  const saveBtn = el('span', { className: 'tut-fake-btn' }, 'Guardar torneo');
-  saveCard.appendChild(saveBtn);
-
+  // Right sidebar inside simulation (Save/Reset at bottom!)
   const playersCard = el('div', { className: 'tut-card', 'data-tut-target': 'players' });
   playersCard.appendChild(el('div', { className: 'tut-card-title' }, 'Asistencia prevista'));
   const playerChipRow = el('div', { className: 'tut-chip-row' });
@@ -238,37 +392,66 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator, onOpen
   playerChipRow.append(p12, p16, p24);
   playersCard.appendChild(playerChipRow);
 
-  const modeCard = el('div', { className: 'tut-card', 'data-tut-target': 'mode' });
-  modeCard.appendChild(el('div', { className: 'tut-card-title' }, 'Modo de cálculo'));
-  const modeRow = el('div', { className: 'tut-chip-row' });
-  const mFixed = el('span', { className: 'tut-chip is-active' }, 'Fijo (€)');
-  const mPct = el('span', { className: 'tut-chip' }, '% Margen');
-  const mEntry = el('span', { className: 'tut-chip tut-auth-only' }, 'Entrada');
-  modeRow.append(mFixed, mPct, mEntry);
-  const marginVal = el('div', { className: 'tut-fake-input' }, 'Objetivo: 48 €');
-  modeCard.append(modeRow, marginVal);
+  const paramsCard = el('div', { className: 'tut-card' });
+  paramsCard.appendChild(el('div', { className: 'tut-card-title' }, 'Parámetros del modo'));
+  const marginVal = el('div', { className: 'tut-fake-input' }, 'Beneficio: 48 €');
+  paramsCard.appendChild(marginVal);
 
-  simSide.append(saveCard, playersCard, modeCard);
-  simBody.append(simMain, simSide);
-  canvas.append(kpiDock, simBody);
-
-  // Overlays inside stage (spotlight, click ripple, virtual cursor)
-  const spotlight = el('div', { className: 'tut-spotlight hidden' });
-  const ripple = el('div', { className: 'tut-ripple hidden' });
-  const cursor = el('div', { className: 'tut-cursor hidden', 'aria-hidden': 'true' });
-  const cursorSvg = svgEl('svg', { viewBox: '0 0 24 24', width: '24', height: '24' });
-  cursorSvg.appendChild(
-    svgEl('path', {
-      d: 'M3 2l6 19 3.2-7.6L20 10.5 3 2z',
-      className: 'tut-cursor-path',
-    })
+  const breakdownCard = el('div', { className: 'tut-card' });
+  breakdownCard.appendChild(el('div', { className: 'tut-card-title' }, 'Desglose económico'));
+  const brTrack = el('div', { className: 'bar-track' });
+  brTrack.append(
+    el('div', { className: 'bar-seg bar-prizes', style: 'width:56%' }),
+    el('div', { className: 'bar-seg bar-profit', style: 'width:44%' })
   );
+  breakdownCard.appendChild(brTrack);
+
+  const saveCard = el('div', { className: 'tut-card tut-auth-only', 'data-tut-target': 'save' });
+  const saveBtn = el('span', { className: 'tut-fake-btn' }, 'Guardar torneo');
+  const resetBtn = el('span', { className: 'tut-fake-btn is-sec' }, 'Reiniciar');
+  saveCard.append(saveBtn, resetBtn);
+
+  simSide.append(playersCard, paramsCard, breakdownCard, saveCard);
+  simBody.append(simMain, simSide);
+  canvas.append(dock, simBody);
+
+  // --- In-canvas Dimmed SVG Mask Overlay + Spotlight + Callout + Ripple + Cursor ---
+  const dimSvg = svgEl('svg', { className: 'tut-dim-svg hidden', 'aria-hidden': 'true' });
+  const defs = svgEl('defs');
+  const mask = svgEl('mask', { id: 'tut-spotlight-mask' });
+  const maskBg = svgEl('rect', { x: 0, y: 0, width: '100%', height: '100%', fill: 'white' });
+  const maskHole = svgEl('rect', { x: 0, y: 0, width: 0, height: 0, rx: 4, ry: 4, fill: 'black' });
+  mask.append(maskBg, maskHole);
+  defs.appendChild(mask);
+  const dimRect = svgEl('rect', {
+    x: 0,
+    y: 0,
+    width: '100%',
+    height: '100%',
+    mask: 'url(#tut-spotlight-mask)',
+    class: 'tut-dim-fill',
+  });
+  dimSvg.append(defs, dimRect);
+
+  const spotlight = el('div', { className: 'tut-spotlight hidden', 'aria-hidden': 'true' });
+  const callout = el('div', { className: 'tut-callout hidden', role: 'status', 'aria-live': 'polite' });
+  const calloutBadge = el('span', { className: 'badge badge-leverage' }, '');
+  const calloutTitle = el('strong', { className: 'tut-callout-title' }, '');
+  const calloutText = el('p', { className: 'tut-callout-text' }, '');
+  callout.append(calloutBadge, calloutTitle, calloutText);
+
+  const ripple = el('div', { className: 'tut-ripple hidden', 'aria-hidden': 'true' });
+  const cursor = el('div', { className: 'tut-cursor hidden', 'aria-hidden': 'true' });
+  const cursorSvg = svgEl('svg', { viewBox: '0 0 24 24', width: '26', height: '26' });
+  const cursorPath = svgEl('path', { d: 'M2 2l6 19 4-8 9-3L2 2z', 'stroke-width': '1.5', 'stroke-linejoin': 'miter' });
+  cursorSvg.appendChild(cursorPath);
   cursor.appendChild(cursorSvg);
 
-  viewport.append(canvas, spotlight, ripple, cursor);
+  canvas.append(dimSvg, spotlight, callout, ripple, cursor);
+  viewport.appendChild(canvas);
   stage.appendChild(viewport);
 
-  // Caption bar
+  // Caption footer
   const captionBar = el('div', { className: 'tut-caption-bar' });
   const captionTitle = el('strong', { className: 'tut-caption-title' }, '');
   const captionText = el('span', { className: 'tut-caption-text' }, '');
@@ -276,6 +459,16 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator, onOpen
 
   root.append(toolbar, chapters, progressTrack, stage, captionBar);
   mount.appendChild(root);
+
+  function syncCursorTheme() {
+    const isLight = getActiveTheme() === 'space-marines';
+    cursorPath.setAttribute('fill', isLight ? '#1d4ed8' : '#dc2626');
+    cursorPath.setAttribute('stroke', isLight ? '#c59b27' : '#f59e0b');
+  }
+  syncCursorTheme();
+
+  const themeObserver = new MutationObserver(syncCursorTheme);
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
   function clearTimers() {
     for (const id of timers) clearTimeout(id);
@@ -287,7 +480,8 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator, onOpen
   }
 
   function later(fn, ms) {
-    const id = setTimeout(fn, ms);
+    const scaled = Math.max(80, Math.round(ms / speed));
+    const id = setTimeout(fn, scaled);
     timers.push(id);
     return id;
   }
@@ -309,28 +503,80 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator, onOpen
       });
       chapters.appendChild(btn);
     });
-    modeBadge.textContent = isAuthed ? 'Modo completo (8 escenas)' : 'Modo sin registro (4 escenas)';
+    modeBadge.textContent = isAuthed ? 'Modo completo (8 pasos)' : 'Modo sin registro (4 pasos)';
     mount.querySelectorAll('.tut-auth-only').forEach((node) => {
       node.classList.toggle('hidden', !isAuthed);
     });
   }
 
-  function highlightTarget(selector) {
+  function positionSpotlightAndCallout(selector, calloutPos = 'bottom', scrollIntoView = false) {
     const target = selector ? canvas.querySelector(selector) : null;
-    if (!target) {
+    if (!target || target.offsetParent === null) {
+      dimSvg.classList.add('hidden');
       spotlight.classList.add('hidden');
+      callout.classList.add('hidden');
       return null;
     }
-    const canvasRect = canvas.getBoundingClientRect();
-    const targetRect = target.getBoundingClientRect();
-    const left = targetRect.left - canvasRect.left - 4;
-    const top = targetRect.top - canvasRect.top - 4;
-    spotlight.style.left = `${left}px`;
-    spotlight.style.top = `${top}px`;
-    spotlight.style.width = `${targetRect.width + 8}px`;
-    spotlight.style.height = `${targetRect.height + 8}px`;
+
+    const cW = Math.max(canvas.scrollWidth, canvas.clientWidth);
+    const cH = Math.max(canvas.scrollHeight, canvas.clientHeight);
+    dimSvg.setAttribute('viewBox', `0 0 ${cW} ${cH}`);
+    dimSvg.setAttribute('width', String(cW));
+    dimSvg.setAttribute('height', String(cH));
+
+    const r = getRelativeRect(target, canvas);
+    const pad = 6;
+    const x = Math.max(2, r.left - pad);
+    const y = Math.max(2, r.top - pad);
+    const w = r.width + pad * 2;
+    const h = r.height + pad * 2;
+
+    maskHole.setAttribute('x', String(x));
+    maskHole.setAttribute('y', String(y));
+    maskHole.setAttribute('width', String(w));
+    maskHole.setAttribute('height', String(h));
+    dimSvg.classList.remove('hidden');
+
+    spotlight.style.left = `${x}px`;
+    spotlight.style.top = `${y}px`;
+    spotlight.style.width = `${w}px`;
+    spotlight.style.height = `${h}px`;
     spotlight.classList.remove('hidden');
-    return { x: left + targetRect.width * 0.55, y: top + targetRect.height * 0.55 };
+
+    // Place explanatory callout neatly without leaving canvas
+    const coW = Math.min(290, cW - 24);
+    let coLeft = x;
+    let coTop = y + h + 12;
+
+    if (calloutPos === 'top' && y > 130) {
+      coTop = Math.max(8, y - 122);
+    } else if (calloutPos === 'left' && x > coW + 24) {
+      coLeft = x - coW - 14;
+      coTop = Math.max(8, Math.min(cH - 126, y));
+    } else if (calloutPos === 'bottom' || coTop + 120 > cH) {
+      coTop = y + h + 12;
+      if (coTop + 120 > cH) coTop = Math.max(8, y - 124);
+    }
+    coLeft = Math.max(12, Math.min(cW - coW - 12, coLeft));
+
+    callout.style.width = `${coW}px`;
+    callout.style.left = `${coLeft}px`;
+    callout.style.top = `${coTop}px`;
+    callout.classList.remove('hidden');
+
+    if (scrollIntoView) {
+      const vpH = viewport.clientHeight || 430;
+      const topMost = Math.min(y, coTop);
+      const bottomMost = Math.max(y + h, coTop + 115);
+      const centerTarget = (topMost + bottomMost) / 2 - vpH / 2;
+      viewport.scrollTo({ top: Math.max(0, centerTarget), behavior: 'smooth' });
+    }
+
+    return {
+      x: r.left + r.width * 0.5,
+      y: r.top + r.height * 0.5,
+      rect: r,
+    };
   }
 
   function moveCursor(x, y) {
@@ -353,82 +599,94 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator, onOpen
     mFixed.classList.add('is-active');
     mPct.classList.remove('is-active');
     mEntry.classList.remove('is-active');
-    chip60.classList.remove('is-active');
-    chip120.classList.add('is-active');
-    chip160.classList.remove('is-active');
+    creditPoolVal.textContent = '128,00 € (= Recaudado)';
+    creditRowExtra.classList.add('hidden');
     kpiEntryVal.textContent = '8,00 €';
     kpiEntryMeta.textContent = '16 jug. · 4 mesas';
     kpiCostVal.textContent = '72,00 €';
     kpiProfitVal.textContent = '56,00 €';
     kpiBeVal.textContent = '9 jug.';
-    marginVal.textContent = 'Objetivo: 48 €';
+    marginVal.textContent = 'Beneficio: 48 €';
     typedText.textContent = '';
-    revLine.setAttribute('y2', '28');
-    revHandle.setAttribute('cy', '72');
+    saveBtn.textContent = 'Guardar torneo';
+    updateTutChart(8);
   }
 
   function runSceneActions(scene) {
     resetSimVisuals();
-    if (scene.id === 'attendance') {
+
+    if (scene.id === 'mode') {
       later(() => {
-        const pt = highlightTarget('[data-tut-target="players"]');
-        if (pt) {
-          moveCursor(pt.x + 28, pt.y + 4);
-          later(() => {
-            triggerRipple(pt.x + 28, pt.y + 4);
-            p16.classList.remove('is-active');
-            p24.classList.add('is-active');
-            kpiEntryVal.textContent = '5,00 €';
-            kpiEntryMeta.textContent = '24 jug. · 6 mesas';
-            kpiBeVal.textContent = '15 jug.';
-          }, 650);
-        }
-      }, 650);
-    } else if (scene.id === 'margin') {
+        const pt = positionSpotlightAndCallout(scene.target, scene.calloutPos, false);
+        if (!pt) return;
+        const px = pt.rect.left + pt.rect.width * 0.78;
+        const py = pt.rect.top + pt.rect.height * 0.55;
+        moveCursor(px, py);
+        later(() => {
+          triggerRipple(px, py);
+          mFixed.classList.remove('is-active');
+          mPct.classList.add('is-active');
+          marginVal.textContent = 'Margen: 50%';
+          kpiEntryVal.textContent = '7,00 €';
+          kpiProfitVal.textContent = '40,00 €';
+        }, 1600);
+      }, 900);
+    } else if (scene.id === 'attendance') {
       later(() => {
-        const pt = highlightTarget('[data-tut-target="mode"]');
-        if (pt) {
-          moveCursor(pt.x + 12, pt.y - 10);
-          later(() => {
-            triggerRipple(pt.x + 12, pt.y - 10);
-            mFixed.classList.remove('is-active');
-            mPct.classList.add('is-active');
-            marginVal.textContent = 'Margen: 50%';
-            kpiEntryVal.textContent = '7,00 €';
-            kpiProfitVal.textContent = '40,00 €';
-          }, 700);
-        }
-      }, 650);
+        const pt = positionSpotlightAndCallout(scene.target, scene.calloutPos, false);
+        if (!pt) return;
+        const px = pt.rect.left + pt.rect.width * 0.72;
+        const py = pt.rect.top + pt.rect.height * 0.65;
+        moveCursor(px, py);
+        later(() => {
+          triggerRipple(px, py);
+          p16.classList.remove('is-active');
+          p24.classList.add('is-active');
+          kpiEntryVal.textContent = '5,00 €';
+          kpiEntryMeta.textContent = '24 jug. · 6 mesas';
+          kpiBeVal.textContent = '15 jug.';
+        }, 1500);
+      }, 900);
     } else if (scene.id === 'credit') {
       later(() => {
-        const pt = highlightTarget('[data-tut-target="credit"]');
-        if (pt) {
-          moveCursor(pt.x + 40, pt.y - 26);
-          later(() => {
-            triggerRipple(pt.x + 40, pt.y - 26);
-            chip120.classList.remove('is-active');
-            chip160.classList.add('is-active');
-            kpiCostVal.textContent = '96,00 €';
-            kpiEntryVal.textContent = '9,00 €';
-            kpiBeVal.textContent = '11 jug.';
-          }, 750);
-        }
-      }, 750);
+        const pt = positionSpotlightAndCallout(scene.target, scene.calloutPos, false);
+        if (!pt) return;
+        const px = pt.rect.left + pt.rect.width * 0.82;
+        const py = pt.rect.top + 22;
+        moveCursor(px, py);
+        later(() => {
+          triggerRipple(px, py);
+          creditRowExtra.classList.remove('hidden');
+          creditPoolVal.textContent = '160,00 € (personalizado)';
+          kpiCostVal.textContent = '96,00 €';
+          kpiEntryVal.textContent = '9,00 €';
+          kpiBeVal.textContent = '11 jug.';
+          positionSpotlightAndCallout(scene.target, scene.calloutPos, false);
+        }, 1700);
+      }, 950);
     } else if (scene.id === 'breakeven') {
       later(() => {
-        const pt = highlightTarget('[data-tut-target="chart"]');
-        if (pt) {
-          moveCursor(pt.x, pt.y + 8);
-          later(() => {
-            triggerRipple(pt.x, pt.y + 8);
-            revLine.setAttribute('y2', '12');
-            revHandle.setAttribute('cy', '54');
-            moveCursor(pt.x, pt.y - 18);
-            kpiEntryVal.textContent = '11,00 €';
-            kpiProfitVal.textContent = '104,00 €';
-          }, 800);
-        }
-      }, 700);
+        const pt = positionSpotlightAndCallout(scene.target, scene.calloutPos, false);
+        if (!pt) return;
+        const handleX = pt.rect.left + pt.rect.width * 0.52;
+        const handleY = pt.rect.top + pt.rect.height * 0.56;
+        moveCursor(handleX, handleY);
+        later(() => {
+          triggerRipple(handleX, handleY);
+          updateTutChart(11);
+          moveCursor(handleX, handleY - 26);
+          kpiEntryVal.textContent = '11,00 €';
+          kpiProfitVal.textContent = '104,00 €';
+          kpiBeVal.textContent = '7 jug.';
+        }, 1800);
+        later(() => {
+          updateTutChart(6);
+          moveCursor(handleX, handleY + 20);
+          kpiEntryVal.textContent = '6,00 €';
+          kpiProfitVal.textContent = '24,00 €';
+          kpiBeVal.textContent = '12 jug.';
+        }, 4200);
+      }, 900);
     } else if (scene.id === 'entry-mode') {
       mFixed.classList.remove('is-active');
       mEntry.classList.add('is-active');
@@ -436,41 +694,41 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator, onOpen
       kpiCostVal.textContent = '204,00 €';
       kpiProfitVal.textContent = '36,00 €';
       later(() => {
-        const pt = highlightTarget('[data-tut-target="proposals"]');
+        const pt = positionSpotlightAndCallout(scene.target, scene.calloutPos, false);
         if (pt) moveCursor(pt.x, pt.y);
-      }, 700);
+      }, 900);
     } else if (scene.id === 'cards') {
       const word = 'Rhystic Study';
       later(() => {
-        const pt = highlightTarget('[data-tut-target="cards"]');
+        const pt = positionSpotlightAndCallout(scene.target, scene.calloutPos, false);
         if (pt) moveCursor(pt.x - 20, pt.y);
         for (let i = 0; i < word.length; i += 1) {
           later(() => {
             typedText.textContent = word.slice(0, i + 1);
-          }, i * 95);
+          }, i * 160);
         }
-      }, 550);
+      }, 900);
     } else if (scene.id === 'tiers') {
       kpiEntryVal.textContent = '15,00 €';
-      kpiEntryMeta.textContent = 'Entrada invariante · +32 jug.';
+      kpiEntryMeta.textContent = 'Entrada invariante · +24 jug.';
       later(() => {
-        const pt = highlightTarget('[data-tut-target="tiers"]');
+        const pt = positionSpotlightAndCallout(scene.target, scene.calloutPos, false);
         if (pt) {
-          moveCursor(pt.x + 20, pt.y);
-          later(() => triggerRipple(pt.x + 20, pt.y), 650);
+          moveCursor(pt.x + 28, pt.y);
+          later(() => triggerRipple(pt.x + 28, pt.y), 1400);
         }
-      }, 700);
+      }, 900);
     } else if (scene.id === 'history') {
       later(() => {
-        const pt = highlightTarget('[data-tut-target="save"]');
+        const pt = positionSpotlightAndCallout(scene.target, scene.calloutPos, false);
         if (pt) {
-          moveCursor(pt.x, pt.y);
+          moveCursor(pt.x, pt.rect.top + 26);
           later(() => {
-            triggerRipple(pt.x, pt.y);
+            triggerRipple(pt.x, pt.rect.top + 26);
             saveBtn.textContent = '✓ Guardado en Historial';
-          }, 700);
+          }, 1600);
         }
-      }, 700);
+      }, 900);
     }
   }
 
@@ -489,10 +747,17 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator, onOpen
 
   function runScene(idx) {
     clearTimers();
-    saveBtn.textContent = 'Guardar torneo';
     const scene = scenes[idx] || scenes[0];
+    currentTargetSelector = scene.target;
+    currentCalloutPos = scene.calloutPos || 'bottom';
+    activeSceneDuration = Math.max(2500, Math.round(scene.duration / speed));
+
+    calloutBadge.textContent = `Paso ${idx + 1} de ${scenes.length}`;
+    calloutTitle.textContent = scene.title;
+    calloutText.textContent = scene.caption;
     captionTitle.textContent = scene.title;
     captionText.textContent = scene.caption;
+
     chapters.querySelectorAll('.tut-chapter-btn').forEach((b, i) => {
       const act = i === idx;
       b.classList.toggle('active', act);
@@ -501,19 +766,42 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator, onOpen
 
     progressFill.style.width = '0%';
     sceneStartedAt = Date.now();
-    viewport.scrollTo({ top: scene.scrollTop || 0, behavior: 'smooth' });
 
-    later(() => highlightTarget(scene.target), 350);
+    requestAnimationFrame(() => {
+      positionSpotlightAndCallout(currentTargetSelector, currentCalloutPos, true);
+    });
     runSceneActions(scene);
 
     if (playing) {
-      tickProgress(scene.duration);
-      later(() => {
+      tickProgress(activeSceneDuration);
+      const nextId = setTimeout(() => {
         currentIdx = (currentIdx + 1) % scenes.length;
         runScene(currentIdx);
-      }, scene.duration);
+      }, activeSceneDuration);
+      timers.push(nextId);
     }
   }
+
+  const syncLayout = () => {
+    if (currentTargetSelector && mount.offsetParent !== null) {
+      positionSpotlightAndCallout(currentTargetSelector, currentCalloutPos, false);
+    }
+  };
+  window.addEventListener('resize', syncLayout);
+
+  btnPrev.addEventListener('click', () => {
+    currentIdx = (currentIdx - 1 + scenes.length) % scenes.length;
+    playing = true;
+    btnPlay.textContent = '⏸ Pausar';
+    runScene(currentIdx);
+  });
+
+  btnNext.addEventListener('click', () => {
+    currentIdx = (currentIdx + 1) % scenes.length;
+    playing = true;
+    btnPlay.textContent = '⏸ Pausar';
+    runScene(currentIdx);
+  });
 
   btnPlay.addEventListener('click', () => {
     playing = !playing;
@@ -542,6 +830,7 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator, onOpen
 
   function start() {
     refreshAuthMode();
+    syncCursorTheme();
     playing = true;
     btnPlay.textContent = '⏸ Pausar';
     runScene(currentIdx);

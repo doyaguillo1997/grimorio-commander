@@ -122,34 +122,46 @@
 
         <!-- View 1: Commander Table Designer (Guest Credit Mode / Full Auth Mode) -->
         <div id="view-designer" class="designer-view hidden">
-          <!-- Sticky 80% Asymmetric KPI Bar (scrolls content underneath) -->
+          <!-- Sticky Top Mode Bar + 80% Asymmetric KPI Bar (scrolls content underneath) -->
           <div class="kpi-sticky-dock">
+            <div class="mode-switcher-bar" aria-label="Modo de cálculo principal">
+              <div class="segmented mode-switcher-seg" role="group" aria-label="Modo de cálculo">
+                <button type="button" class="seg-btn active" data-mode="entry" title="Define una entrada fija por jugador y diseña los premios a partir de la recaudación">Entrada fija</button>
+                <button type="button" class="seg-btn" data-mode="fixed" title="Fija un beneficio exacto en dinero y calcula la entrada recomendada">Beneficio fijo</button>
+                <button type="button" class="seg-btn" data-mode="percent" title="Fija un porcentaje de margen sobre tus costes totales">% Margen</button>
+              </div>
+            </div>
+
             <section class="summary-strip" aria-label="Resumen económico">
-              <div class="summary-cell summary-accent">
+              <div class="summary-cell summary-accent" tabindex="0">
                 <span class="kpi-label" id="kpi-entry-label">Entrada fija / jug.</span>
                 <strong class="kpi-value" id="kpi-entry">15,00 €</strong>
                 <span class="kpi-meta" id="kpi-entry-meta">Premios / ingreso: 0.0%</span>
+                <div class="kpi-hover-tip" id="kpi-tip-entry" role="tooltip">Precio por participante. En modo Entrada permanece fijo aunque añadas tramos superiores.</div>
               </div>
 
-              <div class="summary-cell">
+              <div class="summary-cell" tabindex="0">
                 <span class="kpi-label">Coste premios</span>
                 <div class="kpi-val-row">
                   <strong class="kpi-value" id="kpi-prizes">0,00 €</strong>
                   <span id="kpi-leverage" class="badge badge-leverage hidden">1,00x</span>
                 </div>
                 <span class="kpi-meta" id="kpi-prizes-meta">Valor mercado: 0,00 €</span>
+                <div class="kpi-hover-tip" id="kpi-tip-prizes" role="tooltip">Coste real de adquisición de los premios frente a su valor PVP percibido por los jugadores.</div>
               </div>
 
-              <div class="summary-cell">
+              <div class="summary-cell" tabindex="0">
                 <span class="kpi-label">Beneficio neto</span>
                 <strong class="kpi-value" id="kpi-profit">0,00 €</strong>
                 <span class="kpi-meta" id="kpi-profit-meta">Margen: 0% · 0,00 € / jug.</span>
+                <div class="kpi-hover-tip" id="kpi-tip-profit" role="tooltip">Recaudación total menos premios a coste real y gastos fijos del evento.</div>
               </div>
 
-              <div class="summary-cell">
+              <div class="summary-cell" tabindex="0">
                 <span class="kpi-label">Equilibrio</span>
                 <strong class="kpi-value" id="kpi-breakeven">0 jug.</strong>
                 <span class="kpi-meta" id="kpi-revenue">Recaudación: 0,00 €</span>
+                <div class="kpi-hover-tip" id="kpi-tip-breakeven" role="tooltip">Número mínimo de jugadores necesarios para cubrir todos los costes del torneo.</div>
               </div>
             </section>
           </div>
@@ -157,11 +169,6 @@
           <!-- Lower Full-Width Workspace (Main Content Left + Parameters Sidebar Right) -->
           <div class="window-body designer-workspace">
             <aside class="sidebar" aria-label="Parámetros del torneo">
-              <div class="sidebar-actions">
-                <button type="button" id="btn-open-save" class="mac-btn mac-btn-primary hidden">Guardar torneo</button>
-                <button type="button" id="btn-reset" class="mac-btn mac-btn-secondary hidden">Reiniciar</button>
-              </div>
-
               <div class="sidebar-section">
               <h2 class="section-heading">Asistencia</h2>
               <div class="inset-group">
@@ -188,16 +195,8 @@
             </div>
 
             <div class="sidebar-section">
-              <h2 class="section-heading">Modo de cálculo</h2>
+              <h2 class="section-heading">Parámetros del modo</h2>
               <div class="inset-group">
-                <div class="inset-row inset-row-stack">
-                  <div class="segmented full" role="group" aria-label="Modo de cálculo">
-                    <button type="button" class="seg-btn active" data-mode="entry">Entrada</button>
-                    <button type="button" class="seg-btn" data-mode="fixed">Fijo</button>
-                    <button type="button" class="seg-btn" data-mode="percent">% Margen</button>
-                  </div>
-                </div>
-
                 <div class="inset-row" id="group-entry">
                   <label for="input-fixed-entry">Entrada (<span class="cur-symbol">€</span>)</label>
                   <input id="input-fixed-entry" class="mac-input compact" type="number" min="0" step="0.5" value="15" />
@@ -224,7 +223,7 @@
                   </select>
                 </div>
               </div>
-              <p class="section-footnote">La entrada se calcula sobre el tramo base y permanece fija al subir tramos.</p>
+              <p class="section-footnote" id="mode-footnote">Cambia de modo en la barra superior. La entrada base permanece fija al subir tramos.</p>
             </div>
 
             <div class="sidebar-section">
@@ -272,6 +271,11 @@
                   </div>
                 </div>
               </div>
+            </div>
+
+            <div class="sidebar-actions">
+              <button type="button" id="btn-open-save" class="mac-btn mac-btn-primary hidden">Guardar torneo</button>
+              <button type="button" id="btn-reset" class="mac-btn mac-btn-secondary hidden">Reiniciar</button>
             </div>
           </aside>
 
@@ -322,87 +326,93 @@
               <div id="example-lists-grid" class="example-lists-grid"></div>
             </section>
 
-            <!-- Voucher / Credit Prize Calculator (Available in ALL modes; drives prizes in Guest mode) -->
-            <section class="surface-card" id="voucher-sim-card" aria-label="Calculadora de premios en crédito de tienda">
-              <div class="card-head">
-                <div>
-                  <h2>Premios en crédito de tienda</h2>
-                  <span id="vsim-subtitle" class="field-hint">Reparte el bote en vales y calcula el coste real según tu margen de tienda</span>
+            <!-- Voucher / Credit Prize Calculator (Collapsible, intuitive, available in ALL modes) -->
+            <section class="surface-card collapsible-section" id="voucher-sim-card" aria-label="Calculadora de premios en crédito de tienda">
+              <div class="card-head collapsible-head">
+                <div class="collapsible-title-wrap">
+                  <button type="button" id="btn-toggle-vsim" class="collapse-toggle-btn" aria-expanded="true" aria-controls="vsim-body">
+                    <svg class="collapse-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                    <h2>Premios en crédito de tienda</h2>
+                  </button>
+                  <span id="vsim-subtitle" class="field-hint">Parte del bote recaudado, edita los puestos o añade más y ajusta el % de cada uno.</span>
                 </div>
+                <span id="vsim-collapsed-summary" class="badge badge-neutral"></span>
               </div>
 
-              <div class="vsim-controls">
-                <div class="field-stack hidden" id="vsim-pool-group">
-                  <label for="vsim-pool-face">Bote crédito PVP (<span class="cur-symbol">€</span>)</label>
-                  <div class="vsim-pct-wrap">
-                    <input id="vsim-pool-face" class="mac-input" type="number" min="0" max="50000" step="5" value="120" />
-                    <div class="vsim-pct-chips">
-                      <button type="button" class="chip" data-vsim-pool="60">60</button>
-                      <button type="button" class="chip" data-vsim-pool="100">100</button>
-                      <button type="button" class="chip active" data-vsim-pool="120">120</button>
-                      <button type="button" class="chip" data-vsim-pool="160">160</button>
-                      <button type="button" class="chip" data-vsim-pool="240">240</button>
+              <div id="vsim-body" class="collapsible-body">
+                <div class="vsim-controls">
+                  <div class="field-stack vsim-pool-field" id="vsim-pool-group">
+                    <label for="vsim-pool-face">Bote del premio PVP (<span class="cur-symbol">€</span>)</label>
+                    <div class="vsim-pct-wrap">
+                      <input id="vsim-pool-face" class="mac-input" type="number" min="0" max="50000" step="5" value="240" />
+                      <button type="button" id="btn-vsim-match-rev" class="mac-btn mac-btn-secondary mac-btn-sm" title="Igualar al valor recaudado en el torneo">= Recaudado</button>
                     </div>
-                  </div>
-                </div>
-                <div class="field-stack" id="vsim-pct-group">
-                  <label for="vsim-pct">% recaudación</label>
-                  <div class="vsim-pct-wrap">
-                    <input id="vsim-pct" class="mac-input" type="number" min="0" max="200" step="5" value="100" />
-                    <div class="vsim-pct-chips">
+                    <div class="vsim-pct-chips" id="vsim-pct-group" role="group" aria-label="Porcentaje de recaudación">
                       <button type="button" class="chip" data-vsim-pct="75">75%</button>
                       <button type="button" class="chip" data-vsim-pct="85">85%</button>
                       <button type="button" class="chip active" data-vsim-pct="100">100%</button>
                     </div>
                   </div>
+                  <div class="field-stack">
+                    <label for="vsim-margin">Margen tienda (%)</label>
+                    <input id="vsim-margin" class="mac-input" type="number" min="0" max="95" step="1" value="40" />
+                    <span class="vsim-field-note">Coste real = PVP × (1 − margen)</span>
+                  </div>
+                  <div class="field-stack">
+                    <label for="vsim-preset">Plantilla de reparto</label>
+                    <select id="vsim-preset" class="mac-select">
+                      <option value="top4" selected>Top 4</option>
+                      <option value="top8">Top 8</option>
+                      <option value="top3">Top 3</option>
+                      <option value="topHalf">Mitad superior</option>
+                      <option value="custom">Personalizado</option>
+                    </select>
+                  </div>
+                  <div class="field-stack">
+                    <label for="vsim-rounding">Redondeo por vale</label>
+                    <select id="vsim-rounding" class="mac-select">
+                      <option value="1" selected>1 €</option>
+                      <option value="5">5 €</option>
+                      <option value="0.5">0,50 €</option>
+                      <option value="0">Exacto</option>
+                    </select>
+                  </div>
                 </div>
-                <div class="field-stack">
-                  <label for="vsim-margin">Margen tienda (%)</label>
-                  <input id="vsim-margin" class="mac-input" type="number" min="0" max="95" step="1" value="40" />
-                </div>
-                <div class="field-stack">
-                  <label for="vsim-preset">Reparto</label>
-                  <select id="vsim-preset" class="mac-select">
-                    <option value="top4" selected>Top 4</option>
-                    <option value="top8">Top 8</option>
-                    <option value="top3">Top 3</option>
-                    <option value="topHalf">Mitad superior</option>
-                    <option value="custom">Personalizado</option>
-                  </select>
-                </div>
-                <div class="field-stack">
-                  <label for="vsim-rounding">Redondeo</label>
-                  <select id="vsim-rounding" class="mac-select">
-                    <option value="1" selected>1 €</option>
-                    <option value="5">5 €</option>
-                    <option value="0.5">0,50 €</option>
-                    <option value="0">Exacto</option>
-                  </select>
-                </div>
-              </div>
 
-              <div class="vsim-summary" id="vsim-summary"></div>
+                <div class="vsim-summary" id="vsim-summary"></div>
 
-              <div class="table-wrap">
-                <table class="data-table">
-                  <thead>
-                    <tr>
-                      <th>Puesto</th>
-                      <th class="num">Jug.</th>
-                      <th class="num">%</th>
-                      <th class="num">Vale / jug.</th>
-                      <th class="num">Total PVP</th>
-                      <th class="num">Coste real</th>
-                      <th class="num">Neto vs entrada</th>
-                    </tr>
-                  </thead>
-                  <tbody id="vsim-tbody"></tbody>
-                </table>
-              </div>
+                <div class="vsim-table-bar">
+                  <div class="vsim-pct-status-wrap">
+                    <span id="vsim-pct-total-badge" class="badge badge-covered">Suma %: 100%</span>
+                    <button type="button" id="btn-vsim-normalize" class="mac-btn mac-btn-secondary mac-btn-sm hidden">Normalizar a 100%</button>
+                  </div>
+                  <button type="button" id="btn-vsim-add-row" class="mac-btn mac-btn-secondary mac-btn-sm">+ Añadir puesto</button>
+                </div>
 
-              <div class="preview-footer vsim-foot">
-                <span class="field-hint" id="vsim-remainder"></span>
-                <button type="button" id="btn-apply-vouchers" class="mac-btn mac-btn-primary">Aplicar vales al torneo</button>
+                <div class="table-wrap">
+                  <table class="data-table vsim-table">
+                    <thead>
+                      <tr>
+                        <th>Puesto (editable)</th>
+                        <th class="num">Jug.</th>
+                        <th class="num">% del bote</th>
+                        <th class="num">Vale / jug.</th>
+                        <th class="num">Total PVP</th>
+                        <th class="num">Coste real</th>
+                        <th class="num">Neto vs entrada</th>
+                        <th></th>
+                      </tr>
+                    </thead>
+                    <tbody id="vsim-tbody"></tbody>
+                  </table>
+                </div>
+
+                <div class="preview-footer vsim-foot">
+                  <span class="field-hint" id="vsim-remainder"></span>
+                  <button type="button" id="btn-apply-vouchers" class="mac-btn mac-btn-primary">Aplicar vales al torneo</button>
+                </div>
               </div>
             </section>
 
@@ -750,11 +760,16 @@
               </div>
             </section>
 
-            <!-- Separate Prize Panels by Attendance Tier -->
-            <section id="prize-panels-section" class="prize-panels-section" aria-label="Premios por tramos">
+            <!-- Separate Prize Panels by Attendance Tier (Collapsible) -->
+            <section id="prize-panels-section" class="prize-panels-section collapsible-section" aria-label="Premios por tramos">
               <div class="section-bar">
                 <div class="section-bar-left">
-                  <h2>Premios por tramos <span class="count-pill" id="prize-count">0</span></h2>
+                  <button type="button" id="btn-toggle-tiers-section" class="collapse-toggle-btn" aria-expanded="true" aria-controls="prize-panels-body">
+                    <svg class="collapse-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                    <h2>Premios por tramos <span class="count-pill" id="prize-count">0</span></h2>
+                  </button>
                   <span class="warning-text" id="missing-price-warning"></span>
                 </div>
                 <div class="tier-create-bar" aria-label="Crear nuevo tramo de asistencia">
@@ -767,14 +782,16 @@
                 </div>
               </div>
 
-              <div id="prize-panels" class="prize-panels"></div>
+              <div id="prize-panels-body" class="collapsible-body">
+                <div id="prize-panels" class="prize-panels"></div>
 
-              <div id="prize-grand-totals" class="grand-totals hidden">
-                <span class="grand-label">Total activo (<span id="grand-players-label">16</span> jug.)</span>
-                <div class="grand-nums">
-                  <span>Mercado <strong id="tfoot-market">0,00 €</strong></span>
-                  <span id="tfoot-savings">—</span>
-                  <span>Coste <strong id="tfoot-cost">0,00 €</strong></span>
+                <div id="prize-grand-totals" class="grand-totals hidden">
+                  <span class="grand-label">Total activo (<span id="grand-players-label">16</span> jug.)</span>
+                  <div class="grand-nums">
+                    <span>Mercado <strong id="tfoot-market">0,00 €</strong></span>
+                    <span id="tfoot-savings">—</span>
+                    <span>Coste <strong id="tfoot-cost">0,00 €</strong></span>
+                  </div>
                 </div>
               </div>
             </section>

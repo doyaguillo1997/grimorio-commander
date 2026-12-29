@@ -150,6 +150,11 @@ let activeVsKind = 'voucher';
 let activeView = 'landing';
 let firebaseAuthEnabled = false;
 let guestCreditPoolFace = 120;
+let vsimPoolManual = false;
+let vsimPoolPct = 100;
+let vsimCollapsed = false;
+let tiersSectionCollapsed = false;
+let collapsedTierPanels = new Set();
 let staplesTimer = null;
 let staplesAbort = null;
 let staplesPage = 1;
@@ -179,6 +184,56 @@ let vsimCustomShares = [
   { place: '2º', recipients: 1, sharePct: 25 },
   { place: '3º-4º', recipients: 2, sharePct: 30 },
 ];
+
+function seedVsimSharesFromPreset(preset, players = state.players) {
+  if (preset === 'custom') return;
+  const seeded = calcVoucherDistribution({
+    directPoolFace: 100,
+    players: Math.max(1, players || 16),
+    preset,
+    roundingStep: 0,
+  });
+  if (seeded.rows.length > 0) {
+    vsimCustomShares = seeded.rows.map((r) => ({
+      place: r.place,
+      recipients: Math.max(1, r.recipients),
+      sharePct: Math.round(r.sharePct * 10) / 10,
+    }));
+  }
+}
+
+function suggestNextPlaceLabel() {
+  let maxRank = 0;
+  for (const row of vsimCustomShares) {
+    const nums = String(row.place || '').match(/\d+/g);
+    if (nums) {
+      for (const n of nums) {
+        const val = Number(n);
+        if (Number.isFinite(val) && val > maxRank) maxRank = val;
+      }
+    }
+  }
+  const next = maxRank > 0 ? maxRank + 1 : vsimCustomShares.length + 1;
+  return `${next}º`;
+}
+
+function getTargetVoucherPoolFace(result = null) {
+  if (vsimPoolManual) {
+    const val = parseNumInput(els.vsimPoolFace);
+    return Math.max(0, val !== null ? val : guestCreditPoolFace);
+  }
+  // In Entry mode revenue is exogenous (players * fixedEntryFee), so pool tracks it live.
+  if (state.profitMode === 'entry') {
+    const baseRevenue = result
+      ? Math.max(0, state.players * result.entryFee)
+      : Math.max(0, state.players * state.fixedEntryFee);
+    return baseRevenue > 0
+      ? Math.round(baseRevenue * (vsimPoolPct / 100) * 100) / 100
+      : Math.max(0, guestCreditPoolFace);
+  }
+  // In Fixed / Percent modes revenue depends on prize cost; keep snapshot to prevent runaway loops.
+  return Math.max(0, Math.round(guestCreditPoolFace * 100) / 100);
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -215,6 +270,11 @@ const els = {
   kpiProfitMeta: $('kpi-profit-meta'),
   kpiRevenue: $('kpi-revenue'),
   kpiBreakeven: $('kpi-breakeven'),
+  kpiTipEntry: $('kpi-tip-entry'),
+  kpiTipPrizes: $('kpi-tip-prizes'),
+  kpiTipProfit: $('kpi-tip-profit'),
+  kpiTipBreakeven: $('kpi-tip-breakeven'),
+  modeFootnote: $('mode-footnote'),
 
   breakevenChart: $('breakeven-chart'),
   payoutChart: $('payout-chart'),
@@ -319,11 +379,17 @@ const els = {
   btnAddTier: $('btn-add-tier'),
 
   vsimPctGroup: $('vsim-pct-group'),
-  vsimPct: $('vsim-pct'),
   vsimPoolGroup: $('vsim-pool-group'),
   vsimPoolFace: $('vsim-pool-face'),
+  btnVsimMatchRev: $('btn-vsim-match-rev'),
   vsimSubtitle: $('vsim-subtitle'),
   voucherSimCard: $('voucher-sim-card'),
+  btnToggleVsim: $('btn-toggle-vsim'),
+  vsimBody: $('vsim-body'),
+  vsimCollapsedSummary: $('vsim-collapsed-summary'),
+  vsimPctTotalBadge: $('vsim-pct-total-badge'),
+  btnVsimNormalize: $('btn-vsim-normalize'),
+  btnVsimAddRow: $('btn-vsim-add-row'),
   vsimMargin: $('vsim-margin'),
   vsimPreset: $('vsim-preset'),
   vsimRounding: $('vsim-rounding'),
@@ -331,6 +397,8 @@ const els = {
   vsimTbody: $('vsim-tbody'),
   vsimRemainder: $('vsim-remainder'),
   btnApplyVouchers: $('btn-apply-vouchers'),
+  btnToggleTiersSection: $('btn-toggle-tiers-section'),
+  prizePanelsBody: $('prize-panels-body'),
 
   navGuest: $('nav-guest'),
   navWorkspace: $('nav-workspace'),
@@ -719,10 +787,11 @@ function syncGuestCreditPrizes() {
   if (state.profitMode === 'entry') {
     state.profitMode = 'fixed';
   }
-  const directPoolFace = Math.max(0, parseNumInput(els.vsimPoolFace) ?? guestCreditPoolFace);
+  const directPoolFace = vsimPoolManual
+    ? Math.max(0, parseNumInput(els.vsimPoolFace) ?? guestCreditPoolFace)
+    : Math.max(0, guestCreditPoolFace);
   guestCreditPoolFace = directPoolFace;
   const storeMarginPct = Math.min(95, Math.max(0, parseNumInput(els.vsimMargin) ?? 40));
-  const preset = els.vsimPreset?.value || 'top4';
   const roundingStep = parseNumInput(els.vsimRounding) ?? 1;
   const sim = calcVoucherDistribution({
     directPoolFace,
@@ -731,8 +800,8 @@ function syncGuestCreditPrizes() {
     storeMarginPct,
     extraCosts: state.extraCosts,
     roundingStep,
-    preset,
-    customShares: preset === 'custom' ? vsimCustomShares : null,
+    preset: 'custom',
+    customShares: vsimCustomShares,
   });
   state.prizes = buildCreditPrizeItems(sim.rows, storeMarginPct, state.currency);
   state.tierTargets = [];
@@ -880,6 +949,14 @@ function syncControlsFromState() {
   els.groupPercent.classList.toggle('hidden', state.profitMode !== 'percent');
   els.groupEntry.classList.toggle('hidden', state.profitMode !== 'entry');
   els.groupRounding.classList.toggle('hidden', state.profitMode === 'entry');
+  if (els.modeFootnote) {
+    els.modeFootnote.textContent =
+      state.profitMode === 'entry'
+        ? 'Cambia de modo en la barra superior. La entrada base permanece fija al subir tramos.'
+        : state.profitMode === 'fixed'
+          ? 'Cambia de modo en la barra superior. Calcula la entrada para asegurar tu beneficio fijo.'
+          : 'Cambia de modo en la barra superior. Calcula la entrada aplicando tu margen sobre el coste total.';
+  }
 }
 
 function renderSummary(result) {
@@ -896,18 +973,23 @@ function renderSummary(result) {
   const showLeverage = result.prizeLeverageRatio > 1.01;
   els.kpiLeverage.classList.toggle('hidden', !showLeverage);
   if (showLeverage) {
-    els.kpiLeverage.textContent = `${result.prizeLeverageRatio.toFixed(2).replace('.', ',')}x PVP/coste`;
+    els.kpiLeverage.textContent = `${result.prizeLeverageRatio.toFixed(2).replace('.', ',')}x PVP`;
   }
-  const savingsText =
-    Math.abs(result.acquisitionSavings) >= 0.01
-      ? result.acquisitionSavings > 0
-        ? ` · ahorro ${formatMoney(result.acquisitionSavings, cur)}`
-        : ` · sobrecoste ${formatMoney(Math.abs(result.acquisitionSavings), cur)}`
-      : '';
-  els.kpiPrizesMeta.textContent = `Valor mercado: ${formatMoney(
-    result.prizeMarketTotal,
-    cur
-  )}${savingsText}`;
+  els.kpiPrizesMeta.textContent = '';
+  const mktSpan = document.createElement('span');
+  mktSpan.className = 'kpi-nowrap';
+  mktSpan.textContent = `Valor mercado: ${formatMoney(result.prizeMarketTotal, cur)}`;
+  els.kpiPrizesMeta.appendChild(mktSpan);
+  if (Math.abs(result.acquisitionSavings) >= 0.01) {
+    const sep = document.createTextNode(' · ');
+    const savSpan = document.createElement('span');
+    savSpan.className = `kpi-nowrap ${result.acquisitionSavings > 0 ? 'is-save' : 'is-over'}`;
+    savSpan.textContent =
+      result.acquisitionSavings > 0
+        ? `ahorro ${formatMoney(result.acquisitionSavings, cur)}`
+        : `sobrecoste ${formatMoney(Math.abs(result.acquisitionSavings), cur)}`;
+    els.kpiPrizesMeta.append(sep, savSpan);
+  }
 
   els.kpiProfit.textContent = formatMoney(result.actualProfit, cur);
   els.kpiProfit.classList.toggle('positive', result.actualProfit > 0);
@@ -918,10 +1000,27 @@ function renderSummary(result) {
   )} / jug.`;
 
   els.kpiBreakeven.textContent =
-    result.breakEvenPlayers === null
-      ? '—'
-      : `${result.breakEvenPlayers} ${result.breakEvenPlayers === 1 ? 'jug.' : 'jug.'}`;
+    result.breakEvenPlayers === null ? '—' : `${result.breakEvenPlayers} jug.`;
   els.kpiRevenue.textContent = `Recaudación: ${formatMoney(result.actualRevenue, cur)}`;
+
+  if (els.kpiTipEntry) {
+    els.kpiTipEntry.textContent =
+      state.profitMode === 'entry'
+        ? `Entrada fija de ${formatMoney(result.entryFee, cur)} por participante (${result.players} jug. = ${formatMoney(result.actualRevenue, cur)}).`
+        : `Entrada recomendada: ${formatMoney(result.entryFee, cur)} (cálculo exacto: ${formatMoney(result.rawEntryFee, cur)}).`;
+  }
+  if (els.kpiTipPrizes) {
+    els.kpiTipPrizes.textContent = `Coste real: ${formatMoney(result.prizeTotal, cur)} frente a ${formatMoney(result.prizeMarketTotal, cur)} en valor percibido (${result.prizeLeverageRatio.toFixed(2).replace('.', ',')}x).`;
+  }
+  if (els.kpiTipProfit) {
+    els.kpiTipProfit.textContent = `Recaudación (${formatMoney(result.actualRevenue, cur)}) − Coste total (${formatMoney(result.totalCost, cur)}) = ${formatMoney(result.actualProfit, cur)}.`;
+  }
+  if (els.kpiTipBreakeven) {
+    els.kpiTipBreakeven.textContent =
+      result.breakEvenPlayers === null
+        ? 'No hay punto de equilibrio con la entrada actual (0 €).'
+        : `Necesitas al menos ${result.breakEvenPlayers} jugadores a ${formatMoney(result.entryFee, cur)} para cubrir ${formatMoney(result.totalCost, cur)} de costes.`;
+  }
 
   // Budget meter in sidebar
   const hasBudget = result.budgetUsedPct !== null;
@@ -1291,14 +1390,27 @@ function renderPrizePanels(result) {
     const panel = document.createElement('article');
     panel.className = 'tier-panel';
     panel.dataset.tier = String(mp);
+    const isCollapsed = collapsedTierPanels.has(mp);
     if (isConditional && !isActive) panel.classList.add('is-inactive');
     if (activeTierTarget === mp) panel.classList.add('is-target');
+    if (isCollapsed) panel.classList.add('is-collapsed');
 
     const head = document.createElement('div');
     head.className = 'tier-panel-head';
 
     const titleWrap = document.createElement('div');
     titleWrap.className = 'tier-panel-title-wrap';
+    const collapseBtn = document.createElement('button');
+    collapseBtn.type = 'button';
+    collapseBtn.className = 'tier-collapse-btn';
+    collapseBtn.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
+    collapseBtn.setAttribute('aria-label', isCollapsed ? `Expandir tramo ${isConditional ? `≥${mp}` : 'Base'}` : `Colapsar tramo ${isConditional ? `≥${mp}` : 'Base'}`);
+    collapseBtn.innerHTML = '<svg class="collapse-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    collapseBtn.addEventListener('click', () => {
+      if (collapsedTierPanels.has(mp)) collapsedTierPanels.delete(mp);
+      else collapsedTierPanels.add(mp);
+      renderPrizePanels(result);
+    });
     const dot = document.createElement('span');
     dot.className = 'status-dot';
     dot.setAttribute('aria-hidden', 'true');
@@ -1338,7 +1450,7 @@ function renderPrizePanels(result) {
       cov.append(covBadge, covText);
       titleBox.appendChild(cov);
     }
-    titleWrap.append(dot, titleBox);
+    titleWrap.append(collapseBtn, dot, titleBox);
 
     const actions = document.createElement('div');
     actions.className = 'tier-panel-actions';
@@ -1414,32 +1526,34 @@ function renderPrizePanels(result) {
     head.append(titleWrap, actions);
     panel.appendChild(head);
 
-    if (items.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'tier-panel-empty';
-      empty.textContent = 'Sin premios en este tramo';
-      panel.appendChild(empty);
-    } else {
-      const wrap = document.createElement('div');
-      wrap.className = 'table-wrap';
-      const table = document.createElement('table');
-      table.className = 'prize-table';
-      const thead = document.createElement('thead');
-      thead.innerHTML =
-        '<tr><th>Premio</th><th>Puesto</th><th>Estado</th><th>Cant.</th><th class="num">Mercado</th><th class="num">Coste</th><th class="num">Subtotal</th><th></th></tr>';
-      const tbody = document.createElement('tbody');
-      for (const item of items) tbody.appendChild(buildPrizeRow(item, result, tiers));
-      table.append(thead, tbody);
-      wrap.appendChild(table);
-      panel.appendChild(wrap);
+    if (!isCollapsed) {
+      if (items.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'tier-panel-empty';
+        empty.textContent = 'Sin premios en este tramo';
+        panel.appendChild(empty);
+      } else {
+        const wrap = document.createElement('div');
+        wrap.className = 'table-wrap';
+        const table = document.createElement('table');
+        table.className = 'prize-table';
+        const thead = document.createElement('thead');
+        thead.innerHTML =
+          '<tr><th>Premio</th><th>Puesto</th><th>Estado</th><th>Cant.</th><th class="num">Mercado</th><th class="num">Coste</th><th class="num">Subtotal</th><th></th></tr>';
+        const tbody = document.createElement('tbody');
+        for (const item of items) tbody.appendChild(buildPrizeRow(item, result, tiers));
+        table.append(thead, tbody);
+        wrap.appendChild(table);
+        panel.appendChild(wrap);
 
-      const foot = document.createElement('div');
-      foot.className = 'tier-panel-foot';
-      foot.innerHTML = `<span>Subtotal mercado <strong>${formatMoney(
-        tierMarket,
-        cur
-      )}</strong></span><span>Subtotal coste <strong>${formatMoney(tierCost, cur)}</strong></span>`;
-      panel.appendChild(foot);
+        const foot = document.createElement('div');
+        foot.className = 'tier-panel-foot';
+        foot.innerHTML = `<span>Subtotal mercado <strong>${formatMoney(
+          tierMarket,
+          cur
+        )}</strong></span><span>Subtotal coste <strong>${formatMoney(tierCost, cur)}</strong></span>`;
+        panel.appendChild(foot);
+      }
     }
 
     els.prizePanels.appendChild(panel);
@@ -1489,37 +1603,67 @@ function renderVoucherSimulator(result) {
   if (!els.voucherSimCard) return;
   els.voucherSimCard.classList.remove('hidden');
 
-  const isEntryMode = state.profitMode === 'entry';
-  els.vsimPctGroup?.classList.toggle('hidden', !isEntryMode);
-  els.vsimPoolGroup?.classList.toggle('hidden', isEntryMode);
+  // Keep collapse UI synced
+  els.vsimBody?.classList.toggle('hidden', vsimCollapsed);
+  els.voucherSimCard.classList.toggle('is-collapsed', vsimCollapsed);
+  els.btnToggleVsim?.setAttribute('aria-expanded', vsimCollapsed ? 'false' : 'true');
 
-  const distributePct = parseNumInput(els.vsimPct) ?? 100;
-  const directPoolFace = Math.max(0, parseNumInput(els.vsimPoolFace) ?? guestCreditPoolFace);
-  guestCreditPoolFace = directPoolFace;
+  els.prizePanelsBody?.classList.toggle('hidden', tiersSectionCollapsed);
+  const panelsSection = $('prize-panels-section');
+  panelsSection?.classList.toggle('is-collapsed', tiersSectionCollapsed);
+  els.btnToggleTiersSection?.setAttribute('aria-expanded', tiersSectionCollapsed ? 'false' : 'true');
+
+  const isEntryMode = state.profitMode === 'entry';
+  const baseRevenue = isEntryMode ? state.players * result.entryFee : result.actualRevenue;
+  const targetPoolFace = getTargetVoucherPoolFace(result);
+  if (isEntryMode) {
+    guestCreditPoolFace = targetPoolFace;
+  }
+
+  if (els.vsimPoolFace && document.activeElement !== els.vsimPoolFace) {
+    els.vsimPoolFace.value = String(Math.round(targetPoolFace * 100) / 100);
+  }
+
   const storeMarginPct = Math.min(95, Math.max(0, parseNumInput(els.vsimMargin) ?? 40));
   const preset = els.vsimPreset.value || 'top4';
   const roundingStep = parseNumInput(els.vsimRounding) ?? 1;
 
   document.querySelectorAll('[data-vsim-pct]').forEach((b) => {
-    b.classList.toggle('active', Number(b.dataset.vsimPct) === distributePct);
-  });
-  document.querySelectorAll('[data-vsim-pool]').forEach((b) => {
-    b.classList.toggle('active', Number(b.dataset.vsimPool) === directPoolFace);
+    b.classList.toggle('active', !vsimPoolManual && Number(b.dataset.vsimPct) === vsimPoolPct);
   });
 
+  if (preset !== 'custom') {
+    seedVsimSharesFromPreset(preset, state.players);
+  }
+
   const sim = calcVoucherDistribution({
-    revenue: isEntryMode ? state.players * result.entryFee : result.actualRevenue,
-    directPoolFace: isEntryMode ? undefined : directPoolFace,
+    revenue: baseRevenue,
+    directPoolFace: targetPoolFace,
     players: state.players,
     entryFee: result.entryFee,
-    distributePct,
     storeMarginPct,
     extraCosts: result.extraCosts,
     roundingStep,
-    preset,
-    customShares: preset === 'custom' ? vsimCustomShares : null,
+    preset: 'custom',
+    customShares: vsimCustomShares,
   });
   lastVoucherSim = { sim, storeMarginPct };
+
+  if (els.vsimCollapsedSummary) {
+    els.vsimCollapsedSummary.textContent = `Bote ${formatMoney(sim.allocatedFace, result.currency)} · ${vsimCustomShares.length} puestos`;
+  }
+
+  const pctSum = Math.round(
+    vsimCustomShares.reduce((s, r) => s + (Number(r.sharePct) || 0), 0) * 10
+  ) / 10;
+  const isBalanced = Math.abs(pctSum - 100) < 0.2;
+  if (els.vsimPctTotalBadge) {
+    els.vsimPctTotalBadge.textContent = isBalanced
+      ? `Suma %: ${pctSum}%`
+      : `Suma %: ${pctSum}% (se normaliza al 100%)`;
+    els.vsimPctTotalBadge.className = `badge ${isBalanced ? 'badge-covered' : 'badge-surcharge'}`;
+  }
+  els.btnVsimNormalize?.classList.toggle('hidden', isBalanced || vsimCustomShares.length === 0);
 
   els.vsimSummary.textContent = '';
   const makeChip = (label, val, cls = '') => {
@@ -1544,50 +1688,120 @@ function renderVoucherSimulator(result) {
   );
 
   els.vsimTbody.textContent = '';
-  sim.rows.forEach((row, idx) => {
+  vsimCustomShares.forEach((shareRow, idx) => {
+    const calcRow = sim.rows[idx] || {
+      place: shareRow.place,
+      recipients: shareRow.recipients,
+      sharePct: 0,
+      perPlayerFace: 0,
+      totalFace: 0,
+      totalCost: 0,
+      netVsEntry: -result.entryFee,
+    };
     const tr = document.createElement('tr');
+
+    // Editable place label
     const tdPlace = document.createElement('td');
-    tdPlace.textContent = row.place;
+    const placeInp = document.createElement('input');
+    placeInp.type = 'text';
+    placeInp.className = 'row-input vsim-place-inp';
+    placeInp.setAttribute('list', 'place-options');
+    placeInp.value = shareRow.place;
+    placeInp.setAttribute('aria-label', `Puesto fila ${idx + 1}`);
+    placeInp.addEventListener('change', () => {
+      const nextPlace = placeInp.value.trim() || `${idx + 1}º`;
+      shareRow.place = nextPlace;
+      const mult = getPlaceMultiplier(nextPlace);
+      if (mult >= 1) shareRow.recipients = mult;
+      els.vsimPreset.value = 'custom';
+      if (!isUserAuthenticated()) render();
+      else renderVoucherSimulator(calcTournament(getCalcInput()));
+    });
+    tdPlace.appendChild(placeInp);
+
+    // Editable recipients
     const tdRec = document.createElement('td');
     tdRec.className = 'num';
-    tdRec.textContent = String(row.recipients);
+    const recInp = document.createElement('input');
+    recInp.type = 'number';
+    recInp.min = '1';
+    recInp.max = '500';
+    recInp.step = '1';
+    recInp.className = 'row-input vsim-rec-inp';
+    recInp.value = String(shareRow.recipients);
+    recInp.setAttribute('aria-label', `Número de jugadores para ${shareRow.place}`);
+    recInp.addEventListener('change', () => {
+      shareRow.recipients = Math.max(1, Math.floor(Number(recInp.value) || 1));
+      els.vsimPreset.value = 'custom';
+      if (!isUserAuthenticated()) render();
+      else renderVoucherSimulator(calcTournament(getCalcInput()));
+    });
+    tdRec.appendChild(recInp);
+
+    // Editable % share
     const tdPct = document.createElement('td');
     tdPct.className = 'num';
-    if (preset === 'custom' && vsimCustomShares[idx]) {
-      const inp = document.createElement('input');
-      inp.type = 'number';
-      inp.min = '0';
-      inp.step = '1';
-      inp.className = 'row-input vsim-pct-inp';
-      inp.value = String(vsimCustomShares[idx].sharePct);
-      inp.addEventListener('change', () => {
-        vsimCustomShares[idx].sharePct = Math.max(0, Number(inp.value) || 0);
-        renderVoucherSimulator(calcTournament(getCalcInput()));
-      });
-      tdPct.appendChild(inp);
-    } else {
-      tdPct.textContent = `${row.sharePct.toFixed(0)}%`;
-    }
+    const pctInp = document.createElement('input');
+    pctInp.type = 'number';
+    pctInp.min = '0';
+    pctInp.step = '1';
+    pctInp.className = 'row-input vsim-pct-inp';
+    pctInp.value = String(shareRow.sharePct);
+    pctInp.setAttribute('aria-label', `Porcentaje para ${shareRow.place}`);
+    pctInp.addEventListener('change', () => {
+      shareRow.sharePct = Math.max(0, Number(pctInp.value) || 0);
+      els.vsimPreset.value = 'custom';
+      if (!isUserAuthenticated()) render();
+      else renderVoucherSimulator(calcTournament(getCalcInput()));
+    });
+    tdPct.appendChild(pctInp);
+
     const tdPer = document.createElement('td');
     tdPer.className = 'num';
-    tdPer.textContent = formatMoney(row.perPlayerFace, result.currency);
+    tdPer.textContent = formatMoney(calcRow.perPlayerFace, result.currency);
     const tdTot = document.createElement('td');
     tdTot.className = 'num';
-    tdTot.textContent = formatMoney(row.totalFace, result.currency);
+    tdTot.textContent = formatMoney(calcRow.totalFace, result.currency);
     const tdCost = document.createElement('td');
     tdCost.className = 'num';
-    tdCost.textContent = formatMoney(row.totalCost, result.currency);
+    tdCost.textContent = formatMoney(calcRow.totalCost, result.currency);
     const tdNet = document.createElement('td');
-    tdNet.className = `num ${row.netVsEntry >= 0 ? 'is-save' : 'is-over'}`;
-    tdNet.textContent = `${row.netVsEntry >= 0 ? '+' : ''}${formatMoney(row.netVsEntry, result.currency)}`;
-    tr.append(tdPlace, tdRec, tdPct, tdPer, tdTot, tdCost, tdNet);
+    tdNet.className = `num ${calcRow.netVsEntry >= 0 ? 'is-save' : 'is-over'}`;
+    tdNet.textContent = `${calcRow.netVsEntry >= 0 ? '+' : ''}${formatMoney(calcRow.netVsEntry, result.currency)}`;
+
+    const tdDel = document.createElement('td');
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'btn-icon';
+    delBtn.textContent = '×';
+    delBtn.title = `Eliminar puesto ${shareRow.place}`;
+    delBtn.setAttribute('aria-label', `Eliminar puesto ${shareRow.place}`);
+    delBtn.disabled = vsimCustomShares.length <= 1;
+    delBtn.addEventListener('click', () => {
+      if (vsimCustomShares.length <= 1) return;
+      vsimCustomShares.splice(idx, 1);
+      els.vsimPreset.value = 'custom';
+      if (!isUserAuthenticated()) render();
+      else renderVoucherSimulator(calcTournament(getCalcInput()));
+    });
+    tdDel.appendChild(delBtn);
+
+    tr.append(tdPlace, tdRec, tdPct, tdPer, tdTot, tdCost, tdNet, tdDel);
     els.vsimTbody.appendChild(tr);
   });
 
+  const isRevenueSynced =
+    !vsimPoolManual &&
+    Math.abs(targetPoolFace - baseRevenue * (vsimPoolPct / 100)) <= 0.5;
+  const poolModeText = vsimPoolManual
+    ? `Bote manual (recaudación: ${formatMoney(baseRevenue, result.currency)})`
+    : isRevenueSynced
+      ? `${vsimPoolPct}% de la recaudación (${formatMoney(baseRevenue, result.currency)})`
+      : `Bote fijado: ${formatMoney(targetPoolFace, result.currency)} (recaudación: ${formatMoney(baseRevenue, result.currency)} · pulsa «= Recaudado» para igualar)`;
   els.vsimRemainder.textContent =
     sim.remainderFace > 0.005
-      ? `Sobrante por redondeo: ${formatMoney(sim.remainderFace, result.currency)}`
-      : `Sin sobrante (recaudación base: ${formatMoney(result.actualRevenue, result.currency)})`;
+      ? `${poolModeText} · Sobrante por redondeo: ${formatMoney(sim.remainderFace, result.currency)}`
+      : `${poolModeText} · Sin sobrante por redondeo`;
   els.btnApplyVouchers.disabled = sim.rows.every((r) => r.perPlayerFace <= 0);
 }
 
@@ -2551,6 +2765,13 @@ els.btnReset.addEventListener('click', () => {
   state = defaultState();
   simulatedPlayers = null;
   activeTierTarget = 0;
+  vsimPoolManual = false;
+  vsimPoolPct = 100;
+  vsimCollapsed = false;
+  tiersSectionCollapsed = false;
+  collapsedTierPanels.clear();
+  if (els.vsimPreset) els.vsimPreset.value = 'top4';
+  seedVsimSharesFromPreset('top4', state.players);
   exampleBudgetPct = 85;
   exampleIncludeRl = false;
   exampleVariantSeed = 0;
@@ -3513,26 +3734,105 @@ els.btnAdviceStaples.addEventListener('click', () => {
   els.tabStaples.scrollIntoView({ behavior: 'smooth', block: 'center' });
 });
 
-document.querySelectorAll('[data-vsim-pct]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    els.vsimPct.value = btn.dataset.vsimPct;
-    renderVoucherSimulator(calcTournament(getCalcInput()));
-  });
+// Collapsible sections
+els.btnToggleVsim?.addEventListener('click', () => {
+  vsimCollapsed = !vsimCollapsed;
+  renderVoucherSimulator(calcTournament(getCalcInput()));
 });
 
-document.querySelectorAll('[data-vsim-pool]').forEach((btn) => {
+els.btnToggleTiersSection?.addEventListener('click', () => {
+  tiersSectionCollapsed = !tiersSectionCollapsed;
+  els.prizePanelsBody?.classList.toggle('hidden', tiersSectionCollapsed);
+  $('prize-panels-section')?.classList.toggle('is-collapsed', tiersSectionCollapsed);
+  els.btnToggleTiersSection.setAttribute('aria-expanded', tiersSectionCollapsed ? 'false' : 'true');
+});
+
+document.querySelectorAll('[data-vsim-pct]').forEach((btn) => {
   btn.addEventListener('click', () => {
-    guestCreditPoolFace = Number(btn.dataset.vsimPool) || 0;
-    if (els.vsimPoolFace) els.vsimPoolFace.value = String(guestCreditPoolFace);
+    vsimPoolPct = Number(btn.dataset.vsimPct) || 100;
+    vsimPoolManual = false;
+    const curRes = calcTournament(getCalcInput());
+    const baseRevenue = state.profitMode === 'entry' ? state.players * curRes.entryFee : curRes.actualRevenue;
+    guestCreditPoolFace = Math.round(baseRevenue * (vsimPoolPct / 100) * 100) / 100;
     if (!isUserAuthenticated()) {
       render();
     } else {
-      renderVoucherSimulator(calcTournament(getCalcInput()));
+      renderVoucherSimulator(curRes);
     }
   });
 });
 
-[els.vsimPoolFace, els.vsimPct, els.vsimMargin, els.vsimPreset, els.vsimRounding].forEach((el) => {
+els.btnVsimMatchRev?.addEventListener('click', () => {
+  vsimPoolManual = false;
+  vsimPoolPct = 100;
+  const curRes = calcTournament(getCalcInput());
+  const baseRevenue = state.profitMode === 'entry' ? state.players * curRes.entryFee : curRes.actualRevenue;
+  guestCreditPoolFace = Math.round(baseRevenue * 100) / 100;
+  if (els.vsimPoolFace) els.vsimPoolFace.value = String(guestCreditPoolFace);
+  if (!isUserAuthenticated()) {
+    render();
+  } else {
+    renderVoucherSimulator(curRes);
+  }
+  showToast(`Bote igualado a la recaudación (${formatMoney(guestCreditPoolFace, state.currency)}).`);
+});
+
+els.vsimPoolFace?.addEventListener('input', () => {
+  vsimPoolManual = true;
+  guestCreditPoolFace = Math.max(0, parseNumInput(els.vsimPoolFace) ?? 0);
+  if (!isUserAuthenticated()) {
+    render();
+  } else {
+    renderVoucherSimulator(calcTournament(getCalcInput()));
+  }
+});
+
+els.vsimPreset?.addEventListener('change', () => {
+  const preset = els.vsimPreset.value || 'top4';
+  if (preset !== 'custom') {
+    seedVsimSharesFromPreset(preset, state.players);
+  }
+  if (!isUserAuthenticated()) {
+    render();
+  } else {
+    renderVoucherSimulator(calcTournament(getCalcInput()));
+  }
+});
+
+els.btnVsimAddRow?.addEventListener('click', () => {
+  const place = suggestNextPlaceLabel();
+  const recipients = getPlaceMultiplier(place);
+  vsimCustomShares.push({ place, recipients, sharePct: 10 });
+  els.vsimPreset.value = 'custom';
+  if (!isUserAuthenticated()) {
+    render();
+  } else {
+    renderVoucherSimulator(calcTournament(getCalcInput()));
+  }
+});
+
+els.btnVsimNormalize?.addEventListener('click', () => {
+  const total = vsimCustomShares.reduce((s, r) => s + (Number(r.sharePct) || 0), 0);
+  if (total <= 0) return;
+  let running = 0;
+  vsimCustomShares.forEach((r, i) => {
+    if (i === vsimCustomShares.length - 1) {
+      r.sharePct = Math.max(0, Math.round((100 - running) * 10) / 10);
+    } else {
+      r.sharePct = Math.round(((Number(r.sharePct) || 0) / total) * 1000) / 10;
+      running += r.sharePct;
+    }
+  });
+  els.vsimPreset.value = 'custom';
+  if (!isUserAuthenticated()) {
+    render();
+  } else {
+    renderVoucherSimulator(calcTournament(getCalcInput()));
+  }
+  showToast('Porcentajes normalizados al 100%.');
+});
+
+[els.vsimMargin, els.vsimRounding].forEach((el) => {
   if (!el) return;
   const handler = () => {
     if (!isUserAuthenticated()) {
@@ -3817,6 +4117,8 @@ async function setupCloudAuth() {
       cachedHistoryItems = [];
       els.historyCount.textContent = '0';
       state = { ...defaultState(), profitMode: 'fixed' };
+      vsimPoolManual = false;
+      vsimPoolPct = 100;
       activeView = 'landing';
       loadLocalTheme();
     } else if (!prevUid && nextUid) {
