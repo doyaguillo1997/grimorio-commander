@@ -1,13 +1,8 @@
 import {
-  CEDH_TOP_STAPLE_NAMES,
   TOURNAMENT_FORMATS,
-  buildFormatExampleLists,
   buildCreditPrizeItems,
-  calcCedhDistribution,
-  calcExampleCardCost,
   calcMatchStructure,
   calcPrizeUnitPrice,
-  calcSwiss1v1Distribution,
   calcTournament,
   calcVoucherDistribution,
   copyTierPrizes,
@@ -15,29 +10,11 @@ import {
   getFormatMeta,
   getMarketPrice,
   getPlaceMultiplier,
-  isOldOrReservedCard,
   solveCreditTournamentEquilibrium,
 } from './calc.mjs';
 import {
-  buildSaltMap,
-  getCardSaltScore,
-  getTopSaltyNames,
-  sortCardsBySalt,
-} from './salt-scores.mjs';
-import {
-  MTGTOP8_FORMATS,
-  META_STAPLES_SNAPSHOT,
-  buildMetaStaplesMap,
-  getCardMetaInfo,
-  getTopMetaNames,
-  sortCardsByMeta,
-} from './meta-staples.mjs';
-import {
   renderBreakEvenChart,
-  renderFormatRanking,
   renderPayoutChart,
-  renderPrizeMixChart,
-  renderTimelineChart,
 } from './charts.js';
 import {
   API_BASE,
@@ -77,18 +54,12 @@ import {
   ensureCardCached,
   getCachedObjectUrl,
   getImageUrl,
-  listSavedCards,
-  removeSavedCard,
-  saveCard,
-  updateSavedCardMeta,
 } from './card-cache.js';
 
 import { initCustomDatepickers } from './datepicker.js';
 import { createTutorialPlayer } from './tutorial-player.js';
 import {
   CONDITIONS,
-  OFFLINE_1V1_STAPLES,
-  OFFLINE_COMMANDER_STAPLES,
   SEALED_PRESETS,
   STORAGE_KEY,
   makeId,
@@ -96,14 +67,7 @@ import {
   parseQtyInput,
   sfIcon,
 } from './store/constants.js';
-import {
-  fetchPrints,
-  fetchScryfallCards,
-  formatPrintOptionLabel,
-  normalizeScryfallCard,
-  scryfallSearch,
-  scryfallSearchPage,
-} from './store/scryfall.js';
+import { formatPrintOptionLabel } from './store/scryfall.js';
 import { $, createStoreDomRefs } from './store/dom.js';
 import { createThemeController } from './store/theme.js';
 import { createSimulatorController } from './store/simulators.js';
