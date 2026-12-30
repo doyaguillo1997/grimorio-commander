@@ -102,22 +102,26 @@ export function createIamPanelController({
 
     if (iamEls.workspaceWrap && iamEls.workspaceSelect) {
       iamEls.workspaceSelect.textContent = '';
-      const currentWsUid = getActiveWorkspaceUid();
-      if (currentWsUid && !workspaces.some((ws) => !ws.isOwn && ws.ownerUid === currentWsUid)) {
+      const currentOrgId = getActiveWorkspaceUid();
+      if (
+        currentOrgId &&
+        !workspaces.some((ws) => !ws.isOwn && (ws.organizationId || ws.ownerUid) === currentOrgId)
+      ) {
         setActiveWorkspaceUid('');
-        showIamStatus('Ya no tienes acceso a la cuenta compartida anterior; volviste a tu cuenta.', true);
+        showIamStatus('Ya no tienes acceso a la organización compartida anterior; volviste a tu cuenta.', true);
         onWorkspaceRevoked?.();
       }
       const hasShared = workspaces.length > 1;
       iamEls.workspaceWrap.classList.toggle('hidden', !hasShared);
-      const activeUid = getActiveWorkspaceUid() || user.uid;
+      const activeOrgId = getActiveWorkspaceUid();
       let activeWs = null;
       for (const ws of workspaces) {
+        const wsId = ws.organizationId || ws.ownerUid || '';
         const opt = document.createElement('option');
-        opt.value = ws.isOwn ? '' : ws.ownerUid;
+        opt.value = ws.isOwn ? '' : wsId;
         const roleTag = ws.isOwn ? 'Propietario' : ws.role === 'editor' ? 'Editor' : 'Solo lectura';
-        opt.textContent = `${ws.isOwn ? 'Mi cuenta' : ws.ownerName || ws.ownerEmail} (${roleTag})`;
-        if ((ws.isOwn && !getActiveWorkspaceUid()) || ws.ownerUid === activeUid) {
+        opt.textContent = `${ws.isOwn ? 'Mi cuenta' : ws.name || ws.ownerName || ws.ownerEmail} (${roleTag})`;
+        if ((ws.isOwn && !activeOrgId) || (!ws.isOwn && wsId === activeOrgId)) {
           opt.selected = true;
           activeWs = ws;
         }
@@ -125,7 +129,7 @@ export function createIamPanelController({
       }
       if (iamEls.workspaceHint) {
         if (activeWs && !activeWs.isOwn) {
-          iamEls.workspaceHint.textContent = `Operando en la cuenta compartida de ${activeWs.ownerEmail || activeWs.ownerName} como ${activeWs.role === 'editor' ? 'editor' : 'solo lectura'}.`;
+          iamEls.workspaceHint.textContent = `Operando en la organización compartida de ${activeWs.ownerEmail || activeWs.name || activeWs.ownerName} como ${activeWs.role === 'editor' ? 'editor' : 'solo lectura'}.`;
           iamEls.workspaceHint.classList.remove('hidden');
         } else {
           iamEls.workspaceHint.textContent = '';

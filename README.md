@@ -99,10 +99,10 @@ TopCut corre como un **monolito modular en Node.js (ESM)** sin dependencias pesa
 | **Administración** (`admin`) | `/admin` | `/api/admin/*` | Activo | Exclusivo para cuentas Google en *allowlist* IAM (sin registro público, `noindex`) |
 
 ### Persistencia y seguridad
-- **Producción**: **Cloud Firestore** exclusivamente desde el servidor mediante `firebase-admin` (`db/firestore.mjs`). El archivo [`firestore.rules`](./firestore.rules) bloquea todo acceso directo de clientes (`allow read, write: if false;`).
-- **Aislamiento estricto**: colecciones por usuario (`users/{uid}` y `users/{uid}/tournaments/{tournamentId}`), sesiones de Firebase Auth separadas por portal y verificación de permisos en cada petición.
+- **Backend único**: **Cloud Firestore v2** exclusivamente desde el servidor mediante `firebase-admin` (`db/firestore.mjs` + repositorios en `db/firestore/*.mjs`). El archivo [`firestore.rules`](./firestore.rules) bloquea todo acceso directo de clientes (`allow read, write: if false;`) y [`firestore.indexes.json`](./firestore.indexes.json) versiona los índices compuestos.
+- **Separación multi-actor y privacidad financiera**: organizaciones N:M (`organizations/{orgId}`, `memberships/{orgId}_{uid}`, `invitations/{orgId}_{emailDocId}`), identidad separada (`users/{uid}`, `players/{uid}`) y separación física entre el evento público/operativo (`tournaments/{tid}`, ciclo de vida `draft` → `published` → `in_progress` → `closed` con `currentRound`) y las cuentas privadas de la tienda (`organizations/{orgId}/tournamentFinancials/{tid}`). El simulador sin sesión solo simula y no persiste datos.
+- **Selección de organización**: cabecera HTTP `X-Organization-Id` con verificación estricta de membresía y correo verificado.
 - **Endurecimiento HTTP**: cabeceras `CSP`, `HSTS`, `X-Frame-Options: DENY`, CORS restringido, límite de payload (`64 KB`) y *rate limiting* por IP.
-- **Desarrollo local**: fallback automático a **MongoDB local** (`db/mongo.mjs`) o **`localStorage`** si no se configura `STORE_BACKEND=firestore`.
 
 ---
 
@@ -110,7 +110,6 @@ TopCut corre como un **monolito modular en Node.js (ESM)** sin dependencias pesa
 
 ### Requisitos
 - **Node.js** `>= 18` (recomendado **Node 22**, usado en CI y Docker).
-- *(Opcional)* MongoDB local si deseas persistencia en base de datos sin conectar a Firestore.
 
 ### Arranque rápido
 
@@ -118,14 +117,12 @@ TopCut corre como un **monolito modular en Node.js (ESM)** sin dependencias pesa
 # 1. Instalar dependencias
 npm install
 
-# 2. (Opcional) Arrancar MongoDB local en :27017
-npm run db:start
-
-# 3. Iniciar servidor web + API en http://127.0.0.1:4173
-npm start
+# 2. Iniciar servidor web + API en http://127.0.0.1:4173
+#    (requiere credenciales ADC de Firebase para persistencia real en Firestore)
+GOOGLE_CLOUD_PROJECT=tournament-calc-mtg npm start
 ```
 
-> Si no hay MongoDB activo ni `STORE_BACKEND=firestore`, la aplicación arranca automáticamente en modo fallback con persistencia local en el navegador (`localStorage`).
+> Sin sesión o sin conexión a Firestore, el simulador sigue funcionando en memoria en el navegador sin guardar datos en local.
 
 ### Verificación y tests
 
@@ -133,7 +130,7 @@ npm start
 npm test
 ```
 
-Ejecuta `node --test test/*.test.mjs` (**50/50 tests** cubriendo motor de cálculo, seguridad y aislamiento por usuario, portal de administración/IAM y modularidad de portales, sin requerir MongoDB local).
+Ejecuta `node --test test/*.test.mjs` con stores en memoria (sin requerir base de datos local) cubriendo motor de cálculo, privacidad financiera, ciclo de vida de torneos, organizaciones/invitaciones N:M, portal de administración/IAM y modularidad de portales.
 
 ---
 
@@ -149,7 +146,6 @@ El despliegue se automatiza mediante GitHub Actions:
 #### Variables de entorno principales
 | Variable | Descripción |
 | :--- | :--- |
-| `STORE_BACKEND` | `firestore` en producción (por defecto local MongoDB / fallback). |
 | `GOOGLE_CLOUD_PROJECT` | ID del proyecto GCP (`tournament-calc-mtg`). |
 | `FIREBASE_API_KEY` / `FIREBASE_APP_ID` | Configuración pública de Firebase Auth para el cliente. |
 | `ADMIN_OWNER_EMAILS` | Correos de Google con rol `owner` inicial en `/admin`. |

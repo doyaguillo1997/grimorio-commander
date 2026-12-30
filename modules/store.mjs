@@ -1,6 +1,8 @@
 import * as calc from '../public/calc.mjs';
 import { SALT_SCORES_SNAPSHOT } from '../public/salt-scores.mjs';
 import { WORKSPACE_ROLES, isValidEmail, normalizeEmail } from '../lib/admin-metrics.mjs';
+import { TOURNAMENT_STATUSES } from '../lib/tournament-privacy.mjs';
+import { defaultOrgIdForUser } from '../db/firestore/collections.mjs';
 import {
   META_STAPLES_SNAPSHOT,
   MTGTOP8_FORMATS,
@@ -243,7 +245,6 @@ function fallbackNormalizeTournament(body = {}) {
  */
 export function createStoreModule({
   store,
-  useFirestore,
   requireUser,
   ensureAccountNotSuspended,
   resolveWorkspaceAccess,
@@ -306,8 +307,8 @@ export function createStoreModule({
     }
 
     if (pathname === '/api/profile') {
-      if (!useFirestore && !store.getUserProfile) {
-        sendJson(req, res, 404, { ok: false, error: 'Perfil solo disponible con Firestore' }, { corsHeaders });
+      if (!store.getUserProfile) {
+        sendJson(req, res, 404, { ok: false, error: 'Perfil no disponible' }, { corsHeaders });
         return true;
       }
       if (!store.isConnected()) {
@@ -354,23 +355,28 @@ export function createStoreModule({
       }
       const user = await requireUser(req, res, corsHeaders);
       if (!user) return true;
-      const own = {
-        ownerUid: user.uid,
-        ownerEmail: user.email || '',
-        ownerName: user.displayName || user.email || 'Mi cuenta',
-        role: 'owner',
-        isOwn: true,
-      };
-      const shared =
-        user.email && user.emailVerified && typeof store.listWorkspacesForEmail === 'function'
-          ? await store.listWorkspacesForEmail(user.email)
-          : [];
-      const workspaces = [
-        own,
-        ...shared
-          .filter((w) => w.ownerUid && w.ownerUid !== user.uid)
-          .map((w) => ({ ...w, isOwn: false })),
-      ];
+      let workspaces;
+      if (typeof store.listOrganizationsForUser === 'function') {
+        workspaces = await store.listOrganizationsForUser({
+          uid: user.uid,
+          email: user.email,
+          emailVerified: user.emailVerified,
+          displayName: user.displayName,
+        });
+      } else {
+        workspaces = [
+          {
+            organizationId: defaultOrgIdForUser(user.uid),
+            name: user.displayName || user.email || 'Mi cuenta',
+            type: 'store',
+            ownerUid: user.uid,
+            ownerEmail: user.email || '',
+            ownerName: user.displayName || user.email || 'Mi cuenta',
+            role: 'owner',
+            isOwn: true,
+          },
+        ];
+      }
       sendJson(req, res, 200, { ok: true, workspaces }, { corsHeaders });
       return true;
     }
@@ -380,18 +386,22 @@ export function createStoreModule({
         sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
         return true;
       }
-      if (typeof store.listAccountMembers !== 'function') {
-        sendJson(req, res, 404, { ok: false, error: 'IAM solo disponible con Firestore' }, { corsHeaders });
+      if (typeof store.listOrganizationMembers !== 'function') {
+        sendJson(req, res, 404, { ok: false, error: 'IAM no disponible' }, { corsHeaders });
         return true;
       }
       const user = await requireUser(req, res, corsHeaders);
       if (!user) return true;
       if (req.method === 'GET') {
-        const members = await store.listAccountMembers(user.uid);
-        sendJson(req, res, 200, { ok: true, members }, { corsHeaders });
+        const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'read' });
+        if (!ws) return true;
+        const members = await store.listOrganizationMembers(ws.organizationId);
+        sendJson(req, res, 200, { ok: true, organizationId: ws.organizationId, members }, { corsHeaders });
         return true;
       }
       if (req.method === 'POST') {
+        const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'manage' });
+        if (!ws) return true;
         if (!isJsonContentType(req)) {
           sendJson(req, res, 415, { ok: false, error: 'Content-Type debe ser application/json' }, { corsHeaders });
           return true;
@@ -406,7 +416,7 @@ export function createStoreModule({
           });
           return true;
         }
-        const allowed = await ensureAccountNotSuspended(req, res, user.uid, corsHeaders);
+        const allowed = await ensureAccountNotSuspended(req, res, ws.ownerUid || user.uid, corsHeaders);
         if (!allowed) return true;
         const email = normalizeEmail(body.email);
         if (!isValidEmail(email)) {
@@ -414,7 +424,7 @@ export function createStoreModule({
           return true;
         }
         if (user.email && email === user.email) {
-          sendJson(req, res, 400, { ok: false, error: 'Ya eres el propietario de esta cuenta' }, { corsHeaders });
+          sendJson(req, res, 400, { ok: false, error: 'Ya eres el propietario de esta organización' }, { corsHeaders });
           return true;
         }
         const rawRole = body.role === undefined || body.role === null || body.role === '' ? 'viewer' : String(body.role);
@@ -422,11 +432,12 @@ export function createStoreModule({
           sendJson(req, res, 400, { ok: false, error: `Rol inválido. Valores permitidos: ${WORKSPACE_ROLES.join(', ')}` }, { corsHeaders });
           return true;
         }
-        const member = await store.addAccountMember(user.uid, {
+        const member = await store.addOrganizationMember(ws.organizationId, {
           email,
           role: rawRole,
           displayName: String(body.displayName || '').trim().slice(0, 100),
           invitedBy: user.email || user.uid,
+          ownerUid: ws.ownerUid || user.uid,
           ownerMeta: { email: user.email, displayName: user.displayName },
         });
         sendJson(req, res, 201, { ok: true, member }, { corsHeaders });
@@ -441,13 +452,15 @@ export function createStoreModule({
         sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
         return true;
       }
-      if (typeof store.updateAccountMemberRole !== 'function') {
-        sendJson(req, res, 404, { ok: false, error: 'IAM solo disponible con Firestore' }, { corsHeaders });
+      if (typeof store.updateOrganizationMemberRole !== 'function') {
+        sendJson(req, res, 404, { ok: false, error: 'IAM no disponible' }, { corsHeaders });
         return true;
       }
       const user = await requireUser(req, res, corsHeaders);
       if (!user) return true;
-      const allowed = await ensureAccountNotSuspended(req, res, user.uid, corsHeaders);
+      const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'manage' });
+      if (!ws) return true;
+      const allowed = await ensureAccountNotSuspended(req, res, ws.ownerUid || user.uid, corsHeaders);
       if (!allowed) return true;
       const memberId = memberMatch[1];
       if (req.method === 'PATCH') {
@@ -469,7 +482,7 @@ export function createStoreModule({
           sendJson(req, res, 400, { ok: false, error: 'Rol inválido' }, { corsHeaders });
           return true;
         }
-        const member = await store.updateAccountMemberRole(user.uid, memberId, String(body.role));
+        const member = await store.updateOrganizationMemberRole(ws.organizationId, memberId, String(body.role));
         if (!member) {
           sendJson(req, res, 404, { ok: false, error: 'Acceso no encontrado' }, { corsHeaders });
           return true;
@@ -478,7 +491,7 @@ export function createStoreModule({
         return true;
       }
       if (req.method === 'DELETE') {
-        const deleted = await store.removeAccountMember(user.uid, memberId);
+        const deleted = await store.removeOrganizationMember(ws.organizationId, memberId);
         if (!deleted) {
           sendJson(req, res, 404, { ok: false, error: 'Acceso no encontrado' }, { corsHeaders });
           return true;
@@ -502,19 +515,26 @@ export function createStoreModule({
         {
           format: url.searchParams.get('format') || undefined,
           eventType: url.searchParams.get('eventType') || undefined,
+          status: url.searchParams.get('status') || undefined,
           currency: url.searchParams.get('currency') || undefined,
           from: url.searchParams.get('from') || undefined,
           to: url.searchParams.get('to') || undefined,
           q: url.searchParams.get('q') || undefined,
           limit: url.searchParams.get('limit') || 200,
         },
-        { uid: ws.workspaceUid }
+        { organizationId: ws.organizationId, uid: user.uid }
       );
       sendJson(
         req,
         res,
         200,
-        { ok: true, source: useFirestore ? 'firestore' : 'mongo', workspaceRole: ws.role, items },
+        {
+          ok: true,
+          source: 'firestore',
+          organizationId: ws.organizationId,
+          workspaceRole: ws.role,
+          items,
+        },
         { corsHeaders }
       );
       return true;
@@ -529,7 +549,7 @@ export function createStoreModule({
       if (!user) return true;
       const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'write' });
       if (!ws) return true;
-      const allowed = await ensureAccountNotSuspended(req, res, ws.workspaceUid, corsHeaders);
+      const allowed = await ensureAccountNotSuspended(req, res, ws.ownerUid || user.uid, corsHeaders);
       if (!allowed) return true;
       if (!isJsonContentType(req)) {
         sendJson(req, res, 415, { ok: false, error: 'Content-Type debe ser application/json' }, { corsHeaders });
@@ -545,6 +565,21 @@ export function createStoreModule({
         });
         return true;
       }
+      let initialStatus = 'draft';
+      if (body.status !== undefined && body.status !== null && String(body.status).trim() !== '') {
+        const candidate = String(body.status).trim().toLowerCase();
+        if (!TOURNAMENT_STATUSES.includes(candidate)) {
+          sendJson(
+            req,
+            res,
+            400,
+            { ok: false, error: `Estado inválido. Valores permitidos: ${TOURNAMENT_STATUSES.join(', ')}` },
+            { corsHeaders }
+          );
+          return true;
+        }
+        initialStatus = candidate;
+      }
       const cleanBody = sanitizeTournamentPayload(body, sanitizeHttpsUrl);
       const record =
         typeof calc.buildTournamentRecord === 'function'
@@ -553,12 +588,69 @@ export function createStoreModule({
       delete record.uid;
       delete record._id;
       delete record.id;
-      const ownerMeta =
-        ws.workspaceUid === user.uid
-          ? { email: user.email, displayName: user.displayName }
-          : undefined;
-      const item = await store.insertTournament(record, { uid: ws.workspaceUid, ownerMeta });
+      const ownerMeta = !ws.isShared
+        ? { email: user.email, displayName: user.displayName }
+        : undefined;
+      const item = await store.insertTournament(record, {
+        organizationId: ws.organizationId,
+        uid: user.uid,
+        status: initialStatus,
+        ownerMeta,
+      });
       sendJson(req, res, 201, { ok: true, item }, { corsHeaders });
+      return true;
+    }
+
+    const statusMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/status$/);
+    if (req.method === 'PATCH' && statusMatch) {
+      if (!store.isConnected()) {
+        sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
+        return true;
+      }
+      const user = await requireUser(req, res, corsHeaders);
+      if (!user) return true;
+      const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'write' });
+      if (!ws) return true;
+      const allowed = await ensureAccountNotSuspended(req, res, ws.ownerUid || user.uid, corsHeaders);
+      if (!allowed) return true;
+      if (!isJsonContentType(req)) {
+        sendJson(req, res, 415, { ok: false, error: 'Content-Type debe ser application/json' }, { corsHeaders });
+        return true;
+      }
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch (err) {
+        sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, {
+          corsHeaders,
+          extraHeaders: err.statusCode === 413 ? { Connection: 'close' } : {},
+        });
+        return true;
+      }
+      const nextStatus = String(body.status || '').trim().toLowerCase();
+      if (!TOURNAMENT_STATUSES.includes(nextStatus)) {
+        sendJson(
+          req,
+          res,
+          400,
+          { ok: false, error: `Estado inválido. Valores permitidos: ${TOURNAMENT_STATUSES.join(', ')}` },
+          { corsHeaders }
+        );
+        return true;
+      }
+      try {
+        const item = await store.updateTournamentStatus(statusMatch[1], nextStatus, {
+          organizationId: ws.organizationId,
+          ...(body.currentRound !== undefined ? { currentRound: body.currentRound } : {}),
+        });
+        if (!item) {
+          sendJson(req, res, 404, { ok: false, error: 'Torneo no encontrado' }, { corsHeaders });
+          return true;
+        }
+        sendJson(req, res, 200, { ok: true, item }, { corsHeaders });
+      } catch (err) {
+        sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, { corsHeaders });
+      }
       return true;
     }
 
@@ -572,10 +664,10 @@ export function createStoreModule({
       if (!user) return true;
       const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'write' });
       if (!ws) return true;
-      const allowed = await ensureAccountNotSuspended(req, res, ws.workspaceUid, corsHeaders);
+      const allowed = await ensureAccountNotSuspended(req, res, ws.ownerUid || user.uid, corsHeaders);
       if (!allowed) return true;
       const id = deleteMatch[1];
-      const deleted = await store.deleteTournament(id, { uid: ws.workspaceUid });
+      const deleted = await store.deleteTournament(id, { organizationId: ws.organizationId });
       if (!deleted) {
         sendJson(req, res, 404, { ok: false, error: 'Torneo no encontrado' }, { corsHeaders });
         return true;
@@ -598,9 +690,12 @@ export function createStoreModule({
       const from = url.searchParams.get('from') || undefined;
       const to = url.searchParams.get('to') || undefined;
 
-      const [items, mongoAggregation] = await Promise.all([
-        store.listTournaments({ format, from, to, limit: 500 }, { uid: ws.workspaceUid }),
-        store.aggregateMongoSummary({ currency, format, from, to }, { uid: ws.workspaceUid }),
+      const [items, summary] = await Promise.all([
+        store.listTournaments({ format, from, to, limit: 500 }, { organizationId: ws.organizationId }),
+        store.aggregateOrganizationSummary(
+          { currency, format, from, to },
+          { organizationId: ws.organizationId }
+        ),
       ]);
 
       const insights =
@@ -608,7 +703,13 @@ export function createStoreModule({
           ? calc.calcTemporalInsights(items, currency)
           : null;
 
-      sendJson(req, res, 200, { ok: true, workspaceRole: ws.role, mongoAggregation, insights }, { corsHeaders });
+      sendJson(
+        req,
+        res,
+        200,
+        { ok: true, organizationId: ws.organizationId, workspaceRole: ws.role, summary, insights },
+        { corsHeaders }
+      );
       return true;
     }
 

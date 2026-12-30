@@ -51,7 +51,7 @@ jobs:
           FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
           ADMIN_OWNER_EMAILS: ${{ secrets.ADMIN_OWNER_EMAILS }}
         run: |
-          ENV_VARS="STORE_BACKEND=firestore,GOOGLE_CLOUD_PROJECT=${PROJECT_ID}"
+          ENV_VARS="GOOGLE_CLOUD_PROJECT=${PROJECT_ID}"
           if [ -n "$FIREBASE_API_KEY" ]; then
             ENV_VARS="${ENV_VARS},FIREBASE_API_KEY=${FIREBASE_API_KEY}"
           fi

@@ -14,10 +14,23 @@ import {
   suggestPlanTier,
 } from '../lib/admin-metrics.mjs';
 
+import {
+  mergeTournamentForStaff,
+  splitTournamentRecord,
+} from '../lib/tournament-privacy.mjs';
+import {
+  defaultOrgIdForUser,
+  invitationDocId,
+  membershipDocId,
+} from '../db/firestore/collections.mjs';
+
 function createMockAdminIamStore() {
-  const tournaments = new Map();
+  const events = new Map();
+  const financials = new Map();
   const profiles = new Map();
-  const membersByOwner = new Map();
+  const organizations = new Map();
+  const memberships = new Map();
+  const invitations = new Map();
   const adminUsers = new Map();
   const auditLogs = [];
   const adminServices = new Map();
@@ -42,13 +55,51 @@ function createMockAdminIamStore() {
     'tok-unv-bob': { uid: 'u-unv-bob', email: 'bob@shop.test', email_verified: false, name: 'Unverified Bob', firebase: { sign_in_provider: 'google.com' } },
   };
 
-  const ensureList = (map, key) => {
-    if (!map.has(key)) map.set(key, []);
-    return map.get(key);
-  };
+  function ensureOrg(orgId, ownerUid = '', ownerMeta = {}) {
+    if (!organizations.has(orgId)) {
+      organizations.set(orgId, {
+        id: orgId,
+        type: 'store',
+        ownerUid,
+        ownerEmail: ownerMeta.email ? normalizeEmail(ownerMeta.email) : '',
+        ownerName: ownerMeta.displayName || '',
+        name: ownerMeta.displayName || ownerMeta.email || orgId,
+        billing: { planTier: null, status: 'active' },
+      });
+    } else if (ownerMeta.email || ownerMeta.displayName) {
+      const prev = organizations.get(orgId);
+      organizations.set(orgId, {
+        ...prev,
+        ...(ownerMeta.email && !prev.ownerEmail ? { ownerEmail: normalizeEmail(ownerMeta.email) } : {}),
+        ...(ownerMeta.displayName && !prev.ownerName ? { ownerName: ownerMeta.displayName } : {}),
+      });
+    }
+    return organizations.get(orgId);
+  }
+
+  function listMembersForOrg(orgId) {
+    const out = [];
+    const seen = new Set();
+    for (const m of memberships.values()) {
+      if (m.organizationId !== orgId || m.status !== 'active' || m.role === 'owner') continue;
+      seen.add(normalizeEmail(m.email));
+      out.push({ ...m, kind: 'member' });
+    }
+    for (const inv of invitations.values()) {
+      if (inv.organizationId !== orgId || inv.status !== 'pending') continue;
+      if (seen.has(normalizeEmail(inv.email))) continue;
+      out.push({ ...inv, kind: 'invitation' });
+    }
+    return out;
+  }
 
   return {
     backend: 'firestore',
+    events,
+    financials,
+    memberships,
+    invitations,
+    organizations,
     deletedAuthUids,
     authMetadataByUid,
     setForceOrphanDeleteError(reason) {
@@ -56,6 +107,9 @@ function createMockAdminIamStore() {
     },
     isConnected: () => true,
     getDbName: () => 'mock-admin-firestore',
+    async connect() {
+      return { connected: true, dbName: 'mock-admin-firestore' };
+    },
     async verifyIdToken(token) {
       const u = tokens[token];
       if (!u) throw new Error('Invalid token');
@@ -68,20 +122,18 @@ function createMockAdminIamStore() {
       return profiles.get(uid)?.adminMeta?.status || 'active';
     },
     async deleteOrphanAuthUserIfNoAppData(uid, { email } = {}) {
+      const orgId = defaultOrgIdForUser(uid);
       const hasProfile = profiles.has(uid);
-      const hasTournaments = (tournaments.get(uid) || []).length > 0;
-      const hasMembers = (membersByOwner.get(uid)?.size || 0) > 0;
-      if (hasProfile || hasTournaments || hasMembers) {
+      const hasOrg = organizations.has(orgId);
+      const hasTournaments = Array.from(events.values()).some((ev) => ev.createdByUid === uid);
+      if (hasProfile || hasOrg || hasTournaments) {
         return { deleted: false, reason: 'has_app_data' };
       }
-      if (email) {
-        const norm = normalizeEmail(email);
-        const docId = emailToDocId(norm);
-        for (const map of membersByOwner.values()) {
-          if (map.has(docId)) {
-            return { deleted: false, reason: 'has_shared_workspace_access' };
-          }
-        }
+      const hasMem = Array.from(memberships.values()).some((m) => m.uid === uid);
+      const norm = email ? normalizeEmail(email) : '';
+      const hasInv = norm && Array.from(invitations.values()).some((i) => normalizeEmail(i.email) === norm);
+      if (hasMem || hasInv) {
+        return { deleted: false, reason: 'has_shared_workspace_access' };
       }
       const meta = authMetadataByUid.get(uid);
       if (meta) {
@@ -103,90 +155,160 @@ function createMockAdminIamStore() {
       profiles.set(uid, next);
       return next;
     },
-    async listTournaments({ format, currency } = {}, { uid } = {}) {
-      return ensureList(tournaments, uid).filter((t) => {
-        if (format && t.format !== format) return false;
-        if (currency && t.currency !== currency) return false;
-        return true;
-      });
+    async listTournaments({ format, currency } = {}, { organizationId } = {}) {
+      const out = [];
+      for (const ev of events.values()) {
+        if (ev.organizationId !== organizationId) continue;
+        const fin = financials.get(`${organizationId}/${ev.id}`) || null;
+        const merged = mergeTournamentForStaff(ev, fin);
+        if (format && merged.format !== format) continue;
+        if (currency && merged.currency !== currency) continue;
+        out.push(merged);
+      }
+      return out;
     },
-    async insertTournament(doc, { uid, ownerMeta } = {}) {
-      const item = { ...doc, id: `t-${seq++}`, uid, createdAt: new Date().toISOString() };
-      ensureList(tournaments, uid).push(item);
-      if (!profiles.has(uid)) {
-        profiles.set(uid, {
-          uid,
-          email: ownerMeta?.email || '',
-          displayName: ownerMeta?.displayName || '',
-        });
-      } else if (ownerMeta?.email || ownerMeta?.displayName) {
-        const prev = profiles.get(uid);
+    async insertTournament(doc, { organizationId, uid, status = 'draft', ownerMeta } = {}) {
+      const orgId = organizationId || defaultOrgIdForUser(uid);
+      if (ownerMeta && orgId === defaultOrgIdForUser(uid)) {
+        ensureOrg(orgId, uid, ownerMeta);
+        const prev = profiles.get(uid) || { uid };
         profiles.set(uid, {
           ...prev,
           ...(ownerMeta.email ? { email: ownerMeta.email } : {}),
           ...(ownerMeta.displayName ? { displayName: ownerMeta.displayName } : {}),
         });
       }
-      return item;
+      const id = `t-${seq++}`;
+      const { eventDoc, financialDoc } = splitTournamentRecord(doc, {
+        tournamentId: id,
+        organizationId: orgId,
+        createdByUid: uid,
+        status,
+      });
+      events.set(id, { id, ...eventDoc });
+      financials.set(`${orgId}/${id}`, { id, ...financialDoc });
+      return mergeTournamentForStaff({ id, ...eventDoc }, financialDoc);
     },
-    async deleteTournament(id, { uid } = {}) {
-      const list = ensureList(tournaments, uid);
-      const idx = list.findIndex((x) => x.id === id);
-      if (idx === -1) return false;
-      list.splice(idx, 1);
+    async deleteTournament(id, { organizationId } = {}) {
+      const ev = events.get(id);
+      if (!ev || ev.organizationId !== organizationId) return false;
+      events.delete(id);
+      financials.delete(`${organizationId}/${id}`);
       return true;
     },
-    async aggregateMongoSummary(filters = {}, { uid } = {}) {
-      const items = await this.listTournaments(filters, { uid });
+    async aggregateOrganizationSummary(filters = {}, { organizationId } = {}) {
+      const items = await this.listTournaments(filters, { organizationId });
       return { byFormat: [], byMonth: [], totals: { tournaments: items.length } };
     },
-    async listAccountMembers(ownerUid) {
-      return Array.from((membersByOwner.get(ownerUid) || new Map()).values());
-    },
-    async getMemberAccess(ownerUid, email) {
-      const map = membersByOwner.get(ownerUid);
-      if (!map) return null;
-      const doc = map.get(emailToDocId(email));
-      return doc && doc.status !== 'revoked' ? doc : null;
-    },
-    async addAccountMember(ownerUid, { email, role, displayName, invitedBy }) {
-      if (!membersByOwner.has(ownerUid)) membersByOwner.set(ownerUid, new Map());
+    async listOrganizationsForUser({ uid, email, emailVerified, displayName }) {
       const norm = normalizeEmail(email);
-      const id = emailToDocId(norm);
-      const rec = { id, ownerUid, email: norm, role, displayName: displayName || '', status: 'active', invitedBy };
-      membersByOwner.get(ownerUid).set(id, rec);
-      return rec;
-    },
-    async updateAccountMemberRole(ownerUid, memberId, role) {
-      const map = membersByOwner.get(ownerUid);
-      if (!map || !map.has(memberId)) return null;
-      const next = { ...map.get(memberId), role };
-      map.set(memberId, next);
-      return next;
-    },
-    async removeAccountMember(ownerUid, memberId) {
-      const map = membersByOwner.get(ownerUid);
-      if (!map || !map.has(memberId)) return false;
-      map.delete(memberId);
-      return true;
-    },
-    async listWorkspacesForEmail(email) {
-      const norm = normalizeEmail(email);
-      const id = emailToDocId(norm);
-      const out = [];
-      for (const [ownerUid, map] of membersByOwner.entries()) {
-        if (!map.has(id)) continue;
-        const m = map.get(id);
-        const owner = profiles.get(ownerUid) || {};
+      if (emailVerified && isValidEmail(norm)) {
+        for (const [invId, inv] of Array.from(invitations.entries())) {
+          if (normalizeEmail(inv.email) === norm && inv.status === 'pending') {
+            const mId = membershipDocId(inv.organizationId, uid);
+            memberships.set(mId, {
+              id: mId,
+              organizationId: inv.organizationId,
+              uid,
+              email: norm,
+              displayName: displayName || inv.displayName || '',
+              role: inv.role,
+              status: 'active',
+            });
+            invitations.delete(invId);
+          }
+        }
+      }
+      const ownOrgId = defaultOrgIdForUser(uid);
+      const out = [{ organizationId: ownOrgId, name: displayName || email || 'Mi tienda', ownerUid: uid, ownerEmail: norm, ownerName: displayName || norm, role: 'owner', isOwn: true }];
+      for (const m of memberships.values()) {
+        if (m.uid !== uid || m.status !== 'active' || m.organizationId === ownOrgId) continue;
+        const org = organizations.get(m.organizationId) || {};
         out.push({
-          ownerUid,
-          ownerEmail: owner.email || '',
-          ownerName: owner.displayName || owner.email || ownerUid,
+          organizationId: m.organizationId,
+          name: org.name || m.organizationId,
+          ownerUid: org.ownerUid || '',
+          ownerEmail: org.ownerEmail || '',
+          ownerName: org.ownerName || org.ownerEmail || m.organizationId,
           role: m.role,
-          memberId: m.id,
+          isOwn: false,
         });
       }
       return out;
+    },
+    async getOrganizationAccess({ organizationId, uid, email, emailVerified, displayName }) {
+      if (organizationId === defaultOrgIdForUser(uid)) {
+        return { organizationId, role: 'owner', isOwn: true, ownerUid: uid };
+      }
+      const org = organizations.get(organizationId);
+      const mId = membershipDocId(organizationId, uid);
+      const existingMem = memberships.get(mId);
+      if (existingMem && existingMem.status === 'active') {
+        return { organizationId, role: existingMem.role, isOwn: existingMem.role === 'owner', ownerUid: org?.ownerUid || '' };
+      }
+      const norm = normalizeEmail(email);
+      if (emailVerified && isValidEmail(norm)) {
+        const invId = invitationDocId(organizationId, norm);
+        const inv = invitations.get(invId);
+        if (inv && inv.status !== 'revoked') {
+          memberships.set(mId, {
+            id: mId,
+            organizationId,
+            uid,
+            email: norm,
+            displayName: displayName || inv.displayName || '',
+            role: inv.role,
+            status: 'active',
+          });
+          invitations.delete(invId);
+          return { organizationId, role: inv.role, isOwn: inv.role === 'owner', ownerUid: org?.ownerUid || '' };
+        }
+      }
+      return null;
+    },
+    async listOrganizationMembers(organizationId) {
+      return listMembersForOrg(organizationId);
+    },
+    async addOrganizationMember(organizationId, { email, role, displayName, invitedBy, ownerUid, ownerMeta }) {
+      if (ownerUid) ensureOrg(organizationId, ownerUid, ownerMeta);
+      const norm = normalizeEmail(email);
+      const invId = invitationDocId(organizationId, norm);
+      const rec = { id: invId, organizationId, email: norm, role, displayName: displayName || '', status: 'pending', invitedBy, kind: 'invitation' };
+      invitations.set(invId, rec);
+      return rec;
+    },
+    async updateOrganizationMemberRole(organizationId, memberId, role) {
+      if (memberships.has(memberId) && memberships.get(memberId).organizationId === organizationId) {
+        const next = { ...memberships.get(memberId), role };
+        memberships.set(memberId, next);
+        return next;
+      }
+      if (invitations.has(memberId) && invitations.get(memberId).organizationId === organizationId) {
+        const next = { ...invitations.get(memberId), role };
+        invitations.set(memberId, next);
+        return next;
+      }
+      return null;
+    },
+    async removeOrganizationMember(organizationId, memberId) {
+      if (memberships.has(memberId) && memberships.get(memberId).organizationId === organizationId) {
+        memberships.delete(memberId);
+        return true;
+      }
+      if (invitations.has(memberId) && invitations.get(memberId).organizationId === organizationId) {
+        invitations.delete(memberId);
+        return true;
+      }
+      const targetEmailId = memberId.includes(`${organizationId}_`)
+        ? memberId.slice(organizationId.length + 1)
+        : memberId;
+      for (const [id, m] of Array.from(memberships.entries())) {
+        if (m.organizationId === organizationId && emailToDocId(m.email) === targetEmailId) {
+          memberships.delete(id);
+          return true;
+        }
+      }
+      return false;
     },
     async listAdminUsers() {
       return Array.from(adminUsers.values());
@@ -244,15 +366,32 @@ function createMockAdminIamStore() {
       return adminServices.delete(id);
     },
     async listAllUsersDataForAdmin() {
-      const allUids = new Set([...profiles.keys(), ...tournaments.keys(), ...membersByOwner.keys()]);
+      const allUids = new Set(profiles.keys());
+      for (const org of organizations.values()) {
+        if (org.ownerUid) allUids.add(org.ownerUid);
+      }
       const users = [];
       const tMap = new Map();
       const mMap = new Map();
       for (const uid of allUids) {
+        const orgId = defaultOrgIdForUser(uid);
+        const org = organizations.get(orgId);
         const p = profiles.get(uid) || { uid };
-        users.push(p);
-        tMap.set(uid, tournaments.get(uid) || []);
-        mMap.set(uid, Array.from((membersByOwner.get(uid) || new Map()).values()));
+        users.push({
+          ...p,
+          adminMeta: {
+            ...(p.adminMeta || { planTier: null, status: 'active', adminNote: '' }),
+            ...(org?.billing && 'planTier' in org.billing ? { planTier: org.billing.planTier } : {}),
+          },
+        });
+        const orgTournaments = [];
+        for (const ev of events.values()) {
+          if (ev.organizationId === orgId) {
+            orgTournaments.push(mergeTournamentForStaff(ev, financials.get(`${orgId}/${ev.id}`) || null));
+          }
+        }
+        tMap.set(uid, orgTournaments);
+        mMap.set(uid, listMembersForOrg(orgId));
       }
       return { users, tournamentsByUser: tMap, membersByUser: mMap };
     },
@@ -265,9 +404,14 @@ function createMockAdminIamStore() {
         updatedAt: new Date().toISOString(),
       };
       profiles.set(uid, { ...prev, adminMeta });
+      if ('planTier' in patch) {
+        const orgId = defaultOrgIdForUser(uid);
+        const org = ensureOrg(orgId, uid);
+        org.billing = { ...(org.billing || {}), planTier: adminMeta.planTier };
+      }
       return adminMeta;
     },
-    async closeMongo() {},
+    async close() {},
   };
 }
 
@@ -720,10 +864,10 @@ describe('Admin Portal & Account IAM Integration Tests', () => {
     );
   });
 
-  it('enforces Account IAM workspace sharing, roles, verification, and revocation', async () => {
+  it('enforces Account IAM organization sharing, invitations, verification, and revocation', async () => {
     const aliceH = { Authorization: 'Bearer tok-alice', 'Content-Type': 'application/json' };
-    const bobH = { Authorization: 'Bearer tok-bob', 'Content-Type': 'application/json', 'X-Workspace-Uid': 'u-alice' };
-    const carolH = { Authorization: 'Bearer tok-carol', 'Content-Type': 'application/json', 'X-Workspace-Uid': 'u-alice' };
+    const bobH = { Authorization: 'Bearer tok-bob', 'Content-Type': 'application/json', 'X-Organization-Id': 'org_u-alice' };
+    const carolH = { Authorization: 'Bearer tok-carol', 'Content-Type': 'application/json', 'X-Organization-Id': 'org_u-alice' };
 
     // Alice creates a tournament (canonical buildTournamentRecord payload)
     const t1 = await (
@@ -742,10 +886,10 @@ describe('Admin Portal & Account IAM Integration Tests', () => {
     ).json();
     aliceTournamentId = t1.item.id;
 
-    // Before invite, Bob cannot access Alice's workspace
+    // Before invite, Bob cannot access Alice's org
     assert.equal((await fetch(`${baseUrl}/api/tournaments`, { headers: bobH })).status, 403);
 
-    // Alice invites Bob as editor and Carol as viewer
+    // Alice invites Bob as editor and Carol as viewer (stored as pending invitations)
     const addBob = await (
       await fetch(`${baseUrl}/api/account/members`, {
         method: 'POST',
@@ -754,6 +898,7 @@ describe('Admin Portal & Account IAM Integration Tests', () => {
       })
     ).json();
     assert.equal(addBob.ok, true);
+    assert.equal(addBob.member.kind, 'invitation');
     bobMemberId = addBob.member.id;
 
     assert.equal(
@@ -771,25 +916,30 @@ describe('Admin Portal & Account IAM Integration Tests', () => {
     assert.equal(
       (
         await fetch(`${baseUrl}/api/tournaments`, {
-          headers: { Authorization: 'Bearer tok-unv-bob', 'X-Workspace-Uid': 'u-alice' },
+          headers: { Authorization: 'Bearer tok-unv-bob', 'X-Organization-Id': 'org_u-alice' },
         })
       ).status,
       403
     );
 
-    // Bob sees shared workspace in /api/account/workspaces
+    // Bob sees shared org in /api/account/workspaces (materializes pending invitation into membership)
     const bobWs = await (await fetch(`${baseUrl}/api/account/workspaces`, { headers: { Authorization: 'Bearer tok-bob' } })).json();
     assert.equal(bobWs.workspaces.length, 2);
+    assert.ok(store.memberships.has('org_u-alice_u-bob'));
 
-    // Carol (viewer) can read but cannot create or delete
+    // Carol (viewer) can read but cannot create, delete, or manage members
     assert.equal((await fetch(`${baseUrl}/api/tournaments`, { headers: carolH })).status, 200);
     assert.equal(
       (await fetch(`${baseUrl}/api/tournaments`, { method: 'POST', headers: carolH, body: JSON.stringify({ name: 'Bad' }) })).status,
       403
     );
     assert.equal((await fetch(`${baseUrl}/api/tournaments/${aliceTournamentId}`, { method: 'DELETE', headers: carolH })).status, 403);
+    assert.equal(
+      (await fetch(`${baseUrl}/api/account/members`, { method: 'POST', headers: carolH, body: JSON.stringify({ email: 'z@shop.test', role: 'viewer' }) })).status,
+      403
+    );
 
-    // Bob (editor) can read and create tournaments in Alice's workspace
+    // Bob (editor) can read and create tournaments in Alice's organization, cannot manage members
     const bobT = await fetch(`${baseUrl}/api/tournaments`, {
       method: 'POST',
       headers: bobH,
@@ -804,7 +954,12 @@ describe('Admin Portal & Account IAM Integration Tests', () => {
     });
     assert.equal(bobT.status, 201);
     const bobTBody = await bobT.json();
-    assert.equal(bobTBody.item.uid, 'u-alice');
+    assert.equal(bobTBody.item.organizationId, 'org_u-alice');
+    assert.equal(bobTBody.item.createdByUid, 'u-bob');
+    assert.equal(
+      (await fetch(`${baseUrl}/api/account/members`, { method: 'POST', headers: bobH, body: JSON.stringify({ email: 'z@shop.test', role: 'viewer' }) })).status,
+      403
+    );
 
     // Admin sees Alice's aggregated usage including Bob's added tournament and IAM collaborators
     const ownerH = { Authorization: 'Bearer tok-owner', 'Content-Type': 'application/json' };
@@ -817,13 +972,14 @@ describe('Admin Portal & Account IAM Integration Tests', () => {
     assert.equal(aliceStats.totalRevenue, 360);
     assert.equal(aliceStats.membersCount, 2);
 
-    // Admin updates Alice's plan metadata
+    // Admin updates Alice's plan metadata (writes billing.planTier on owner org)
     const metaRes = await fetch(`${baseUrl}/api/admin/users/u-alice`, {
       method: 'PATCH',
       headers: ownerH,
       body: JSON.stringify({ planTier: 'pro', status: 'review', adminNote: 'Alta actividad' }),
     });
     assert.equal(metaRes.status, 200);
+    assert.equal(store.organizations.get('org_u-alice').billing.planTier, 'pro');
 
     // Alice revokes Bob -> immediate 403
     assert.equal((await fetch(`${baseUrl}/api/account/members/${bobMemberId}`, { method: 'DELETE', headers: aliceH })).status, 200);
@@ -917,10 +1073,11 @@ describe('Admin Portal & Account IAM Integration Tests', () => {
     assert.equal(store.deletedAuthUids.includes('u-alice'), false);
 
     // 2. Existing user who only has a collaborator record must NOT be deleted
-    await store.addAccountMember('u-member-only', {
+    await store.addOrganizationMember('org_u-member-only', {
       email: 'helper@shop.test',
       role: 'viewer',
       invitedBy: 'teamowner@shop.test',
+      ownerUid: 'u-member-only',
     });
     const memberOwnerRes = await fetch(`${baseUrl}/api/admin/me`, {
       headers: { Authorization: 'Bearer tok-member-only' },
@@ -987,14 +1144,6 @@ describe('Admin Portal & Account IAM Integration Tests', () => {
     assert.equal(carolLog.details.deletedOrphanAuthUser, undefined);
     assert.ok(permFailLog);
     assert.equal(permFailLog.details.orphanCleanupReason, 'auth/insufficient-permission');
-
-    // Verify Firestore implementation guards user/tournaments/members/shared-memberships/auth metadata before auth.deleteUser
-    const firestoreSrc = fs.readFileSync('db/firestore.mjs', 'utf8');
-    assert.ok(firestoreSrc.includes('async function deleteOrphanAuthUserIfNoAppData(uid, { email } = {})'));
-    assert.ok(firestoreSrc.includes('userSnap.exists || !tournamentsSnap.empty || !membersSnap.empty'));
-    assert.ok(firestoreSrc.includes('hasAnySharedWorkspaceMembership(email)'));
-    assert.ok(firestoreSrc.includes('existing_auth_account'));
-    assert.ok(firestoreSrc.includes('await auth.deleteUser(targetUid)'));
 
     // Verify Admin UI includes auto-refresh, last-updated indicator, currency selector, and stale-fetch guard
     const adminHtml = fs.readFileSync('public/admin/index.html', 'utf8');

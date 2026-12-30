@@ -13,7 +13,6 @@ COPY --chown=node:node public ./public
 ENV NODE_ENV=production
 ENV LISTEN_HOST=0.0.0.0
 ENV PORT=8080
-ENV STORE_BACKEND=firestore
 ENV SERVICE_MODULES=store,player,admin
 
 USER node

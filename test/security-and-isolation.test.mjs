@@ -9,25 +9,36 @@ import {
 } from '../public/calc.mjs';
 import * as storage from '../public/storage.js';
 
+import {
+  FORBIDDEN_PUBLIC_FINANCIAL_KEYS,
+  TOURNAMENT_STATUSES,
+  canTransitionTournamentStatus,
+  mergeTournamentForStaff,
+  splitTournamentRecord,
+  toPublicTournamentView,
+} from '../lib/tournament-privacy.mjs';
+import { defaultOrgIdForUser } from '../db/firestore/collections.mjs';
+
 function createMockMultiUserStore() {
-  const byUser = new Map();
+  const events = new Map();
+  const financials = new Map();
   const profiles = new Map();
   let seq = 1;
 
   const tokens = {
-    'token-alice': { uid: 'alice', email: 'alice@example.com', name: 'Alice' },
-    'token-bob': { uid: 'bob', email: 'bob@example.com', name: 'Bob' },
-  };
-
-  const ensureBucket = (uid) => {
-    if (!byUser.has(uid)) byUser.set(uid, []);
-    return byUser.get(uid);
+    'token-alice': { uid: 'alice', email: 'alice@example.com', email_verified: true, name: 'Alice' },
+    'token-bob': { uid: 'bob', email: 'bob@example.com', email_verified: true, name: 'Bob' },
   };
 
   return {
     backend: 'firestore',
+    events,
+    financials,
     isConnected: () => true,
     getDbName: () => 'mock-firestore',
+    async connect() {
+      return { connected: true, dbName: 'mock-firestore' };
+    },
     async verifyIdToken(token) {
       const user = tokens[token];
       if (!user) throw new Error('Invalid token');
@@ -47,55 +58,98 @@ function createMockMultiUserStore() {
       profiles.set(uid, next);
       return next;
     },
-    async listTournaments({ format, currency, q } = {}, { uid } = {}) {
-      if (!uid) throw new Error('uid requerido');
-      const items = ensureBucket(uid);
-      return items.filter((item) => {
-        if (format && item.format !== format) return false;
-        if (currency && item.currency !== currency) return false;
+    async getOrganizationAccess() {
+      return null;
+    },
+    async listTournaments({ format, status, currency, q } = {}, { organizationId } = {}) {
+      if (!organizationId) throw new Error('organizationId requerido');
+      const out = [];
+      for (const ev of events.values()) {
+        if (ev.organizationId !== organizationId) continue;
+        const fin = financials.get(`${organizationId}/${ev.id}`) || null;
+        const item = mergeTournamentForStaff(ev, fin);
+        if (format && item.format !== format) continue;
+        if (status && item.status !== status) continue;
+        if (currency && item.currency !== currency) continue;
         if (q && !String(item.name || '').toLowerCase().includes(String(q).toLowerCase())) {
-          return false;
+          continue;
         }
-        return true;
+        out.push(item);
+      }
+      return out;
+    },
+    async insertTournament(doc, { organizationId, uid, status = 'draft' } = {}) {
+      const orgId = organizationId || defaultOrgIdForUser(uid);
+      const id = `doc-${seq++}`;
+      const { eventDoc, financialDoc } = splitTournamentRecord(doc, {
+        tournamentId: id,
+        organizationId: orgId,
+        createdByUid: uid,
+        status,
       });
+      const storedEvent = { id, ...eventDoc };
+      events.set(id, storedEvent);
+      financials.set(`${orgId}/${id}`, { id, ...financialDoc });
+      return mergeTournamentForStaff(storedEvent, financialDoc);
     },
-    async insertTournament(doc, { uid } = {}) {
-      if (!uid) throw new Error('uid requerido');
-      const record = { ...doc, id: `doc-${seq++}`, uid, createdAt: new Date().toISOString() };
-      ensureBucket(uid).push(record);
-      return record;
+    async updateTournamentStatus(id, nextStatus, { organizationId, currentRound } = {}) {
+      if (!TOURNAMENT_STATUSES.includes(nextStatus)) {
+        const err = new Error('Estado inválido');
+        err.statusCode = 400;
+        throw err;
+      }
+      const ev = events.get(id);
+      if (!ev || ev.organizationId !== organizationId) return null;
+      if (!canTransitionTournamentStatus(ev.status, nextStatus)) {
+        const err = new Error(`Transición no permitida: ${ev.status} -> ${nextStatus}`);
+        err.statusCode = 400;
+        throw err;
+      }
+      const now = new Date().toISOString();
+      const updated = {
+        ...ev,
+        status: nextStatus,
+        updatedAt: now,
+        ...(nextStatus === 'published' && !ev.publishedAt ? { publishedAt: now } : {}),
+        ...(nextStatus === 'in_progress' && !ev.startedAt ? { startedAt: now } : {}),
+        ...(nextStatus === 'closed' && !ev.closedAt ? { closedAt: now } : {}),
+        ...(currentRound !== undefined ? { currentRound: Math.trunc(Number(currentRound)) } : {}),
+      };
+      events.set(id, updated);
+      const fin = financials.get(`${organizationId}/${id}`) || null;
+      return mergeTournamentForStaff(updated, fin);
     },
-    async deleteTournament(id, { uid } = {}) {
-      if (!uid) throw new Error('uid requerido');
-      const list = ensureBucket(uid);
-      const idx = list.findIndex((item) => item.id === id);
-      if (idx === -1) return false;
-      list.splice(idx, 1);
+    async deleteTournament(id, { organizationId } = {}) {
+      const ev = events.get(id);
+      if (!ev || ev.organizationId !== organizationId) return false;
+      events.delete(id);
+      financials.delete(`${organizationId}/${id}`);
       return true;
     },
-    async aggregateMongoSummary(filters = {}, { uid } = {}) {
-      const items = await this.listTournaments(filters, { uid });
+    async aggregateOrganizationSummary(filters = {}, { organizationId } = {}) {
+      const items = await this.listTournaments(filters, { organizationId });
       return {
         byFormat: [],
         byMonth: [],
         totals: { tournaments: items.length },
       };
     },
-    async closeMongo() {},
+    async close() {},
   };
 }
 
 describe('Security, Auth & Strict Per-User Isolation', () => {
   let app;
+  let store;
   let baseUrl;
   let aliceFirstId;
 
   before(async () => {
-    const store = createMockMultiUserStore();
+    store = createMockMultiUserStore();
     app = await createAppServer({
       store,
       authRequired: true,
-      rateLimitMax: 25,
+      rateLimitMax: 45,
       rateLimitWindowMs: 60_000,
     });
     await new Promise((resolve) => {
@@ -137,7 +191,7 @@ describe('Security, Auth & Strict Per-User Isolation', () => {
       'Content-Type': 'application/json',
     };
 
-    // Alice tries to spoof uid: 'bob' in payload; backend must force uid: 'alice'
+    // Alice tries to spoof uid: 'bob' in payload; backend must force organizationId: 'org_alice'
     const a1 = await fetch(`${baseUrl}/api/tournaments`, {
       method: 'POST',
       headers: aliceHeaders,
@@ -147,11 +201,14 @@ describe('Security, Auth & Strict Per-User Isolation', () => {
         playedAt: '2026-12-20',
         format: 'commander',
         currency: 'eur',
+        notes: 'Privado: liquidar stock parado',
         config: {
           players: 16,
           currency: 'eur',
           profitMode: 'entry',
           fixedEntryFee: 15,
+          extraCosts: 20,
+          targetProfit: 80,
           prizes: [
             {
               kind: 'card',
@@ -161,6 +218,8 @@ describe('Security, Auth & Strict Per-User Isolation', () => {
               qty: 1,
               place: '1º',
               manualPrice: 2,
+              storeMarginPct: 45,
+              deadStock: true,
             },
           ],
         },
@@ -169,7 +228,9 @@ describe('Security, Auth & Strict Per-User Isolation', () => {
     assert.equal(a1.status, 201);
     const a1Body = await a1.json();
     aliceFirstId = a1Body.item.id;
-    assert.equal(a1Body.item.uid, 'alice');
+    assert.equal(a1Body.item.organizationId, 'org_alice');
+    assert.equal(a1Body.item.createdByUid, 'alice');
+    assert.equal(a1Body.item.status, 'draft');
     assert.equal(a1Body.item.config.prizes[0].imageUrl, '');
     assert.equal(
       a1Body.item.config.prizes[0].imageSmall,
@@ -194,7 +255,7 @@ describe('Security, Auth & Strict Per-User Isolation', () => {
       await fetch(`${baseUrl}/api/tournaments`, { headers: { Authorization: 'Bearer token-alice' } })
     ).json();
     assert.equal(aliceList.items.length, 2);
-    assert.ok(aliceList.items.every((i) => i.uid === 'alice'));
+    assert.ok(aliceList.items.every((i) => i.organizationId === 'org_alice'));
 
     const bobList = await (
       await fetch(`${baseUrl}/api/tournaments`, { headers: { Authorization: 'Bearer token-bob' } })
@@ -207,7 +268,7 @@ describe('Security, Auth & Strict Per-User Isolation', () => {
         headers: { Authorization: 'Bearer token-bob' },
       })
     ).json();
-    assert.equal(bobInsights.mongoAggregation.totals.tournaments, 1);
+    assert.equal(bobInsights.summary.totals.tournaments, 1);
 
     // Bob cannot delete Alice's tournament
     const bobDeleteAlice = await fetch(`${baseUrl}/api/tournaments/${aliceFirstId}`, {
@@ -280,9 +341,102 @@ describe('Security, Auth & Strict Per-User Isolation', () => {
     assert.equal(badRes.status, 400);
   });
 
+  it('2b) Physically separates public event docs from private store financials and enforces lifecycle', async () => {
+    const aliceEvent = store.events.get(aliceFirstId);
+    const aliceFin = store.financials.get(`org_alice/${aliceFirstId}`);
+    assert.ok(aliceEvent);
+    assert.ok(aliceFin);
+
+    for (const key of FORBIDDEN_PUBLIC_FINANCIAL_KEYS) {
+      assert.equal(key in aliceEvent, false, `Private key "${key}" leaked into tournaments/{tid}`);
+    }
+    assert.equal('storeMarginPct' in (aliceEvent.publicPrizes[0] || {}), false);
+    assert.equal('deadStock' in (aliceEvent.publicPrizes[0] || {}), false);
+    assert.equal('manualPrice' in (aliceEvent.publicPrizes[0] || {}), false);
+
+    const publicView = toPublicTournamentView({
+      ...aliceEvent,
+      netProfit: 999,
+      storeMarginPct: 50,
+      notes: 'secret',
+    });
+    for (const key of FORBIDDEN_PUBLIC_FINANCIAL_KEYS) {
+      assert.equal(key in publicView, false, `Private key "${key}" leaked into toPublicTournamentView`);
+    }
+
+    assert.ok(aliceFin.config);
+    assert.ok(aliceFin.metrics);
+    assert.equal(aliceFin.notes, 'Privado: liquidar stock parado');
+
+    const aliceH = {
+      Authorization: 'Bearer token-alice',
+      'Content-Type': 'application/json',
+    };
+    const bobH = {
+      Authorization: 'Bearer token-bob',
+      'Content-Type': 'application/json',
+    };
+
+    // draft -> published -> in_progress (round 1) -> closed
+    const pubRes = await fetch(`${baseUrl}/api/tournaments/${aliceFirstId}/status`, {
+      method: 'PATCH',
+      headers: aliceH,
+      body: JSON.stringify({ status: 'published' }),
+    });
+    assert.equal(pubRes.status, 200);
+    const pubBody = await pubRes.json();
+    assert.equal(pubBody.item.status, 'published');
+    assert.ok(pubBody.item.publishedAt);
+
+    const startRes = await fetch(`${baseUrl}/api/tournaments/${aliceFirstId}/status`, {
+      method: 'PATCH',
+      headers: aliceH,
+      body: JSON.stringify({ status: 'in_progress', currentRound: 1 }),
+    });
+    assert.equal(startRes.status, 200);
+    const startBody = await startRes.json();
+    assert.equal(startBody.item.status, 'in_progress');
+    assert.equal(startBody.item.currentRound, 1);
+    assert.ok(startBody.item.startedAt);
+
+    // Bob cannot change Alice's tournament status
+    const bobStatusRes = await fetch(`${baseUrl}/api/tournaments/${aliceFirstId}/status`, {
+      method: 'PATCH',
+      headers: bobH,
+      body: JSON.stringify({ status: 'closed' }),
+    });
+    assert.equal(bobStatusRes.status, 404);
+
+    const closeRes = await fetch(`${baseUrl}/api/tournaments/${aliceFirstId}/status`, {
+      method: 'PATCH',
+      headers: aliceH,
+      body: JSON.stringify({ status: 'closed' }),
+    });
+    assert.equal(closeRes.status, 200);
+    const closeBody = await closeRes.json();
+    assert.equal(closeBody.item.status, 'closed');
+    assert.ok(closeBody.item.closedAt);
+
+    // Reopening a closed tournament must be rejected with 400
+    const reopenRes = await fetch(`${baseUrl}/api/tournaments/${aliceFirstId}/status`, {
+      method: 'PATCH',
+      headers: aliceH,
+      body: JSON.stringify({ status: 'draft' }),
+    });
+    assert.equal(reopenRes.status, 400);
+
+    // Invalid status must be rejected with 400
+    const bogusRes = await fetch(`${baseUrl}/api/tournaments/${aliceFirstId}/status`, {
+      method: 'PATCH',
+      headers: aliceH,
+      body: JSON.stringify({ status: 'archived' }),
+    });
+    assert.equal(bogusRes.status, 400);
+  });
+
   it('5) Enforces per-IP rate limiting with 429', async () => {
     let saw429 = false;
-    for (let i = 0; i < 30; i += 1) {
+    for (let i = 0; i < 60; i += 1) {
       const r = await fetch(`${baseUrl}/api/health`);
       if (r.status === 429) {
         saw429 = true;

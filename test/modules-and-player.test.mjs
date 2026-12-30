@@ -11,11 +11,13 @@ import {
   resolvePortalRole,
 } from '../modules/portal-identity.mjs';
 import { createPlayerModule } from '../modules/player.mjs';
+import { mergeTournamentForStaff, splitTournamentRecord } from '../lib/tournament-privacy.mjs';
+import { defaultOrgIdForUser } from '../db/firestore/collections.mjs';
 
 function createMockMultiPortalStore({ connected = true } = {}) {
-  const tournaments = new Map();
+  const events = new Map();
+  const financials = new Map();
   const profiles = new Map();
-  const membersByOwner = new Map();
   const deletedAuthUids = [];
   let seq = 1;
 
@@ -49,16 +51,14 @@ function createMockMultiPortalStore({ connected = true } = {}) {
     },
   };
 
-  const ensureList = (uid) => {
-    if (!tournaments.has(uid)) tournaments.set(uid, []);
-    return tournaments.get(uid);
-  };
-
   return {
     backend: 'firestore',
     deletedAuthUids,
     isConnected: () => connected,
     getDbName: () => 'mock-portal-firestore',
+    async connect() {
+      return { connected, dbName: 'mock-portal-firestore' };
+    },
     async verifyIdToken(token) {
       const user = tokens[token];
       if (!user) throw new Error('Invalid token');
@@ -71,7 +71,8 @@ function createMockMultiPortalStore({ connected = true } = {}) {
       return profiles.get(uid)?.adminMeta?.status || 'active';
     },
     async deleteOrphanAuthUserIfNoAppData(uid) {
-      const hasData = profiles.has(uid) || (tournaments.get(uid) || []).length > 0;
+      const hasData =
+        profiles.has(uid) || Array.from(events.values()).some((ev) => ev.createdByUid === uid);
       if (hasData) return { deleted: false, reason: 'has_app_data' };
       deletedAuthUids.push(uid);
       return { deleted: true };
@@ -81,31 +82,45 @@ function createMockMultiPortalStore({ connected = true } = {}) {
       profiles.set(uid, next);
       return next;
     },
-    async listTournaments(_filters = {}, { uid } = {}) {
-      return [...ensureList(uid)];
+    async listTournaments(_filters = {}, { organizationId } = {}) {
+      const out = [];
+      for (const ev of events.values()) {
+        if (ev.organizationId !== organizationId) continue;
+        out.push(mergeTournamentForStaff(ev, financials.get(`${organizationId}/${ev.id}`) || null));
+      }
+      return out;
     },
-    async insertTournament(doc, { uid, ownerMeta } = {}) {
-      const rec = { ...doc, id: `t-${seq++}`, uid, createdAt: new Date().toISOString() };
-      ensureList(uid).push(rec);
+    async insertTournament(doc, { organizationId, uid, status = 'draft', ownerMeta } = {}) {
+      const orgId = organizationId || defaultOrgIdForUser(uid);
+      const id = `t-${seq++}`;
+      const { eventDoc, financialDoc } = splitTournamentRecord(doc, {
+        tournamentId: id,
+        organizationId: orgId,
+        createdByUid: uid,
+        status,
+      });
+      events.set(id, { id, ...eventDoc });
+      financials.set(`${orgId}/${id}`, { id, ...financialDoc });
       if (!profiles.has(uid)) {
         profiles.set(uid, { uid, email: ownerMeta?.email || '', displayName: ownerMeta?.displayName || '' });
       }
-      return rec;
+      return mergeTournamentForStaff({ id, ...eventDoc }, financialDoc);
     },
-    async deleteTournament(id, { uid } = {}) {
-      const list = ensureList(uid);
-      const idx = list.findIndex((item) => item.id === id);
-      if (idx === -1) return false;
-      list.splice(idx, 1);
+    async deleteTournament(id, { organizationId } = {}) {
+      const ev = events.get(id);
+      if (!ev || ev.organizationId !== organizationId) return false;
+      events.delete(id);
+      financials.delete(`${organizationId}/${id}`);
       return true;
     },
-    async aggregateMongoSummary(_filters = {}, { uid } = {}) {
-      return { byFormat: [], byMonth: [], totals: { tournaments: ensureList(uid).length } };
+    async aggregateOrganizationSummary(_filters = {}, { organizationId } = {}) {
+      const count = Array.from(events.values()).filter((ev) => ev.organizationId === organizationId).length;
+      return { byFormat: [], byMonth: [], totals: { tournaments: count } };
     },
-    async getMemberAccess(ownerUid, email) {
-      return membersByOwner.get(ownerUid)?.get(email) || null;
+    async getOrganizationAccess() {
+      return null;
     },
-    async listWorkspacesForEmail() {
+    async listOrganizationsForUser() {
       return [];
     },
     async listAdminUsers() {
@@ -124,7 +139,7 @@ function createMockMultiPortalStore({ connected = true } = {}) {
     async listAllUsersDataForAdmin() {
       return { users: [], tournamentsByUser: new Map(), membersByUser: new Map() };
     },
-    async closeMongo() {},
+    async close() {},
   };
 }
 
@@ -304,7 +319,7 @@ describe('Multi-Portal Runtime, /play Coming-Soon & /api/player/* Contracts', ()
     assert.equal(sysDeleteAlice.status, 404);
 
     const sysSpoofWs = await fetch(`${baseUrl}/api/tournaments`, {
-      headers: { ...sysH, 'X-Workspace-Uid': 'u-alice' },
+      headers: { ...sysH, 'X-Organization-Id': 'org_u-alice' },
     });
     assert.equal(sysSpoofWs.status, 403);
 
@@ -724,17 +739,7 @@ describe('Module Isolation: SERVICE_MODULES, players/{uid} Guard & Scoped Auth C
     assert.ok(dockerfile.includes('ENV SERVICE_MODULES=store,player,admin'));
   });
 
-  it('preserves players/{uid} accounts in deleteOrphanAuthUserIfNoAppData', () => {
-    const firestoreSrc = fs.readFileSync('db/firestore.mjs', 'utf8');
-    assert.ok(firestoreSrc.includes("const PLAYERS_COLLECTION = 'players';"));
-    assert.ok(firestoreSrc.includes('db.collection(PLAYERS_COLLECTION).doc(targetUid).get()'));
-    assert.ok(
-      /if\s*\([^)]*userSnap\.exists\s*\|\|\s*!tournamentsSnap\.empty\s*\|\|\s*!membersSnap\.empty\s*\|\|\s*playerSnap\.exists\s*\)/.test(
-        firestoreSrc
-      ),
-      'deleteOrphanAuthUserIfNoAppData must guard playerSnap.exists before deleting Firebase Auth user'
-    );
-
+  it('preserves players/{uid} accounts and splits tournament writes atomically in Firestore v2 store', () => {
     const loaderSrc = `
       export async function resolve(specifier, context, nextResolve) {
         if (specifier.startsWith('firebase-admin/')) {
@@ -754,7 +759,7 @@ describe('Module Isolation: SERVICE_MODULES, players/{uid} Guard & Scoped Auth C
           return {
             format: 'module',
             shortCircuit: true,
-            source: 'export const getFirestore = () => globalThis.__mockDb;',
+            source: 'export const getFirestore = () => globalThis.__mockDb; export const FieldValue = { increment: (n) => ({ __inc: n }) };',
           };
         }
         if (url === 'mock:firebase-admin/auth') {
@@ -769,38 +774,69 @@ describe('Module Isolation: SERVICE_MODULES, players/{uid} Guard & Scoped Auth C
     `;
     const runSrc = `
       import assert from 'node:assert/strict';
-      const state = { docs: new Set(['players/u-player']), throwOn: null, deleted: [] };
+      const state = { docs: new Map([['players/u-player', {}]]), throwOn: null, deleted: [], seq: 1 };
       const makeRef = (p) => ({
+        id: p.split('/').pop(),
+        path: p,
         async get() {
           if (state.throwOn === p) throw new Error('firestore_read_failed');
-          return { exists: state.docs.has(p), data: () => ({}) };
+          return { id: p.split('/').pop(), exists: state.docs.has(p), data: () => state.docs.get(p) || {} };
+        },
+        async set(data, opts) {
+          const prev = opts?.merge ? (state.docs.get(p) || {}) : {};
+          state.docs.set(p, { ...prev, ...data });
+        },
+        async delete() {
+          state.docs.delete(p);
         },
         collection(sub) {
           const prefix = p + '/' + sub + '/';
           return {
-            doc(id) { return makeRef(prefix + id); },
-            limit() {
-              return {
-                async get() {
-                  const has = Array.from(state.docs).some((k) => k.startsWith(prefix));
-                  return { empty: !has, size: has ? 1 : 0, docs: [] };
-                },
-              };
-            },
+            doc(id) { return makeRef(prefix + (id || 'auto-' + state.seq++)); },
           };
         },
       });
+      const makeQuery = (col, filters = []) => ({
+        where(field, op, val) { return makeQuery(col, [...filters, [field, op, val]]); },
+        orderBy() { return makeQuery(col, filters); },
+        limit() { return makeQuery(col, filters); },
+        async get() {
+          const docs = [];
+          for (const [k, v] of state.docs.entries()) {
+            if (!k.startsWith(col + '/')) continue;
+            if (k.slice(col.length + 1).includes('/')) continue;
+            const ok = filters.every(([f, op, val]) => op === '==' && v[f] === val);
+            if (ok) docs.push({ id: k.split('/').pop(), ref: makeRef(k), data: () => v });
+          }
+          return { empty: docs.length === 0, size: docs.length, docs };
+        },
+      });
       globalThis.__mockDb = {
-        collection(col) { return { doc(id) { return makeRef(col + '/' + id); } }; },
-        collectionGroup() { return { where() { return { limit() { return { async get() { return { empty: true }; } }; } }; } }; },
+        collection(col) {
+          return {
+            doc(id) { return makeRef(col + '/' + (id || 'auto-' + state.seq++)); },
+            where(field, op, val) { return makeQuery(col, [[field, op, val]]); },
+          };
+        },
+        batch() {
+          const ops = [];
+          return {
+            set(ref, data, opts) { ops.push(() => ref.set(data, opts)); },
+            delete(ref) { ops.push(() => ref.delete()); },
+            async commit() { for (const fn of ops) await fn(); },
+          };
+        },
       };
       globalThis.__mockAuth = {
         async getUser() { return { metadata: { creationTime: '2026-01-01T00:00:00Z', lastSignInTime: '2026-01-01T00:00:05Z' } }; },
         async deleteUser(uid) { state.deleted.push(uid); },
       };
       const { createFirestoreStore } = await import('./db/firestore.mjs');
+      const { FORBIDDEN_PUBLIC_FINANCIAL_KEYS } = await import('./lib/tournament-privacy.mjs');
       const store = createFirestoreStore({ projectId: 'test-proj' });
-      await store.connectMongo();
+      await store.connect();
+
+      // Orphan guard
       assert.deepEqual(await store.deleteOrphanAuthUserIfNoAppData('u-player', { email: 'p@test.com' }), { deleted: false, reason: 'has_app_data' });
       assert.deepEqual(state.deleted, []);
       state.throwOn = 'players/u-err';
@@ -809,6 +845,43 @@ describe('Module Isolation: SERVICE_MODULES, players/{uid} Guard & Scoped Auth C
       state.throwOn = null;
       assert.deepEqual(await store.deleteOrphanAuthUserIfNoAppData('u-orphan', { email: 'o@test.com' }), { deleted: true });
       assert.deepEqual(state.deleted, ['u-orphan']);
+
+      // Split tournament insert + privacy + lifecycle + stats
+      const created = await store.insertTournament({
+        name: 'Store FNM',
+        playedAt: '2026-12-20',
+        format: 'modern',
+        currency: 'eur',
+        actualPlayers: 16,
+        notes: 'Privado',
+        config: { players: 16, fixedEntryFee: 10, targetProfit: 40, prizes: [{ name: 'Sobre', qty: 4, storeMarginPct: 35, deadStock: true }] },
+        metrics: { entryFee: 10, actualRevenue: 160, totalCost: 90, netProfit: 70, prizeMarket: 120, prizeCost: 70, deadStockLiquidatedCost: 20 },
+      }, { organizationId: 'org_u-shop', uid: 'u-shop', ownerMeta: { email: 'shop@test.com', displayName: 'Shop' } });
+      assert.equal(created.status, 'draft');
+      assert.equal(created.organizationId, 'org_u-shop');
+
+      const rawEvent = state.docs.get('tournaments/' + created.id);
+      const rawFin = state.docs.get('organizations/org_u-shop/tournamentFinancials/' + created.id);
+      assert.ok(rawEvent);
+      assert.ok(rawFin);
+      for (const k of FORBIDDEN_PUBLIC_FINANCIAL_KEYS) {
+        assert.equal(k in rawEvent, false, 'Forbidden key leaked: ' + k);
+      }
+      assert.equal(rawFin.notes, 'Privado');
+      assert.ok(state.docs.get('organizations/org_u-shop/stats/all'));
+      assert.ok(state.docs.get('platformStats/all'));
+
+      const started = await store.updateTournamentStatus(created.id, 'in_progress', { organizationId: 'org_u-shop', currentRound: 2 });
+      assert.equal(started.status, 'in_progress');
+      assert.equal(started.currentRound, 2);
+      const pubView = await store.getPublicTournamentById(created.id);
+      assert.equal(pubView.status, 'in_progress');
+      assert.equal('notes' in pubView, false);
+      assert.equal('netProfit' in pubView, false);
+
+      assert.equal(await store.deleteTournament(created.id, { organizationId: 'org_u-shop' }), true);
+      assert.equal(state.docs.has('tournaments/' + created.id), false);
+      assert.equal(state.docs.has('organizations/org_u-shop/tournamentFinancials/' + created.id), false);
     `;
     const child = spawnSync(
       process.execPath,

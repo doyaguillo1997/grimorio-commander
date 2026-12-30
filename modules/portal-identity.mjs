@@ -1,4 +1,5 @@
 import { getPermissionsForRole, normalizeEmail } from '../lib/admin-metrics.mjs';
+import { defaultOrgIdForUser } from '../db/firestore/collections.mjs';
 
 /**
  * Declarative manifest for the 3 independent portals in TopCut's modular monolith.
@@ -215,17 +216,24 @@ export function createPortalAuthGuards({
   }
 
   async function resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess = 'read' } = {}) {
-    const requested = String(req.headers['x-workspace-uid'] || '').trim();
-    if (!requested || requested === user.uid) {
+    const ownOrgId = defaultOrgIdForUser(user.uid);
+    const requested = String(req.headers['x-organization-id'] || '').trim();
+    if (!requested || requested === ownOrgId) {
       const portalContext = resolvePortalRole({ portal: 'store', user, workspaceRole: 'owner' });
       if (!portalContext) {
         sendJson(req, res, 401, { ok: false, error: 'Inicia sesión para continuar' }, { corsHeaders });
         return null;
       }
-      return { workspaceUid: user.uid, role: portalContext.role, isShared: false, portalContext };
+      return {
+        organizationId: ownOrgId,
+        ownerUid: user.uid,
+        role: portalContext.role,
+        isShared: false,
+        portalContext,
+      };
     }
-    if (!authRequired || typeof store.getMemberAccess !== 'function') {
-      sendJson(req, res, 403, { ok: false, error: 'Acceso a espacio compartido no disponible' }, { corsHeaders });
+    if (!authRequired || typeof store.getOrganizationAccess !== 'function') {
+      sendJson(req, res, 403, { ok: false, error: 'Acceso a organización compartida no disponible' }, { corsHeaders });
       return null;
     }
     if (!user.email || !user.emailVerified) {
@@ -233,23 +241,39 @@ export function createPortalAuthGuards({
         req,
         res,
         403,
-        { ok: false, error: 'Verifica tu correo de Google para acceder a cuentas compartidas' },
+        { ok: false, error: 'Verifica tu correo de Google para acceder a organizaciones compartidas' },
         { corsHeaders }
       );
       return null;
     }
-    const membership = await store.getMemberAccess(requested, user.email);
-    if (!membership) {
-      sendJson(req, res, 403, { ok: false, error: 'No tienes acceso a esta cuenta' }, { corsHeaders });
+    const access = await store.getOrganizationAccess({
+      organizationId: requested,
+      uid: user.uid,
+      email: user.email,
+      emailVerified: user.emailVerified,
+      displayName: user.displayName,
+    });
+    if (!access) {
+      sendJson(req, res, 403, { ok: false, error: 'No tienes acceso a esta organización' }, { corsHeaders });
       return null;
     }
-    const role = workspaceRoles.includes(String(membership.role)) ? String(membership.role) : 'viewer';
-    if (requiredAccess === 'write' && role !== 'editor') {
+    const role = workspaceRoles.includes(String(access.role)) ? String(access.role) : 'viewer';
+    if (requiredAccess === 'manage' && role !== 'owner') {
       sendJson(
         req,
         res,
         403,
-        { ok: false, error: 'Tu acceso en esta cuenta es de solo lectura' },
+        { ok: false, error: 'Solo el propietario puede gestionar miembros de esta organización' },
+        { corsHeaders }
+      );
+      return null;
+    }
+    if (requiredAccess === 'write' && role !== 'owner' && role !== 'editor') {
+      sendJson(
+        req,
+        res,
+        403,
+        { ok: false, error: 'Tu acceso en esta organización es de solo lectura' },
         { corsHeaders }
       );
       return null;
@@ -259,7 +283,13 @@ export function createPortalAuthGuards({
       sendJson(req, res, 401, { ok: false, error: 'Inicia sesión para continuar' }, { corsHeaders });
       return null;
     }
-    return { workspaceUid: requested, role: portalContext.role, isShared: true, portalContext };
+    return {
+      organizationId: access.organizationId || requested,
+      ownerUid: access.ownerUid || '',
+      role: portalContext.role,
+      isShared: !access.isOwn,
+      portalContext,
+    };
   }
 
   async function resolveAdminIdentity(user) {

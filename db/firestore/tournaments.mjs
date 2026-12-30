@@ -1,0 +1,405 @@
+import { FieldValue } from 'firebase-admin/firestore';
+import {
+  TOURNAMENT_STATUSES,
+  canTransitionTournamentStatus,
+  mergeTournamentForStaff,
+  normalizeTournamentStatus,
+  splitTournamentRecord,
+  toPublicTournamentView,
+} from '../../lib/tournament-privacy.mjs';
+import {
+  ORGANIZATIONS_COLLECTION,
+  PLATFORM_STATS_COLLECTION,
+  STATS_SUBCOLLECTION,
+  TOURNAMENTS_COLLECTION,
+  TOURNAMENT_FINANCIALS_SUBCOLLECTION,
+  defaultOrgIdForUser,
+  normalizeDoc,
+} from './collections.mjs';
+
+function matchesSearch(item, q) {
+  if (!q) return true;
+  const hay = [
+    item.name || '',
+    item.notes || '',
+    Array.isArray(item.tags) ? item.tags.join(' ') : '',
+  ]
+    .join(' ')
+    .toLowerCase();
+  return hay.includes(q);
+}
+
+function computeSummary(items) {
+  const byFormatMap = new Map();
+  const byMonthMap = new Map();
+
+  const emptyMetrics = () => ({
+    tournaments: 0,
+    totalPlayers: 0,
+    totalRevenue: 0,
+    totalCost: 0,
+    totalNetProfit: 0,
+    totalSavings: 0,
+    totalDeadStockCost: 0,
+  });
+
+  const addInto = (target, item) => {
+    target.tournaments += 1;
+    target.totalPlayers += Number(item.actualPlayers ?? item.players) || 0;
+    target.totalRevenue += Number(item.totalRevenue ?? item.metrics?.actualRevenue) || 0;
+    target.totalCost += Number(item.totalCost ?? item.metrics?.totalCost) || 0;
+    target.totalNetProfit += Number(item.netProfit ?? item.metrics?.netProfit) || 0;
+    target.totalSavings += Number(item.savings ?? item.metrics?.acquisitionSavings) || 0;
+    target.totalDeadStockCost +=
+      Number(item.deadStockCost ?? item.metrics?.deadStockLiquidatedCost) || 0;
+  };
+
+  const totals = emptyMetrics();
+
+  for (const item of items) {
+    addInto(totals, item);
+
+    const fmt = String(item.format || 'commander');
+    if (!byFormatMap.has(fmt)) byFormatMap.set(fmt, { _id: fmt, ...emptyMetrics() });
+    addInto(byFormatMap.get(fmt), item);
+
+    const month = String(item.playedAt || '').slice(0, 7);
+    if (month) {
+      if (!byMonthMap.has(month)) byMonthMap.set(month, { _id: month, ...emptyMetrics() });
+      addInto(byMonthMap.get(month), item);
+    }
+  }
+
+  return {
+    byFormat: Array.from(byFormatMap.values()).sort((a, b) => b.totalNetProfit - a.totalNetProfit),
+    byMonth: Array.from(byMonthMap.values()).sort((a, b) => a._id.localeCompare(b._id)),
+    totals,
+  };
+}
+
+function buildStatsDelta(eventDoc, financialDoc, sign = 1) {
+  const inc = (v) => FieldValue.increment((Number(v) || 0) * sign);
+  const fmt = String(eventDoc.format || 'commander').toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+  const cur = String(eventDoc.currency || financialDoc?.currency || 'eur').toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+  const players = Number(financialDoc?.actualPlayers ?? eventDoc.actualPlayers ?? 0) || 0;
+  const revenue = Number(financialDoc?.totalRevenue ?? financialDoc?.metrics?.actualRevenue ?? 0) || 0;
+  const cost = Number(financialDoc?.totalCost ?? financialDoc?.metrics?.totalCost ?? 0) || 0;
+  const netProfit = Number(financialDoc?.netProfit ?? financialDoc?.metrics?.netProfit ?? 0) || 0;
+  const savings = Number(financialDoc?.savings ?? financialDoc?.metrics?.acquisitionSavings ?? 0) || 0;
+  const deadStockCost = Number(financialDoc?.deadStockCost ?? financialDoc?.metrics?.deadStockLiquidatedCost ?? 0) || 0;
+  const prizeMarket = Number(financialDoc?.metrics?.prizeMarket ?? 0) || 0;
+  const prizeCost = Number(financialDoc?.metrics?.prizeCost ?? 0) || 0;
+
+  return {
+    schemaVersion: 1,
+    tournaments: inc(1),
+    totalPlayers: inc(players),
+    totalRevenue: inc(revenue),
+    totalCost: inc(cost),
+    totalNetProfit: inc(netProfit),
+    totalSavings: inc(savings),
+    totalDeadStockCost: inc(deadStockCost),
+    totalPrizeMarketVolume: inc(prizeMarket),
+    totalPrizeCostVolume: inc(prizeCost),
+    byFormat: {
+      [fmt]: inc(1),
+    },
+    byCurrency: {
+      [cur]: {
+        tournaments: inc(1),
+        totalPlayers: inc(players),
+        totalRevenue: inc(revenue),
+        totalCost: inc(cost),
+        totalNetProfit: inc(netProfit),
+        totalPrizeMarketVolume: inc(prizeMarket),
+      },
+    },
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function createTournamentsRepo({
+  getDb,
+  assertConnected,
+  ensureDefaultOrganization,
+  getOrganization,
+}) {
+  function getTournamentRef(id) {
+    return getDb().collection(TOURNAMENTS_COLLECTION).doc(String(id));
+  }
+
+  function getFinancialRef(organizationId, id) {
+    return getDb()
+      .collection(ORGANIZATIONS_COLLECTION)
+      .doc(String(organizationId))
+      .collection(TOURNAMENT_FINANCIALS_SUBCOLLECTION)
+      .doc(String(id));
+  }
+
+  function getOrgStatsRef(organizationId, period) {
+    return getDb()
+      .collection(ORGANIZATIONS_COLLECTION)
+      .doc(String(organizationId))
+      .collection(STATS_SUBCOLLECTION)
+      .doc(String(period));
+  }
+
+  function getPlatformStatsRef(period) {
+    return getDb().collection(PLATFORM_STATS_COLLECTION).doc(String(period));
+  }
+
+  async function fetchFinancialDocsByIds(organizationId, ids = []) {
+    const db = getDb();
+    const out = new Map();
+    if (!ids.length) return out;
+    const refs = ids.map((id) => getFinancialRef(organizationId, id));
+    let snaps;
+    if (typeof db.getAll === 'function') {
+      snaps = await db.getAll(...refs);
+    } else {
+      snaps = await Promise.all(refs.map((r) => r.get()));
+    }
+    for (const snap of snaps) {
+      if (snap && snap.exists) {
+        out.set(String(snap.id), normalizeDoc(snap.id, snap.data()));
+      }
+    }
+    return out;
+  }
+
+  async function listTournaments(
+    { format, eventType, status, currency, from, to, q, limit = 200 } = {},
+    { organizationId } = {}
+  ) {
+    assertConnected();
+    const orgId = String(organizationId || '').trim();
+    if (!orgId) throw new Error('organizationId requerido');
+
+    const safeLimit = Number.isFinite(Number(limit))
+      ? Math.min(500, Math.max(1, Math.trunc(Number(limit))))
+      : 200;
+
+    const snap = await getDb()
+      .collection(TOURNAMENTS_COLLECTION)
+      .where('organizationId', '==', orgId)
+      .orderBy('playedAt', 'desc')
+      .limit(safeLimit)
+      .get();
+
+    const eventDocs = snap.docs.map((doc) => normalizeDoc(doc.id, doc.data()));
+    const finMap = await fetchFinancialDocsByIds(
+      orgId,
+      eventDocs.map((d) => d.id)
+    );
+
+    const fmt = format ? String(format).toLowerCase() : '';
+    const evt = eventType ? String(eventType).toLowerCase() : '';
+    const st = status ? String(status).toLowerCase() : '';
+    const cur = currency ? String(currency).toLowerCase() : '';
+    const fromStr = from ? String(from) : '';
+    const toStr = to ? String(to) : '';
+    const qStr = q ? String(q).trim().toLowerCase() : '';
+
+    const items = [];
+    for (const eventDoc of eventDocs) {
+      const merged = mergeTournamentForStaff(eventDoc, finMap.get(eventDoc.id) || null);
+      if (fmt && String(merged.format || '').toLowerCase() !== fmt) continue;
+      if (evt && String(merged.eventType || '').toLowerCase() !== evt) continue;
+      if (st && String(merged.status || '').toLowerCase() !== st) continue;
+      if (cur && String(merged.currency || '').toLowerCase() !== cur) continue;
+      if (fromStr && String(merged.playedAt || '') < fromStr) continue;
+      if (toStr && String(merged.playedAt || '') > toStr) continue;
+      if (!matchesSearch(merged, qStr)) continue;
+      items.push(merged);
+      if (items.length >= safeLimit) break;
+    }
+
+    items.sort((a, b) => {
+      const dateCmp = String(b.playedAt || '').localeCompare(String(a.playedAt || ''));
+      if (dateCmp !== 0) return dateCmp;
+      return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+    });
+
+    return items;
+  }
+
+  async function getTournamentById(id, { organizationId } = {}) {
+    assertConnected();
+    const orgId = String(organizationId || '').trim();
+    if (!id || !orgId) return null;
+    const eventSnap = await getTournamentRef(id).get();
+    if (!eventSnap.exists) return null;
+    const eventDoc = normalizeDoc(eventSnap.id, eventSnap.data());
+    if (String(eventDoc.organizationId || '') !== orgId) return null;
+    const finSnap = await getFinancialRef(orgId, eventDoc.id).get();
+    const finDoc = finSnap.exists ? normalizeDoc(finSnap.id, finSnap.data()) : null;
+    return mergeTournamentForStaff(eventDoc, finDoc);
+  }
+
+  async function getPublicTournamentById(id) {
+    assertConnected();
+    if (!id) return null;
+    const snap = await getTournamentRef(id).get();
+    if (!snap.exists) return null;
+    const eventDoc = normalizeDoc(snap.id, snap.data());
+    const status = normalizeTournamentStatus(eventDoc.status, 'draft');
+    if (status === 'draft') return null;
+    return toPublicTournamentView(eventDoc);
+  }
+
+  async function insertTournament(
+    doc,
+    { organizationId, uid, status = 'draft', ownerMeta } = {}
+  ) {
+    assertConnected();
+    const db = getDb();
+    const creatorUid = String(uid || '').trim();
+    const orgId = String(organizationId || '').trim() || defaultOrgIdForUser(creatorUid);
+    if (!orgId) throw new Error('organizationId requerido');
+
+    let org = null;
+    if (creatorUid && orgId === defaultOrgIdForUser(creatorUid)) {
+      org = await ensureDefaultOrganization(creatorUid, ownerMeta);
+    } else {
+      org = await getOrganization(orgId);
+    }
+
+    const now = new Date().toISOString();
+    const eventRef = db.collection(TOURNAMENTS_COLLECTION).doc();
+    const finRef = getFinancialRef(orgId, eventRef.id);
+
+    const { eventDoc, financialDoc } = splitTournamentRecord(doc, {
+      tournamentId: eventRef.id,
+      organizationId: orgId,
+      organizationName: org?.name || '',
+      zoneCode: org?.zoneCode || '',
+      createdByUid: creatorUid,
+      status,
+      now,
+    });
+
+    const period = String(eventDoc.playedAt || '').slice(0, 7);
+    const statsDelta = buildStatsDelta(eventDoc, financialDoc, 1);
+
+    const batch = db.batch();
+    batch.set(eventRef, eventDoc);
+    batch.set(finRef, financialDoc);
+    batch.set(getOrgStatsRef(orgId, 'all'), statsDelta, { merge: true });
+    batch.set(getPlatformStatsRef('all'), statsDelta, { merge: true });
+    if (period) {
+      batch.set(getOrgStatsRef(orgId, period), statsDelta, { merge: true });
+      batch.set(getPlatformStatsRef(period), statsDelta, { merge: true });
+    }
+    await batch.commit();
+
+    return mergeTournamentForStaff({ id: eventRef.id, ...eventDoc }, financialDoc);
+  }
+
+  async function updateTournamentStatus(id, nextStatus, { organizationId, currentRound } = {}) {
+    assertConnected();
+    const orgId = String(organizationId || '').trim();
+    if (!id || !orgId) return null;
+
+    const targetStatus = String(nextStatus || '').trim().toLowerCase();
+    if (!TOURNAMENT_STATUSES.includes(targetStatus)) {
+      const err = new Error(
+        `Estado de torneo inválido. Valores permitidos: ${TOURNAMENT_STATUSES.join(', ')}`
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const eventRef = getTournamentRef(id);
+    const eventSnap = await eventRef.get();
+    if (!eventSnap.exists) return null;
+
+    const eventDoc = normalizeDoc(eventSnap.id, eventSnap.data());
+    if (String(eventDoc.organizationId || '') !== orgId) return null;
+
+    const currentStatus = normalizeTournamentStatus(eventDoc.status, 'draft');
+    if (!canTransitionTournamentStatus(currentStatus, targetStatus)) {
+      const err = new Error(`Transición de estado no permitida: ${currentStatus} -> ${targetStatus}`);
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const now = new Date().toISOString();
+    const patch = {
+      status: targetStatus,
+      updatedAt: now,
+    };
+    if (targetStatus === 'published' && !eventDoc.publishedAt) patch.publishedAt = now;
+    if (targetStatus === 'in_progress' && !eventDoc.startedAt) patch.startedAt = now;
+    if (targetStatus === 'closed' && !eventDoc.closedAt) patch.closedAt = now;
+
+    if (currentRound !== undefined && currentRound !== null) {
+      const parsedRound = Math.trunc(Number(currentRound));
+      if (!Number.isFinite(parsedRound) || parsedRound < 0) {
+        const err = new Error('currentRound debe ser un entero mayor o igual a 0');
+        err.statusCode = 400;
+        throw err;
+      }
+      patch.currentRound = parsedRound;
+    }
+
+    await eventRef.set(patch, { merge: true });
+    const finSnap = await getFinancialRef(orgId, eventDoc.id).get();
+    const finDoc = finSnap.exists ? normalizeDoc(finSnap.id, finSnap.data()) : null;
+    return mergeTournamentForStaff({ ...eventDoc, ...patch }, finDoc);
+  }
+
+  async function deleteTournament(id, { organizationId } = {}) {
+    assertConnected();
+    const db = getDb();
+    const orgId = String(organizationId || '').trim();
+    if (!id || !orgId) return false;
+
+    const eventRef = getTournamentRef(id);
+    const eventSnap = await eventRef.get();
+    if (!eventSnap.exists) return false;
+
+    const eventDoc = normalizeDoc(eventSnap.id, eventSnap.data());
+    if (String(eventDoc.organizationId || '') !== orgId) return false;
+
+    const finRef = getFinancialRef(orgId, eventDoc.id);
+    const finSnap = await finRef.get();
+    const finDoc = finSnap.exists ? finSnap.data() || {} : null;
+
+    const period = String(eventDoc.playedAt || '').slice(0, 7);
+    const statsDelta = buildStatsDelta(eventDoc, finDoc, -1);
+
+    const batch = db.batch();
+    batch.delete(eventRef);
+    if (finSnap.exists) batch.delete(finRef);
+    batch.set(getOrgStatsRef(orgId, 'all'), statsDelta, { merge: true });
+    batch.set(getPlatformStatsRef('all'), statsDelta, { merge: true });
+    if (period) {
+      batch.set(getOrgStatsRef(orgId, period), statsDelta, { merge: true });
+      batch.set(getPlatformStatsRef(period), statsDelta, { merge: true });
+    }
+    await batch.commit();
+    return true;
+  }
+
+  async function aggregateOrganizationSummary(
+    { currency = 'eur', format, from, to } = {},
+    { organizationId } = {}
+  ) {
+    const items = await listTournaments(
+      { currency, format, from, to, limit: 500 },
+      { organizationId }
+    );
+    return computeSummary(items);
+  }
+
+  return {
+    listTournaments,
+    getTournamentById,
+    getPublicTournamentById,
+    insertTournament,
+    updateTournamentStatus,
+    deleteTournament,
+    aggregateOrganizationSummary,
+    fetchFinancialDocsByIds,
+  };
+}

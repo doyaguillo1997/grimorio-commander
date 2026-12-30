@@ -7,14 +7,12 @@
     "start": "node server.mjs",
     "test": "node --test test/*.test.mjs",
     "build:mac": "sh scripts/build-mac.sh",
-    "build:dmg": "sh scripts/build-dmg.sh",
-    "db:start": "lsof -i :27017 >/dev/null 2>&1 || mongod --config /usr/local/etc/mongod.conf --fork"
+    "build:dmg": "sh scripts/build-dmg.sh"
   },
   "engines": {
     "node": ">=18.0.0"
   },
   "dependencies": {
-    "firebase-admin": "^14.7.0",
-    "mongodb": "^5.9.2"
+    "firebase-admin": "^14.7.0"
   }
 }

@@ -2,7 +2,6 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createMongoStore } from './db/mongo.mjs';
 import {
   ADMIN_ROLES,
   WORKSPACE_ROLES,
@@ -116,25 +115,19 @@ function buildSecurityHeaders(req, { isApi = false } = {}) {
   return headers;
 }
 
-function getAllowedOrigins({ useFirestore }) {
+function getAllowedOrigins() {
   const configured = String(process.env.ALLOWED_ORIGINS || '')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
-  const origins = new Set(configured);
-  if (!useFirestore) {
-    origins.add('http://127.0.0.1:4173');
-    origins.add('http://localhost:4173');
-    origins.add('app://localhost');
-  }
-  return origins;
+  return new Set(configured);
 }
 
 function buildCorsHeaders(req, allowedOrigins) {
   const origin = String(req.headers.origin || '').trim();
   const headers = {
     'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Accept, Authorization, X-Workspace-Uid',
+    'Access-Control-Allow-Headers': 'Content-Type, Accept, Authorization, X-Organization-Id',
   };
   if (!origin) return headers;
 
@@ -363,9 +356,6 @@ function serveStatic(req, reqPath, res, enabledModules = new Set(VALID_SERVICE_M
 }
 
 export async function createAppServer({
-  mongoUri,
-  dbName,
-  backend = process.env.STORE_BACKEND || 'mongo',
   store: customStore = null,
   authRequired: customAuthRequired,
   rateLimitMax = Number(process.env.RATE_LIMIT_MAX) || 120,
@@ -379,32 +369,27 @@ export async function createAppServer({
   const enabledModules = parseServiceModules(
     serviceModules !== undefined ? serviceModules : env?.SERVICE_MODULES
   );
-  const useFirestore = customStore
-    ? customStore.backend === 'firestore' || Boolean(customAuthRequired)
-    : String(backend).toLowerCase() === 'firestore';
 
   let store;
   if (customStore) {
     store = customStore;
-  } else if (useFirestore) {
+  } else {
     const { createFirestoreStore } = await import('./db/firestore.mjs');
     store = createFirestoreStore({
       projectId: env.GOOGLE_CLOUD_PROJECT || env.FIREBASE_PROJECT_ID,
     });
-  } else {
-    store = createMongoStore({ uri: mongoUri, dbName });
   }
 
   const authRequired =
-    typeof customAuthRequired === 'boolean' ? customAuthRequired : useFirestore;
-  const allowedOrigins = getAllowedOrigins({ useFirestore });
+    typeof customAuthRequired === 'boolean' ? customAuthRequired : true;
+  const allowedOrigins = getAllowedOrigins();
   const checkRateLimit = createRateLimiter({ max: rateLimitMax, windowMs: rateLimitWindowMs });
   const ownerEmails = new Set(parseOwnerEmailsFromEnv(env));
   const adminNoIndexHeaders = { 'X-Robots-Tag': 'noindex, nofollow' };
-  const unavailableMsg = useFirestore ? 'Firestore no disponible' : 'MongoDB no disponible';
+  const unavailableMsg = 'Firestore no disponible';
 
-  if (connectOnCreate && typeof store.connectMongo === 'function') {
-    await store.connectMongo();
+  if (connectOnCreate && typeof store.connect === 'function') {
+    await store.connect();
   }
 
   async function auditLog(action, admin, target = '', details = {}) {
@@ -451,7 +436,6 @@ export async function createAppServer({
   const storeModule = enabledModules.has('store')
     ? createStoreModule({
         store,
-        useFirestore,
         requireUser: guards.requireUser,
         ensureAccountNotSuspended: guards.ensureAccountNotSuspended,
         resolveWorkspaceAccess: guards.resolveWorkspaceAccess,
@@ -533,17 +517,15 @@ export async function createAppServer({
             200,
             {
               ok: true,
-              mongo: !useFirestore && connected,
-              firestore: useFirestore && connected,
-              backend: useFirestore ? 'firestore' : 'mongo',
+              firestore: connected,
+              backend: 'firestore',
               authRequired,
-              mode: connected ? (useFirestore ? 'firestore' : 'mongo') : 'static-fallback',
+              mode: connected ? 'firestore' : 'unavailable',
               modules: {
                 store: enabledModules.has('store') ? PORTAL_MANIFEST.store.status : 'disabled',
                 admin: enabledModules.has('admin') ? PORTAL_MANIFEST.admin.status : 'disabled',
                 player: enabledModules.has('player') ? PORTAL_MANIFEST.player.status : 'disabled',
               },
-              ...(!useFirestore ? { dbName: store.getDbName() } : {}),
             },
             { corsHeaders }
           );
@@ -557,7 +539,7 @@ export async function createAppServer({
             200,
             {
               ok: true,
-              backend: useFirestore ? 'firestore' : 'mongo',
+              backend: 'firestore',
               authRequired,
               firebase: authPortalEnabled ? getPublicFirebaseConfig(env) : null,
             },
@@ -605,8 +587,8 @@ export async function createAppServer({
       if (!server.listening) return resolve();
       server.close(() => resolve());
     });
-    if (typeof store.closeMongo === 'function') {
-      await store.closeMongo();
+    if (typeof store.close === 'function') {
+      await store.close();
     }
   }
 
@@ -629,9 +611,8 @@ const isMain =
 if (isMain) {
   const { server, store, close } = await createAppServer();
   server.listen(PORT, HOST, () => {
-    const label = store.backend === 'firestore' ? 'firestore' : 'mongo';
-    const mode = store.isConnected() ? `${label} (${store.getDbName()})` : 'static-fallback';
-    console.log(`MTG Tournament Calculator listening on http://${HOST}:${PORT} [${mode}]`);
+    const mode = store.isConnected() ? `firestore (${store.getDbName()})` : 'unavailable';
+    console.log(`TopCut listening on http://${HOST}:${PORT} [${mode}]`);
   });
 
   const shutdown = async () => {

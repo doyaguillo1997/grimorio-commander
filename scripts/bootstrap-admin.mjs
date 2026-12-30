@@ -84,5 +84,5 @@ try {
   });
   console.log(`OK: administrador guardado en adminUsers/${admin.id} (${admin.email}, rol=${admin.role}).`);
 } finally {
-  await store.closeMongo();
+  await store.close();
 }

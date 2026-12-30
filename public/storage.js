@@ -13,19 +13,23 @@ export const HISTORY_KEY = 'mtg-tournament-history:v1';
 
 let authTokenProvider = null;
 let cloudAuthRequired = true;
-let activeWorkspaceUid = '';
+let activeOrganizationId = '';
 
 export function setAuthTokenProvider(fn) {
   authTokenProvider = typeof fn === 'function' ? fn : null;
 }
 
-export function setActiveWorkspaceUid(uid) {
-  activeWorkspaceUid = String(uid || '').trim();
+export function setActiveOrganizationId(orgId) {
+  activeOrganizationId = String(orgId || '').trim();
 }
 
-export function getActiveWorkspaceUid() {
-  return activeWorkspaceUid;
+export function getActiveOrganizationId() {
+  return activeOrganizationId;
 }
+
+// Legacy aliases kept so external imports continue working seamlessly.
+export const setActiveWorkspaceUid = setActiveOrganizationId;
+export const getActiveWorkspaceUid = getActiveOrganizationId;
 
 export function isCloudAuthRequired() {
   return cloudAuthRequired;
@@ -49,8 +53,8 @@ async function getAuthHeaders() {
       // ignore token error
     }
   }
-  if (activeWorkspaceUid) {
-    headers['X-Workspace-Uid'] = activeWorkspaceUid;
+  if (activeOrganizationId) {
+    headers['X-Organization-Id'] = activeOrganizationId;
   }
   return headers;
 }
@@ -95,28 +99,25 @@ export async function fetchPublicConfig() {
 
 export async function checkBackendHealth() {
   if (API_BASE === null) {
-    return { mongo: false, firestore: false, authRequired: true, mode: 'local' };
+    return { firestore: false, authRequired: true, mode: 'unavailable' };
   }
   try {
     const { ok, data } = await fetchJsonWithTimeout(`${API_BASE}/api/health`, {}, 2500);
-    if (!ok || !data || (!data.mongo && !data.firestore)) {
+    if (!ok || !data || !data.firestore) {
       return {
-        mongo: false,
         firestore: false,
         authRequired: data?.authRequired !== false,
-        mode: 'local',
+        mode: 'unavailable',
       };
     }
-    cloudAuthRequired = data.authRequired === false && Boolean(data.mongo) ? false : true;
+    cloudAuthRequired = data.authRequired !== false;
     return {
-      mongo: Boolean(data.mongo),
-      firestore: Boolean(data.firestore),
-      authRequired: Boolean(data.authRequired),
-      mode: data.firestore ? 'firestore' : 'mongo',
-      dbName: data.dbName || undefined,
+      firestore: true,
+      authRequired: cloudAuthRequired,
+      mode: 'firestore',
     };
   } catch {
-    return { mongo: false, firestore: false, authRequired: true, mode: 'local' };
+    return { firestore: false, authRequired: true, mode: 'unavailable' };
   }
 }
 
@@ -221,68 +222,6 @@ export async function removeAccountMember(memberId) {
   };
 }
 
-function readLocalHistory() {
-  try {
-    const raw = localStorage.getItem(HISTORY_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeLocalHistory(items) {
-  try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(items));
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
-function filterLocalHistory(items, filters = {}) {
-  const fmt = filters.format && filters.format !== 'all' ? String(filters.format).toLowerCase() : '';
-  const evt =
-    filters.eventType && filters.eventType !== 'all' ? String(filters.eventType).toLowerCase() : '';
-  const cur = filters.currency && filters.currency !== 'all' ? String(filters.currency).toLowerCase() : '';
-  const from = filters.from ? String(filters.from).trim() : '';
-  const to = filters.to ? String(filters.to).trim() : '';
-  const q = filters.q ? String(filters.q).trim().toLowerCase() : '';
-
-  return items
-    .filter((item) => {
-      if (!item || typeof item !== 'object') return false;
-      if (fmt && String(item.format || item.config?.format || '').toLowerCase() !== fmt) {
-        return false;
-      }
-      if (evt && String(item.eventType || '').toLowerCase() !== evt) {
-        return false;
-      }
-      if (cur && String(item.currency || item.config?.currency || 'eur').toLowerCase() !== cur) {
-        return false;
-      }
-      const playedAt = String(item.playedAt || '');
-      if (from && playedAt < from) return false;
-      if (to && playedAt > to) return false;
-      if (q) {
-        const hay = [
-          item.name || '',
-          item.notes || '',
-          Array.isArray(item.tags) ? item.tags.join(' ') : '',
-        ]
-          .join(' ')
-          .toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    })
-    .sort((a, b) => {
-      const dateCmp = String(b.playedAt || '').localeCompare(String(a.playedAt || ''));
-      if (dateCmp !== 0) return dateCmp;
-      return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
-    });
-}
-
 function buildQueryParams(filters = {}) {
   const params = new URLSearchParams();
   for (const [k, v] of Object.entries(filters)) {
@@ -298,20 +237,15 @@ export async function listHistory(filters = {}) {
   if (API_BASE !== null) {
     try {
       const qs = buildQueryParams(filters);
-      const { ok, status, data } = await fetchJsonWithTimeout(`${API_BASE}/api/tournaments${qs}`, {}, 4000);
+      const { ok, data } = await fetchJsonWithTimeout(`${API_BASE}/api/tournaments${qs}`, {}, 4000);
       if (ok && data && Array.isArray(data.items)) {
-        return { source: data.source || 'firestore', items: data.items };
-      }
-      if (cloudAuthRequired || status === 401) {
-        return { source: 'none', items: [] };
+        return { source: 'firestore', items: data.items };
       }
     } catch {
-      if (cloudAuthRequired) return { source: 'none', items: [] };
+      // No local persistence fallback; return empty state cleanly.
     }
   }
-  if (cloudAuthRequired) return { source: 'none', items: [] };
-  const items = filterLocalHistory(readLocalHistory(), filters);
-  return { source: 'local', items };
+  return { source: 'none', items: [] };
 }
 
 /**
@@ -321,122 +255,103 @@ export async function fetchInsightsData({ currency = 'eur', format, eventType, f
   if (API_BASE !== null && (!eventType || eventType === 'all')) {
     try {
       const qs = buildQueryParams({ currency, format, from, to });
-      const { ok, status, data } = await fetchJsonWithTimeout(`${API_BASE}/api/insights${qs}`, {}, 4000);
+      const { ok, data } = await fetchJsonWithTimeout(`${API_BASE}/api/insights${qs}`, {}, 4000);
       if (ok && data && data.insights) {
         return {
-          source: data.source || (cloudAuthRequired ? 'firestore' : 'mongo'),
+          source: 'firestore',
           insights: data.insights,
-          mongoAggregation: data.mongoAggregation ?? null,
+          summary: data.summary ?? null,
         };
       }
-      if (cloudAuthRequired || status === 401) {
-        return { source: 'none', insights: calcTemporalInsights([], currency), mongoAggregation: null };
-      }
     } catch {
-      if (cloudAuthRequired) {
-        return { source: 'none', insights: calcTemporalInsights([], currency), mongoAggregation: null };
-      }
+      // Fall through to empty insights
     }
   }
   if (API_BASE !== null && eventType && eventType !== 'all') {
     try {
-      const { ok, status, data } = await fetchJsonWithTimeout(
+      const { ok, data } = await fetchJsonWithTimeout(
         `${API_BASE}/api/tournaments${buildQueryParams({ format, eventType, from, to })}`,
         {},
         4000
       );
       if (ok && data && Array.isArray(data.items)) {
         const insights = calcTemporalInsights(data.items, currency);
-        return { source: data.source || (cloudAuthRequired ? 'firestore' : 'mongo'), insights, mongoAggregation: null };
-      }
-      if (cloudAuthRequired || status === 401) {
-        return { source: 'none', insights: calcTemporalInsights([], currency), mongoAggregation: null };
+        return { source: 'firestore', insights, summary: null };
       }
     } catch {
-      if (cloudAuthRequired) {
-        return { source: 'none', insights: calcTemporalInsights([], currency), mongoAggregation: null };
-      }
+      // Fall through to empty insights
     }
   }
-  if (cloudAuthRequired) {
-    return { source: 'none', insights: calcTemporalInsights([], currency), mongoAggregation: null };
-  }
-  const filtered = filterLocalHistory(readLocalHistory(), { format, eventType, from, to });
-  const insights = calcTemporalInsights(filtered, currency);
-  return { source: 'local', insights, mongoAggregation: null };
+  return { source: 'none', insights: calcTemporalInsights([], currency), summary: null };
 }
 
 export async function saveTournament(payload) {
   const record = buildTournamentRecord(payload);
+  if (payload?.status) record.status = payload.status;
 
-  if (API_BASE !== null) {
-    const { ok, status, data } = await fetchJsonWithTimeout(
-      `${API_BASE}/api/tournaments`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(record),
-      },
-      4500
-    );
-    if (ok && data && data.item) {
-      return { source: cloudAuthRequired ? 'firestore' : 'mongo', item: data.item };
-    }
-    if (cloudAuthRequired) {
-      throw new Error(
-        status === 401
-          ? 'Inicia sesión para guardar torneos en tu cuenta.'
-          : data?.error || 'No se pudo guardar el torneo en el servidor.'
-      );
-    }
-  }
-
-  if (cloudAuthRequired) {
+  if (API_BASE === null) {
     throw new Error('Inicia sesión para guardar torneos en tu cuenta.');
   }
 
-  const item = {
-    ...record,
-    id: `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
-    createdAt: new Date().toISOString(),
-  };
-  const current = readLocalHistory();
-  current.unshift(item);
-  writeLocalHistory(current);
-  return { source: 'local', item };
+  const { ok, status, data } = await fetchJsonWithTimeout(
+    `${API_BASE}/api/tournaments`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(record),
+    },
+    4500
+  );
+  if (ok && data && data.item) {
+    return { source: 'firestore', item: data.item };
+  }
+  throw new Error(
+    status === 401
+      ? 'Inicia sesión para guardar torneos en tu cuenta.'
+      : data?.error || 'No se pudo guardar el torneo en el servidor.'
+  );
+}
+
+export async function updateTournamentStatus(id, status, extra = {}) {
+  const targetId = String(id || '').trim();
+  if (API_BASE === null || !targetId) {
+    return { ok: false, error: 'Inicia sesión para actualizar el estado del torneo.' };
+  }
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(
+      `${API_BASE}/api/tournaments/${encodeURIComponent(targetId)}/status`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status, ...extra }),
+      },
+      4000
+    );
+    if (ok && data?.ok) {
+      return { ok: true, item: data.item || null };
+    }
+    return { ok: false, error: data?.error || 'No se pudo actualizar el estado del torneo.' };
+  } catch {
+    return { ok: false, error: 'Error de conexión al actualizar el estado.' };
+  }
 }
 
 export async function deleteHistoryItem(id) {
   const targetId = String(id || '');
-  if (!cloudAuthRequired) {
-    const current = readLocalHistory();
-    const next = current.filter((item) => String(item.id || item._id || '') !== targetId);
-    if (next.length !== current.length) {
-      writeLocalHistory(next);
-    }
-  }
-
-  if (API_BASE !== null && targetId && !targetId.startsWith('local-')) {
+  if (API_BASE !== null && targetId) {
     try {
       const { ok, data } = await fetchJsonWithTimeout(
         `${API_BASE}/api/tournaments/${encodeURIComponent(targetId)}`,
         { method: 'DELETE' },
         4000
       );
-      if (ok) return { ok: true, source: cloudAuthRequired ? 'firestore' : 'mongo' };
-      if (cloudAuthRequired) {
-        return { ok: false, source: 'none', error: data?.error || 'No se pudo eliminar el torneo.' };
-      }
+      if (ok) return { ok: true, source: 'firestore' };
       return { ok: false, source: 'none', error: data?.error || 'No se pudo eliminar el torneo.' };
     } catch {
-      if (cloudAuthRequired) {
-        return { ok: false, source: 'none', error: 'Error de conexión al eliminar el torneo.' };
-      }
+      return { ok: false, source: 'none', error: 'Error de conexión al eliminar el torneo.' };
     }
   }
-  return cloudAuthRequired
-    ? { ok: false, source: 'none', error: 'Inicia sesión para eliminar torneos.' }
-    : { ok: true, source: 'local' };
+  return { ok: false, source: 'none', error: 'Inicia sesión para eliminar torneos.' };
 }
 
 export function exportHistoryJson(items = []) {
