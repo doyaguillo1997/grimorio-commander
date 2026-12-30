@@ -64,7 +64,7 @@ function isStaticPathAllowed(normalized, enabledModules) {
   if (enabledModules.has('store')) {
     return true;
   }
-  if (SHARED_STATIC_ASSETS.has(normalized)) {
+  if (SHARED_STATIC_ASSETS.has(normalized) || lower.startsWith('/styles/')) {
     return true;
   }
   if (enabledModules.has('admin') && normalized === '/auth.js') {
