@@ -805,7 +805,13 @@ describe('Module Isolation: SERVICE_MODULES, players/{uid} Guard & Scoped Auth C
           for (const [k, v] of state.docs.entries()) {
             if (!k.startsWith(col + '/')) continue;
             if (k.slice(col.length + 1).includes('/')) continue;
-            const ok = filters.every(([f, op, val]) => op === '==' && v[f] === val);
+            const ok = filters.every(([f, op, val]) => {
+              if (op === '==') return v[f] === val;
+              if (op === 'in') return Array.isArray(val) && val.includes(v[f]);
+              if (op === '>=') return String(v[f] ?? '') >= String(val);
+              if (op === '<=') return String(v[f] ?? '') <= String(val);
+              return false;
+            });
             if (ok) docs.push({ id: k.split('/').pop(), ref: makeRef(k), data: () => v });
           }
           return { empty: docs.length === 0, size: docs.length, docs };
@@ -817,6 +823,14 @@ describe('Module Isolation: SERVICE_MODULES, players/{uid} Guard & Scoped Auth C
             doc(id) { return makeRef(col + '/' + (id || 'auto-' + state.seq++)); },
             where(field, op, val) { return makeQuery(col, [[field, op, val]]); },
           };
+        },
+        async runTransaction(fn) {
+          const tx = {
+            get: (ref) => ref.get(),
+            set: (ref, data, opts) => ref.set(data, opts),
+            delete: (ref) => ref.delete(),
+          };
+          return fn(tx);
         },
         batch() {
           const ops = [];
@@ -882,6 +896,70 @@ describe('Module Isolation: SERVICE_MODULES, players/{uid} Guard & Scoped Auth C
       assert.equal(await store.deleteTournament(created.id, { organizationId: 'org_u-shop' }), true);
       assert.equal(state.docs.has('tournaments/' + created.id), false);
       assert.equal(state.docs.has('organizations/org_u-shop/tournamentFinancials/' + created.id), false);
+
+      // Default org never uses email as commercial name and starts unlisted
+      const unnamedOrg = await store.ensureDefaultOrganization('u-nomail', { email: 'secret@store.test', displayName: '' });
+      assert.equal(unnamedOrg.name, 'Mi tienda');
+      assert.equal(unnamedOrg.listed, false);
+      assert.equal(unnamedOrg.slug, null);
+
+      // Slug reservation, collision (409), release, sync to active tournaments, and public search
+      const shopOrg = await store.updateOrganizationProfile('org_u-shop', {
+        name: 'Comarca Games',
+        slug: 'comarca-games',
+        listed: true,
+        zoneCode: 'ES-28',
+      }, { ownerUid: 'u-shop' });
+      assert.equal(shopOrg.slug, 'comarca-games');
+      assert.equal(state.docs.get('organizationSlugs/comarca-games').organizationId, 'org_u-shop');
+
+      await assert.rejects(
+        () => store.updateOrganizationProfile('org_u-nomail', { name: 'Other', slug: 'comarca-games', listed: true }, { ownerUid: 'u-nomail' }),
+        (err) => err.statusCode === 409
+      );
+
+      // Public event created while listed inherits slug & listed status; draft stays hidden
+      const tDraft = await store.insertTournament({
+        name: 'Secret Draft',
+        playedAt: '2026-12-28',
+        format: 'modern',
+        currency: 'eur',
+      }, { organizationId: 'org_u-shop', uid: 'u-shop', status: 'draft' });
+      const tPub = await store.insertTournament({
+        name: 'Public Modern',
+        playedAt: '2026-12-29',
+        format: 'modern',
+        currency: 'eur',
+      }, { organizationId: 'org_u-shop', uid: 'u-shop', status: 'published' });
+
+      const foundOrgs = await store.searchPublicOrganizations({ q: 'comar', zoneCode: 'ES-28' });
+      assert.equal(foundOrgs.length, 1);
+      assert.equal(foundOrgs[0].slug, 'comarca-games');
+      assert.equal('ownerEmail' in foundOrgs[0], false);
+      assert.equal('ownerUid' in foundOrgs[0], false);
+      assert.equal('id' in foundOrgs[0], false);
+
+      const pubList = await store.listPublicTournaments({ organizerSlug: 'comarca-games' });
+      assert.equal(pubList.length, 1);
+      assert.equal(pubList[0].id, tPub.id);
+      assert.equal('organizationId' in pubList[0], false);
+      assert.equal('actualPlayers' in pubList[0], false);
+      assert.equal(pubList[0].organizationSlug, 'comarca-games');
+
+      // Rename slug -> releases old slug and syncs active tournaments
+      await store.updateOrganizationProfile('org_u-shop', { slug: 'comarca-madrid' }, { ownerUid: 'u-shop' });
+      assert.equal(state.docs.has('organizationSlugs/comarca-games'), false);
+      assert.equal(state.docs.get('organizationSlugs/comarca-madrid').organizationId, 'org_u-shop');
+      assert.equal(state.docs.get('tournaments/' + tPub.id).organizationSlug, 'comarca-madrid');
+      assert.equal(state.docs.get('tournaments/' + tDraft.id).organizationSlug, 'comarca-madrid');
+      assert.equal(await store.getPublicOrganizationBySlug('comarca-games'), null);
+      assert.equal((await store.getPublicOrganizationBySlug('comarca-madrid')).name, 'Comarca Games');
+
+      // Unlist org -> hides org and its tournaments from public discovery
+      await store.updateOrganizationProfile('org_u-shop', { listed: false }, { ownerUid: 'u-shop' });
+      assert.equal((await store.listPublicTournaments({ organizerSlug: 'comarca-madrid' })).length, 0);
+      assert.equal((await store.listPublicTournaments({})).length, 0);
+      assert.equal((await store.searchPublicOrganizations({})).length, 0);
     `;
     const child = spawnSync(
       process.execPath,

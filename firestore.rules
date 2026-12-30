@@ -13,6 +13,7 @@
 //   - organizations/{orgId} (store/club/organizer entity, ownerUid, billing)
 //   - organizations/{orgId}/tournamentFinancials/{tournamentId} (private P&L, config, metrics, notes; same id as tournaments/{tournamentId})
 //   - organizations/{orgId}/stats/{period} (precomputed org analytics: all, YYYY-MM)
+//   - organizationSlugs/{slug} (unique public slug -> organizationId reservation)
 //   - memberships/{orgId}_{uid} (active N:M org membership & role)
 //   - invitations/{orgId}_{emailDocId} (pending email invitations)
 //   - tournaments/{tournamentId} (public/operational event only; status draft|published|in_progress|closed; zero private financials)

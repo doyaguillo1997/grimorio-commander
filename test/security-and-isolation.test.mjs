@@ -10,11 +10,17 @@ import {
 import * as storage from '../public/storage.js';
 
 import {
+  DEFAULT_TOURNAMENT_PUBLIC_VISIBILITY,
   FORBIDDEN_PUBLIC_FINANCIAL_KEYS,
+  FORBIDDEN_PUBLIC_ORGANIZATION_KEYS,
   TOURNAMENT_STATUSES,
   canTransitionTournamentStatus,
   mergeTournamentForStaff,
+  normalizeTournamentPublicVisibility,
+  sanitizePublicOrganizerName,
   splitTournamentRecord,
+  toPublicOrganizationView,
+  toPublicTournamentDetailView,
   toPublicTournamentView,
 } from '../lib/tournament-privacy.mjs';
 import { defaultOrgIdForUser } from '../db/firestore/collections.mjs';
@@ -115,6 +121,15 @@ function createMockMultiUserStore() {
         ...(nextStatus === 'closed' && !ev.closedAt ? { closedAt: now } : {}),
         ...(currentRound !== undefined ? { currentRound: Math.trunc(Number(currentRound)) } : {}),
       };
+      events.set(id, updated);
+      const fin = financials.get(`${organizationId}/${id}`) || null;
+      return mergeTournamentForStaff(updated, fin);
+    },
+    async updateTournamentPublicVisibility(id, visibilityPatch, { organizationId } = {}) {
+      const ev = events.get(id);
+      if (!ev || ev.organizationId !== organizationId) return null;
+      const nextVisibility = normalizeTournamentPublicVisibility(visibilityPatch, ev.publicVisibility);
+      const updated = { ...ev, publicVisibility: nextVisibility, updatedAt: new Date().toISOString() };
       events.set(id, updated);
       const fin = financials.get(`${organizationId}/${id}`) || null;
       return mergeTournamentForStaff(updated, fin);
@@ -432,6 +447,139 @@ describe('Security, Auth & Strict Per-User Isolation', () => {
       body: JSON.stringify({ status: 'archived' }),
     });
     assert.equal(bogusRes.status, 400);
+  });
+
+  it('2c) Protects public org/event projections and enforces organizer-controlled attendee/ELO visibility', async () => {
+    const publicOrg = toPublicOrganizationView({
+      id: 'org_alice',
+      organizationId: 'org_alice',
+      ownerUid: 'alice',
+      ownerEmail: 'alice@example.com',
+      ownerName: 'Alice Owner',
+      billing: { planTier: 'pro', stripeCustomerId: 'cus_123' },
+      slug: 'comarca-games',
+      name: 'Comarca Games',
+      type: 'store',
+      city: 'Madrid',
+      country: 'ES',
+      zoneCode: 'ES-28',
+      description: 'Tienda MTG',
+      logoUrl: 'https://example.com/logo.png',
+    });
+    for (const forbidden of FORBIDDEN_PUBLIC_ORGANIZATION_KEYS) {
+      assert.equal(forbidden in publicOrg, false, `Forbidden org key "${forbidden}" leaked`);
+    }
+    assert.equal(publicOrg.slug, 'comarca-games');
+    assert.equal(sanitizePublicOrganizerName('alice@example.com', 'Mi tienda'), 'Mi tienda');
+
+    const aliceH = { Authorization: 'Bearer token-alice', 'Content-Type': 'application/json' };
+    const bobH = { Authorization: 'Bearer token-bob', 'Content-Type': 'application/json' };
+
+    const createdRes = await fetch(`${baseUrl}/api/tournaments`, {
+      method: 'POST',
+      headers: aliceH,
+      body: JSON.stringify({
+        name: 'Visibility Test FNM',
+        playedAt: '2026-12-25',
+        format: 'modern',
+        currency: 'eur',
+        status: 'published',
+        publicVisibility: { showAverageElo: true },
+      }),
+    });
+    assert.equal(createdRes.status, 201);
+    const tid = (await createdRes.json()).item.id;
+    const rawEv = store.events.get(tid);
+    rawEv.registeredCount = 12;
+    rawEv.eloStats = { averageElo: 1580, minElo: 1320, maxElo: 1840, ratedPlayersCount: 10 };
+
+    const sampleRegs = [
+      { playerUid: 'u1', playerEmail: 'secret1@test.com', playerDisplayName: 'Javi', playerElo: 1650, registeredAt: '2026-12-20T10:00:00Z' },
+      { playerUid: 'u2', playerEmail: 'secret2@test.com', playerDisplayName: 'Marta', playerElo: 1510, registeredAt: '2026-12-20T11:00:00Z' },
+    ];
+    const sampleStandings = [
+      { rank: 1, playerUid: 'u1', playerEmail: 'secret1@test.com', playerDisplayName: 'Javi', points: 9, playerElo: 1650 },
+    ];
+
+    // Never leaks organizationId or actualPlayers in public view
+    const basePub = toPublicTournamentView(rawEv);
+    assert.equal('organizationId' in basePub, false);
+    assert.equal('actualPlayers' in basePub, false);
+    assert.equal('createdByUid' in basePub, false);
+    assert.equal(basePub.registeredCount, 12);
+    assert.equal(basePub.eloStats.averageElo, 1580);
+
+    // Default: attendees list hidden, standings hidden, ELO average visible when opted in
+    const detailDefault = toPublicTournamentDetailView(rawEv, {
+      registrations: sampleRegs,
+      standings: sampleStandings,
+    });
+    assert.equal(detailDefault.attendees, null);
+    assert.equal(detailDefault.standings, null);
+
+    // Non-boolean flag rejected with 400; empty payload rejected with 400; Bob gets 404
+    assert.equal(
+      (await fetch(`${baseUrl}/api/tournaments/${tid}/visibility`, {
+        method: 'PATCH',
+        headers: aliceH,
+        body: JSON.stringify({ showAttendeesList: 'yes' }),
+      })).status,
+      400
+    );
+    assert.equal(
+      (await fetch(`${baseUrl}/api/tournaments/${tid}/visibility`, {
+        method: 'PATCH',
+        headers: aliceH,
+        body: JSON.stringify({ unknownFlag: true }),
+      })).status,
+      400
+    );
+    assert.equal(
+      (await fetch(`${baseUrl}/api/tournaments/${tid}/visibility`, {
+        method: 'PATCH',
+        headers: bobH,
+        body: JSON.stringify({ showAttendeesList: true }),
+      })).status,
+      404
+    );
+
+    // Hide count & average ELO, show attendees WITHOUT individual ELO
+    const v1 = await (await fetch(`${baseUrl}/api/tournaments/${tid}/visibility`, {
+      method: 'PATCH',
+      headers: aliceH,
+      body: JSON.stringify({
+        showRegisteredCount: false,
+        showAverageElo: false,
+        showAttendeesList: true,
+        showPlayerElo: false,
+      }),
+    })).json();
+    assert.equal(v1.ok, true);
+    const detailNoElo = toPublicTournamentDetailView(store.events.get(tid), {
+      registrations: sampleRegs,
+      standings: sampleStandings,
+    });
+    assert.equal(detailNoElo.registeredCount, null);
+    assert.equal(detailNoElo.eloStats, null);
+    assert.equal(detailNoElo.attendees.length, 2);
+    assert.deepEqual(Object.keys(detailNoElo.attendees[0]).sort(), ['displayName', 'registeredAt']);
+
+    // Show attendees WITH individual ELO + standings WITH ELO (never uid/email)
+    const v2 = await (await fetch(`${baseUrl}/api/tournaments/${tid}/visibility`, {
+      method: 'PATCH',
+      headers: aliceH,
+      body: JSON.stringify({ showPlayerElo: true, showStandings: true }),
+    })).json();
+    assert.equal(v2.ok, true);
+    const detailWithElo = toPublicTournamentDetailView(store.events.get(tid), {
+      registrations: sampleRegs,
+      standings: sampleStandings,
+    });
+    assert.deepEqual(Object.keys(detailWithElo.attendees[0]).sort(), ['displayName', 'elo', 'registeredAt']);
+    assert.equal(detailWithElo.attendees[0].elo, 1650);
+    assert.equal(detailWithElo.standings[0].elo, 1650);
+    assert.equal('playerEmail' in detailWithElo.standings[0], false);
+    assert.equal('playerUid' in detailWithElo.standings[0], false);
   });
 
   it('5) Enforces per-IP rate limiting with 429', async () => {

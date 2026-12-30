@@ -1,7 +1,13 @@
 import * as calc from '../public/calc.mjs';
 import { SALT_SCORES_SNAPSHOT } from '../public/salt-scores.mjs';
 import { WORKSPACE_ROLES, isValidEmail, normalizeEmail } from '../lib/admin-metrics.mjs';
-import { TOURNAMENT_STATUSES } from '../lib/tournament-privacy.mjs';
+import {
+  DEFAULT_TOURNAMENT_PUBLIC_VISIBILITY,
+  TOURNAMENT_STATUSES,
+  TOURNAMENT_VISIBILITY_KEYS,
+  normalizeTournamentPublicVisibility,
+  sanitizePublicOrganizerName,
+} from '../lib/tournament-privacy.mjs';
 import { defaultOrgIdForUser } from '../db/firestore/collections.mjs';
 import {
   META_STAPLES_SNAPSHOT,
@@ -260,6 +266,7 @@ export function createStoreModule({
       pathname === '/api/meta-staples' ||
       pathname === '/api/profile' ||
       pathname === '/api/account/workspaces' ||
+      pathname === '/api/account/organization' ||
       pathname === '/api/account/members' ||
       pathname.startsWith('/api/account/members/') ||
       pathname === '/api/tournaments' ||
@@ -379,6 +386,105 @@ export function createStoreModule({
       }
       sendJson(req, res, 200, { ok: true, workspaces }, { corsHeaders });
       return true;
+    }
+
+    if (pathname === '/api/account/organization') {
+      if (!store.isConnected()) {
+        sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
+        return true;
+      }
+      const user = await requireUser(req, res, corsHeaders);
+      if (!user) return true;
+      if (req.method === 'GET') {
+        const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'read' });
+        if (!ws) return true;
+        const org =
+          typeof store.getOrganization === 'function'
+            ? await store.getOrganization(ws.organizationId)
+            : null;
+        const organization = {
+          organizationId: ws.organizationId,
+          slug: org?.slug || null,
+          listed: Boolean(org?.listed),
+          name: sanitizePublicOrganizerName(org?.name || (!ws.isShared ? user.displayName : ''), 'Mi tienda'),
+          type: org?.type || 'store',
+          city: org?.city || '',
+          country: org?.country || '',
+          zoneCode: org?.zoneCode || '',
+          description: org?.description || '',
+          logoUrl: org?.logoUrl || '',
+          currency: org?.currency || 'eur',
+          defaultPublicVisibility: normalizeTournamentPublicVisibility(
+            org?.defaultPublicVisibility,
+            DEFAULT_TOURNAMENT_PUBLIC_VISIBILITY
+          ),
+          workspaceRole: ws.role,
+        };
+        sendJson(req, res, 200, { ok: true, organization }, { corsHeaders });
+        return true;
+      }
+      if (req.method === 'PATCH') {
+        const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'manage' });
+        if (!ws) return true;
+        const allowed = await ensureAccountNotSuspended(req, res, ws.ownerUid || user.uid, corsHeaders);
+        if (!allowed) return true;
+        if (typeof store.updateOrganizationProfile !== 'function') {
+          sendJson(req, res, 404, { ok: false, error: 'Perfil de organización no disponible' }, { corsHeaders });
+          return true;
+        }
+        if (!isJsonContentType(req)) {
+          sendJson(req, res, 415, { ok: false, error: 'Content-Type debe ser application/json' }, { corsHeaders });
+          return true;
+        }
+        let body;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, {
+            corsHeaders,
+            extraHeaders: err.statusCode === 413 ? { Connection: 'close' } : {},
+          });
+          return true;
+        }
+        try {
+          const updated = await store.updateOrganizationProfile(ws.organizationId, body, {
+            ownerUid: ws.ownerUid || user.uid,
+            ownerMeta: { email: user.email, displayName: user.displayName },
+            sanitizeHttpsUrl,
+          });
+          sendJson(
+            req,
+            res,
+            200,
+            {
+              ok: true,
+              organization: {
+                organizationId: updated.id || ws.organizationId,
+                slug: updated.slug || null,
+                listed: Boolean(updated.listed),
+                name: sanitizePublicOrganizerName(updated.name, 'Mi tienda'),
+                type: updated.type || 'store',
+                city: updated.city || '',
+                country: updated.country || '',
+                zoneCode: updated.zoneCode || '',
+                description: updated.description || '',
+                logoUrl: updated.logoUrl || '',
+                currency: updated.currency || 'eur',
+                defaultPublicVisibility: normalizeTournamentPublicVisibility(
+                  updated.defaultPublicVisibility,
+                  DEFAULT_TOURNAMENT_PUBLIC_VISIBILITY
+                ),
+                workspaceRole: ws.role,
+              },
+            },
+            { corsHeaders }
+          );
+        } catch (err) {
+          sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, { corsHeaders });
+        }
+        return true;
+      }
+      return false;
     }
 
     if (pathname === '/api/account/members') {
@@ -580,6 +686,33 @@ export function createStoreModule({
         }
         initialStatus = candidate;
       }
+      let validatedVisibility;
+      if (body.publicVisibility !== undefined) {
+        if (
+          !body.publicVisibility ||
+          typeof body.publicVisibility !== 'object' ||
+          Array.isArray(body.publicVisibility)
+        ) {
+          sendJson(req, res, 400, { ok: false, error: 'publicVisibility debe ser un objeto' }, { corsHeaders });
+          return true;
+        }
+        validatedVisibility = {};
+        for (const key of TOURNAMENT_VISIBILITY_KEYS) {
+          if (key in body.publicVisibility) {
+            if (typeof body.publicVisibility[key] !== 'boolean') {
+              sendJson(
+                req,
+                res,
+                400,
+                { ok: false, error: `publicVisibility.${key} debe ser booleano` },
+                { corsHeaders }
+              );
+              return true;
+            }
+            validatedVisibility[key] = body.publicVisibility[key];
+          }
+        }
+      }
       const cleanBody = sanitizeTournamentPayload(body, sanitizeHttpsUrl);
       const record =
         typeof calc.buildTournamentRecord === 'function'
@@ -588,6 +721,9 @@ export function createStoreModule({
       delete record.uid;
       delete record._id;
       delete record.id;
+      if (validatedVisibility) {
+        record.publicVisibility = validatedVisibility;
+      }
       const ownerMeta = !ws.isShared
         ? { email: user.email, displayName: user.displayName }
         : undefined;
@@ -598,6 +734,71 @@ export function createStoreModule({
         ownerMeta,
       });
       sendJson(req, res, 201, { ok: true, item }, { corsHeaders });
+      return true;
+    }
+
+    const visibilityMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/visibility$/);
+    if (req.method === 'PATCH' && visibilityMatch) {
+      if (!store.isConnected()) {
+        sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
+        return true;
+      }
+      const user = await requireUser(req, res, corsHeaders);
+      if (!user) return true;
+      const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'write' });
+      if (!ws) return true;
+      const allowed = await ensureAccountNotSuspended(req, res, ws.ownerUid || user.uid, corsHeaders);
+      if (!allowed) return true;
+      if (typeof store.updateTournamentPublicVisibility !== 'function') {
+        sendJson(req, res, 404, { ok: false, error: 'Visibilidad pública no disponible' }, { corsHeaders });
+        return true;
+      }
+      if (!isJsonContentType(req)) {
+        sendJson(req, res, 415, { ok: false, error: 'Content-Type debe ser application/json' }, { corsHeaders });
+        return true;
+      }
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch (err) {
+        sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, {
+          corsHeaders,
+          extraHeaders: err.statusCode === 413 ? { Connection: 'close' } : {},
+        });
+        return true;
+      }
+      const patch = {};
+      for (const key of TOURNAMENT_VISIBILITY_KEYS) {
+        if (key in body) {
+          if (typeof body[key] !== 'boolean') {
+            sendJson(req, res, 400, { ok: false, error: `El campo ${key} debe ser booleano` }, { corsHeaders });
+            return true;
+          }
+          patch[key] = body[key];
+        }
+      }
+      if (Object.keys(patch).length === 0) {
+        sendJson(
+          req,
+          res,
+          400,
+          { ok: false, error: `Debes enviar al menos una opción de visibilidad: ${TOURNAMENT_VISIBILITY_KEYS.join(', ')}` },
+          { corsHeaders }
+        );
+        return true;
+      }
+      try {
+        const item = await store.updateTournamentPublicVisibility(visibilityMatch[1], patch, {
+          organizationId: ws.organizationId,
+        });
+        if (!item) {
+          sendJson(req, res, 404, { ok: false, error: 'Torneo no encontrado' }, { corsHeaders });
+          return true;
+        }
+        sendJson(req, res, 200, { ok: true, item }, { corsHeaders });
+      } catch (err) {
+        sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, { corsHeaders });
+      }
       return true;
     }
 

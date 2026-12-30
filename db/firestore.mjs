@@ -84,6 +84,7 @@ export function createFirestoreStore({ projectId } = {}) {
     assertConnected,
     ensureDefaultOrganization: orgsRepo.ensureDefaultOrganization,
     getOrganization: orgsRepo.getOrganization,
+    resolveListedOrganizationBySlug: orgsRepo.resolveListedOrganizationBySlug,
   });
 
   const adminRepo = createAdminRepo({
@@ -112,6 +113,9 @@ export function createFirestoreStore({ projectId } = {}) {
     getOrganization: orgsRepo.getOrganization,
     ensureDefaultOrganization: orgsRepo.ensureDefaultOrganization,
     createOrganization: orgsRepo.createOrganization,
+    updateOrganizationProfile: orgsRepo.updateOrganizationProfile,
+    getPublicOrganizationBySlug: orgsRepo.getPublicOrganizationBySlug,
+    searchPublicOrganizations: orgsRepo.searchPublicOrganizations,
     materializeInvitationsForUser: orgsRepo.materializeInvitationsForUser,
     listOrganizationsForUser: orgsRepo.listOrganizationsForUser,
     getOrganizationAccess: orgsRepo.getOrganizationAccess,
@@ -123,8 +127,10 @@ export function createFirestoreStore({ projectId } = {}) {
     listTournaments: tournamentsRepo.listTournaments,
     getTournamentById: tournamentsRepo.getTournamentById,
     getPublicTournamentById: tournamentsRepo.getPublicTournamentById,
+    listPublicTournaments: tournamentsRepo.listPublicTournaments,
     insertTournament: tournamentsRepo.insertTournament,
     updateTournamentStatus: tournamentsRepo.updateTournamentStatus,
+    updateTournamentPublicVisibility: tournamentsRepo.updateTournamentPublicVisibility,
     deleteTournament: tournamentsRepo.deleteTournament,
     aggregateOrganizationSummary: tournamentsRepo.aggregateOrganizationSummary,
     // Admin

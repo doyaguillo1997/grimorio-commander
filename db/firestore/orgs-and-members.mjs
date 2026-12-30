@@ -5,10 +5,21 @@ import {
   normalizeEmail,
 } from '../../lib/admin-metrics.mjs';
 import {
+  DEFAULT_TOURNAMENT_PUBLIC_VISIBILITY,
+  TOURNAMENT_VISIBILITY_KEYS,
+  isEmailLikeName,
+  isValidOrganizationSlug,
+  normalizeTournamentPublicVisibility,
+  sanitizePublicOrganizerName,
+  toPublicOrganizationView,
+} from '../../lib/tournament-privacy.mjs';
+import {
   INVITATIONS_COLLECTION,
   MEMBERSHIPS_COLLECTION,
   ORGANIZATIONS_COLLECTION,
+  ORGANIZATION_SLUGS_COLLECTION,
   ORGANIZATION_TYPES,
+  TOURNAMENTS_COLLECTION,
   defaultOrgIdForUser,
   invitationDocId,
   membershipDocId,
@@ -42,15 +53,24 @@ export function createOrgsAndMembersRepo({ getDb, assertConnected }) {
     const ownerName = ownerMeta?.displayName ? String(ownerMeta.displayName).trim().slice(0, 100) : '';
 
     if (!snap.exists) {
+      const safeName = sanitizePublicOrganizerName(ownerName, 'Mi tienda');
       const orgDoc = {
         schemaVersion: 1,
         type: 'store',
-        name: ownerName || ownerEmail || 'Mi tienda',
+        name: safeName,
+        nameLower: safeName.toLowerCase(),
+        slug: null,
+        listed: false,
         ownerUid,
         ownerEmail,
         ownerName,
+        city: '',
+        country: '',
         zoneCode: '',
+        description: '',
+        logoUrl: '',
         currency: 'eur',
+        defaultPublicVisibility: { ...DEFAULT_TOURNAMENT_PUBLIC_VISIBILITY },
         billing: { planTier: null, status: 'active' },
         createdAt: now,
         updatedAt: now,
@@ -80,7 +100,15 @@ export function createOrgsAndMembersRepo({ getDb, assertConnected }) {
     const existing = snap.data() || {};
     if (ownerEmail && !existing.ownerEmail) patch.ownerEmail = ownerEmail;
     if (ownerName && !existing.ownerName) patch.ownerName = ownerName;
-    if (ownerName && (!existing.name || existing.name === 'Mi tienda')) patch.name = ownerName;
+    if (
+      ownerName &&
+      !isEmailLikeName(ownerName) &&
+      (!existing.name || existing.name === 'Mi tienda' || isEmailLikeName(existing.name))
+    ) {
+      const safeName = sanitizePublicOrganizerName(ownerName, 'Mi tienda');
+      patch.name = safeName;
+      patch.nameLower = safeName.toLowerCase();
+    }
     if (Object.keys(patch).length > 0) {
       patch.updatedAt = now;
       await orgRef.set(patch, { merge: true });
@@ -93,6 +121,10 @@ export function createOrgsAndMembersRepo({ getDb, assertConnected }) {
     name,
     type = 'store',
     zoneCode = '',
+    city = '',
+    country = '',
+    description = '',
+    logoUrl = '',
     currency = 'eur',
     ownerMeta = {},
   } = {}) {
@@ -100,17 +132,26 @@ export function createOrgsAndMembersRepo({ getDb, assertConnected }) {
     const cleanOwner = String(ownerUid || '').trim();
     if (!cleanOwner) throw new Error('ownerUid requerido');
     const orgType = ORGANIZATION_TYPES.includes(String(type)) ? String(type) : 'store';
+    const safeName = sanitizePublicOrganizerName(name || ownerMeta?.displayName, 'Nueva organización');
     const now = new Date().toISOString();
     const orgRef = getDb().collection(ORGANIZATIONS_COLLECTION).doc();
     const orgDoc = {
       schemaVersion: 1,
       type: orgType,
-      name: String(name || ownerMeta?.displayName || 'Nueva organización').trim().slice(0, 120),
+      name: safeName,
+      nameLower: safeName.toLowerCase(),
+      slug: null,
+      listed: false,
       ownerUid: cleanOwner,
       ownerEmail: ownerMeta?.email ? normalizeEmail(ownerMeta.email).slice(0, 160) : '',
       ownerName: ownerMeta?.displayName ? String(ownerMeta.displayName).trim().slice(0, 100) : '',
+      city: String(city || '').trim().slice(0, 80),
+      country: String(country || '').trim().slice(0, 80),
       zoneCode: String(zoneCode || '').trim().slice(0, 24),
+      description: String(description || '').trim().slice(0, 500),
+      logoUrl: String(logoUrl || '').trim().slice(0, 400),
       currency: String(currency || 'eur').toLowerCase() === 'usd' ? 'usd' : 'eur',
+      defaultPublicVisibility: { ...DEFAULT_TOURNAMENT_PUBLIC_VISIBILITY },
       billing: { planTier: null, status: 'active' },
       createdAt: now,
       updatedAt: now,
@@ -132,6 +173,290 @@ export function createOrgsAndMembersRepo({ getDb, assertConnected }) {
       }),
     ]);
     return normalizeDoc(orgRef.id, orgDoc);
+  }
+
+  async function syncOrgSnapshotToTournaments(organizationId, snapshotPatch) {
+    const db = getDb();
+    const tCol = db.collection(TOURNAMENTS_COLLECTION);
+    if (typeof tCol.where !== 'function') return;
+    const snap = await tCol.where('organizationId', '==', organizationId).get();
+    if (!snap || snap.empty) return;
+    const syncStatuses = new Set(['draft', 'published', 'in_progress']);
+    const targets = snap.docs.filter((d) => syncStatuses.has(String(d.data()?.status || 'draft')));
+    if (targets.length === 0) return;
+    const now = new Date().toISOString();
+    for (let i = 0; i < targets.length; i += 400) {
+      const chunk = targets.slice(i, i + 400);
+      if (typeof db.batch === 'function') {
+        const batch = db.batch();
+        for (const doc of chunk) {
+          batch.set(doc.ref, { ...snapshotPatch, updatedAt: now }, { merge: true });
+        }
+        await batch.commit();
+      } else {
+        await Promise.all(
+          chunk.map((doc) => doc.ref.set({ ...snapshotPatch, updatedAt: now }, { merge: true }))
+        );
+      }
+    }
+  }
+
+  async function updateOrganizationProfile(
+    organizationId,
+    patch = {},
+    { ownerUid = '', ownerMeta = {}, sanitizeHttpsUrl = (v) => v } = {}
+  ) {
+    assertConnected();
+    const db = getDb();
+    const orgId = String(organizationId || '').trim();
+    if (!orgId) {
+      const err = new Error('organizationId requerido');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    if (ownerUid && orgId === defaultOrgIdForUser(ownerUid)) {
+      await ensureDefaultOrganization(ownerUid, ownerMeta);
+    }
+
+    const orgRef = getOrgDocRef(orgId);
+    const makeHttpError = (statusCode, message) => {
+      const err = new Error(message);
+      err.statusCode = statusCode;
+      return err;
+    };
+
+    const runUpdate = async (tx) => {
+      const readDoc = async (ref) => (tx ? tx.get(ref) : ref.get());
+      const writeDoc = (ref, data, opts) => (tx ? tx.set(ref, data, opts) : ref.set(data, opts));
+      const deleteDoc = (ref) => (tx ? tx.delete(ref) : ref.delete());
+
+      const orgSnap = await readDoc(orgRef);
+      if (!orgSnap.exists) {
+        throw makeHttpError(404, 'Organización no encontrada');
+      }
+      const existing = orgSnap.data() || {};
+      const prevSlug = existing.slug ? String(existing.slug).trim().toLowerCase() : null;
+      const now = new Date().toISOString();
+      const updatePatch = {};
+
+      if ('name' in patch) {
+        const rawName = String(patch.name ?? '').trim().slice(0, 120);
+        if (!rawName || isEmailLikeName(rawName)) {
+          throw makeHttpError(400, 'El nombre público no puede estar vacío ni contener un correo electrónico');
+        }
+        updatePatch.name = rawName;
+        updatePatch.nameLower = rawName.toLowerCase();
+      }
+
+      if ('type' in patch) {
+        const t = String(patch.type || '').trim().toLowerCase();
+        if (!ORGANIZATION_TYPES.includes(t)) {
+          throw makeHttpError(400, `Tipo de organización inválido. Valores permitidos: ${ORGANIZATION_TYPES.join(', ')}`);
+        }
+        updatePatch.type = t;
+      }
+
+      if ('listed' in patch) {
+        if (typeof patch.listed !== 'boolean') {
+          throw makeHttpError(400, 'El campo listed debe ser booleano');
+        }
+        updatePatch.listed = patch.listed;
+      }
+
+      let nextSlug = prevSlug;
+      if ('slug' in patch) {
+        if (patch.slug === null || String(patch.slug).trim() === '') {
+          nextSlug = null;
+        } else {
+          const candidate = String(patch.slug).trim().toLowerCase();
+          if (!isValidOrganizationSlug(candidate)) {
+            throw makeHttpError(
+              400,
+              'Slug inválido o reservado. Usa 3-64 caracteres en minúscula, números y guiones.'
+            );
+          }
+          nextSlug = candidate;
+        }
+        updatePatch.slug = nextSlug;
+      }
+
+      if ('city' in patch) {
+        updatePatch.city = String(patch.city ?? '').trim().slice(0, 80);
+      }
+      if ('country' in patch) {
+        updatePatch.country = String(patch.country ?? '').trim().slice(0, 80);
+      }
+      if ('zoneCode' in patch) {
+        updatePatch.zoneCode = String(patch.zoneCode ?? '').trim().slice(0, 24);
+      }
+      if ('description' in patch) {
+        updatePatch.description = String(patch.description ?? '').trim().slice(0, 500);
+      }
+      if ('logoUrl' in patch) {
+        const rawLogo = String(patch.logoUrl ?? '').trim();
+        if (!rawLogo) {
+          updatePatch.logoUrl = '';
+        } else {
+          const safeLogo = sanitizeHttpsUrl(rawLogo);
+          if (!safeLogo) {
+            throw makeHttpError(400, 'El logo debe ser una URL HTTPS válida');
+          }
+          updatePatch.logoUrl = safeLogo.slice(0, 400);
+        }
+      }
+      if ('currency' in patch) {
+        const cur = String(patch.currency || '').trim().toLowerCase();
+        if (!['eur', 'usd'].includes(cur)) {
+          throw makeHttpError(400, 'Divisa inválida. Valores permitidos: eur, usd');
+        }
+        updatePatch.currency = cur;
+      }
+      if ('defaultPublicVisibility' in patch) {
+        if (
+          !patch.defaultPublicVisibility ||
+          typeof patch.defaultPublicVisibility !== 'object' ||
+          Array.isArray(patch.defaultPublicVisibility)
+        ) {
+          throw makeHttpError(400, 'defaultPublicVisibility debe ser un objeto');
+        }
+        for (const key of TOURNAMENT_VISIBILITY_KEYS) {
+          if (key in patch.defaultPublicVisibility && typeof patch.defaultPublicVisibility[key] !== 'boolean') {
+            throw makeHttpError(400, `defaultPublicVisibility.${key} debe ser booleano`);
+          }
+        }
+        updatePatch.defaultPublicVisibility = normalizeTournamentPublicVisibility(
+          patch.defaultPublicVisibility,
+          existing.defaultPublicVisibility
+        );
+      }
+
+      const nextName = 'name' in updatePatch ? updatePatch.name : String(existing.name || '').trim();
+      const nextListed = 'listed' in updatePatch ? updatePatch.listed : Boolean(existing.listed);
+
+      if (nextListed) {
+        if (!isValidOrganizationSlug(nextSlug)) {
+          throw makeHttpError(400, 'Para aparecer en el buscador público necesitas definir un slug válido');
+        }
+        if (!nextName || isEmailLikeName(nextName)) {
+          throw makeHttpError(400, 'Para aparecer en el buscador público necesitas un nombre comercial sin @');
+        }
+      }
+
+      if (nextSlug !== prevSlug) {
+        if (nextSlug) {
+          const nextSlugRef = db.collection(ORGANIZATION_SLUGS_COLLECTION).doc(nextSlug);
+          const nextSlugSnap = await readDoc(nextSlugRef);
+          if (nextSlugSnap.exists && String(nextSlugSnap.data()?.organizationId || '') !== orgId) {
+            throw makeHttpError(409, 'Ese slug público ya está en uso');
+          }
+          await writeDoc(
+            nextSlugRef,
+            {
+              schemaVersion: 1,
+              slug: nextSlug,
+              organizationId: orgId,
+              updatedAt: now,
+            },
+            { merge: true }
+          );
+        }
+        if (prevSlug) {
+          const prevSlugRef = db.collection(ORGANIZATION_SLUGS_COLLECTION).doc(prevSlug);
+          const prevSlugSnap = await readDoc(prevSlugRef);
+          if (prevSlugSnap.exists && String(prevSlugSnap.data()?.organizationId || '') === orgId) {
+            await deleteDoc(prevSlugRef);
+          }
+        }
+      }
+
+      updatePatch.updatedAt = now;
+      await writeDoc(orgRef, updatePatch, { merge: true });
+
+      const nextOrg = { ...existing, ...updatePatch };
+      const snapshotChanged =
+        (nextSlug || '') !== (prevSlug || '') ||
+        sanitizePublicOrganizerName(nextOrg.name, '') !== sanitizePublicOrganizerName(existing.name, '') ||
+        Boolean(nextOrg.listed) !== Boolean(existing.listed) ||
+        String(nextOrg.zoneCode || '') !== String(existing.zoneCode || '');
+
+      return {
+        org: normalizeDoc(orgId, nextOrg),
+        snapshotChanged,
+        snapshotPatch: {
+          organizationSlug: nextSlug || '',
+          organizationName: sanitizePublicOrganizerName(nextOrg.name, ''),
+          organizationListed: Boolean(nextOrg.listed),
+          zoneCode: String(nextOrg.zoneCode || ''),
+        },
+      };
+    };
+
+    const result =
+      typeof db.runTransaction === 'function'
+        ? await db.runTransaction((tx) => runUpdate(tx))
+        : await runUpdate(null);
+
+    if (result.snapshotChanged) {
+      await syncOrgSnapshotToTournaments(orgId, result.snapshotPatch);
+    }
+
+    return result.org;
+  }
+
+  async function resolveListedOrganizationBySlug(slug) {
+    assertConnected();
+    const db = getDb();
+    const normSlug = String(slug || '').trim().toLowerCase();
+    if (!isValidOrganizationSlug(normSlug)) return null;
+
+    const slugSnap = await db.collection(ORGANIZATION_SLUGS_COLLECTION).doc(normSlug).get();
+    if (!slugSnap.exists) return null;
+    const orgId = String(slugSnap.data()?.organizationId || '').trim();
+    if (!orgId) return null;
+
+    const orgSnap = await getOrgDocRef(orgId).get();
+    if (!orgSnap.exists) return null;
+    const org = normalizeDoc(orgSnap.id, orgSnap.data());
+    if (org.listed !== true || String(org.slug || '').toLowerCase() !== normSlug) {
+      return null;
+    }
+    return { organizationId: orgId, org };
+  }
+
+  async function getPublicOrganizationBySlug(slug) {
+    const resolved = await resolveListedOrganizationBySlug(slug);
+    if (!resolved) return null;
+    return toPublicOrganizationView(resolved.org);
+  }
+
+  async function searchPublicOrganizations({ q = '', zoneCode = '', type = '', limit = 25 } = {}) {
+    assertConnected();
+    const db = getDb();
+    const safeLimit = Number.isFinite(Number(limit))
+      ? Math.min(50, Math.max(1, Math.trunc(Number(limit))))
+      : 25;
+
+    let query = db.collection(ORGANIZATIONS_COLLECTION).where('listed', '==', true);
+    const zone = String(zoneCode || '').trim();
+    const orgType = String(type || '').trim().toLowerCase();
+    const qLower = String(q || '').trim().toLowerCase();
+
+    if (zone) {
+      query = query.where('zoneCode', '==', zone);
+    }
+    if (orgType && ORGANIZATION_TYPES.includes(orgType)) {
+      query = query.where('type', '==', orgType);
+    }
+    if (qLower) {
+      query = query.where('nameLower', '>=', qLower).where('nameLower', '<=', `${qLower}\uf8ff`);
+    }
+
+    const snap = await query.orderBy('nameLower', 'asc').limit(safeLimit).get();
+    return snap.docs
+      .map((doc) => doc.data() || {})
+      .filter((org) => org.listed === true && isValidOrganizationSlug(String(org.slug || '')))
+      .map((org) => toPublicOrganizationView(org));
   }
 
   async function materializeInvitationsForUser({ uid, email, emailVerified = false, displayName = '' } = {}) {
@@ -471,11 +796,15 @@ export function createOrgsAndMembersRepo({ getDb, assertConnected }) {
     return true;
   }
 
-  return {
+    return {
     getOrgDocRef,
     getOrganization,
     ensureDefaultOrganization,
     createOrganization,
+    updateOrganizationProfile,
+    resolveListedOrganizationBySlug,
+    getPublicOrganizationBySlug,
+    searchPublicOrganizations,
     materializeInvitationsForUser,
     listOrganizationsForUser,
     getOrganizationAccess,

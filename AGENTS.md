@@ -6,10 +6,11 @@
 - Colecciones raíz y subcolecciones (máximo 1 nivel):
   - `users/{uid}`: identidad, preferencias y `adminMeta` (estado/notas).
   - `players/{uid}`: perfil de participante (portal futuro `/play`).
-  - `organizations/{orgId}`: entidad de negocio (`store` | `club` | `organizer`), `ownerUid` y `billing.planTier`.
+  - `organizations/{orgId}`: entidad de negocio (`store` | `club` | `organizer`), `ownerUid`, `billing.planTier`, directorio opt-in (`listed: false` por defecto, nunca usa email como `name`), `slug` público y `defaultPublicVisibility`.
+  - `organizationSlugs/{slug}`: reserva única de slug público → `organizationId` (evita exponer `org_${uid}`, `ownerUid`, `ownerEmail` o `billing` en vistas públicas).
   - `memberships/{orgId}_{uid}`: relación N:M activa usuario ↔ organización y rol (`owner` | `editor` | `viewer`).
   - `invitations/{orgId}_{emailDocId}`: invitaciones pendientes por email (se materializan al acceder con email verificado).
-  - `tournaments/{tournamentId}`: evento operativo/público únicamente (`status`: `draft` | `published` | `in_progress` | `closed`, `currentRound`, `publicPrizes`). **Nunca** contiene margen, costes, stock parado, `config`, `metrics` ni notas internas.
+  - `tournaments/{tournamentId}`: evento operativo/público únicamente (`status`: `draft` | `published` | `in_progress` | `closed`, `currentRound`, `organizationSlug`, `organizationListed`, `publicPrizes`, `publicVisibility`, `eloStats`). **Nunca** contiene margen, costes, stock parado, `config`, `metrics` ni notas internas. `toPublicTournamentView` tampoco expone `organizationId` ni `actualPlayers`.
   - `organizations/{orgId}/tournamentFinancials/{tournamentId}`: contabilidad privada de la tienda (mismo `tournamentId` que el evento).
   - `organizations/{orgId}/stats/{period}` y `platformStats/{period}`: agregados precomputados (`all`, `YYYY-MM`).
   - `adminUsers/{emailDocId}`, `adminAuditLogs/{logId}`, `adminServices/{serviceId}`.

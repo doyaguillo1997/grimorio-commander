@@ -3,6 +3,7 @@ import { emailToDocId } from '../../lib/admin-metrics.mjs';
 export const USERS_COLLECTION = 'users';
 export const PLAYERS_COLLECTION = 'players';
 export const ORGANIZATIONS_COLLECTION = 'organizations';
+export const ORGANIZATION_SLUGS_COLLECTION = 'organizationSlugs';
 export const MEMBERSHIPS_COLLECTION = 'memberships';
 export const INVITATIONS_COLLECTION = 'invitations';
 export const TOURNAMENTS_COLLECTION = 'tournaments';

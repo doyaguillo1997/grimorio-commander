@@ -336,6 +336,62 @@ export async function updateTournamentStatus(id, status, extra = {}) {
   }
 }
 
+export async function fetchOrganizationProfile() {
+  if (API_BASE === null) return null;
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(`${API_BASE}/api/account/organization`, {}, 3500);
+    return ok && data?.organization ? data.organization : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function updateOrganizationProfile(patch = {}) {
+  if (API_BASE === null) return { ok: false, error: 'Servicio no disponible' };
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(
+      `${API_BASE}/api/account/organization`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      },
+      4000
+    );
+    return {
+      ok: Boolean(ok && data?.ok),
+      organization: data?.organization || null,
+      error: data?.error || (ok ? '' : 'No se pudo actualizar la organización.'),
+    };
+  } catch {
+    return { ok: false, error: 'Error de conexión al actualizar la organización.' };
+  }
+}
+
+export async function updateTournamentVisibility(id, visibilityPatch = {}) {
+  const targetId = String(id || '').trim();
+  if (API_BASE === null || !targetId) {
+    return { ok: false, error: 'Inicia sesión para actualizar la visibilidad del torneo.' };
+  }
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(
+      `${API_BASE}/api/tournaments/${encodeURIComponent(targetId)}/visibility`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(visibilityPatch),
+      },
+      4000
+    );
+    if (ok && data?.ok) {
+      return { ok: true, item: data.item || null };
+    }
+    return { ok: false, error: data?.error || 'No se pudo actualizar la visibilidad del torneo.' };
+  } catch {
+    return { ok: false, error: 'Error de conexión al actualizar la visibilidad.' };
+  }
+}
+
 export async function deleteHistoryItem(id) {
   const targetId = String(id || '');
   if (API_BASE !== null && targetId) {

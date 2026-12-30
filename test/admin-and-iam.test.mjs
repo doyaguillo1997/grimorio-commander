@@ -15,7 +15,12 @@ import {
 } from '../lib/admin-metrics.mjs';
 
 import {
+  DEFAULT_TOURNAMENT_PUBLIC_VISIBILITY,
+  isEmailLikeName,
+  isValidOrganizationSlug,
   mergeTournamentForStaff,
+  normalizeTournamentPublicVisibility,
+  sanitizePublicOrganizerName,
   splitTournamentRecord,
 } from '../lib/tournament-privacy.mjs';
 import {
@@ -29,6 +34,7 @@ function createMockAdminIamStore() {
   const financials = new Map();
   const profiles = new Map();
   const organizations = new Map();
+  const orgSlugs = new Map();
   const memberships = new Map();
   const invitations = new Map();
   const adminUsers = new Map();
@@ -57,13 +63,24 @@ function createMockAdminIamStore() {
 
   function ensureOrg(orgId, ownerUid = '', ownerMeta = {}) {
     if (!organizations.has(orgId)) {
+      const safeName = sanitizePublicOrganizerName(ownerMeta.displayName, 'Mi tienda');
       organizations.set(orgId, {
         id: orgId,
         type: 'store',
         ownerUid,
         ownerEmail: ownerMeta.email ? normalizeEmail(ownerMeta.email) : '',
         ownerName: ownerMeta.displayName || '',
-        name: ownerMeta.displayName || ownerMeta.email || orgId,
+        name: safeName,
+        nameLower: safeName.toLowerCase(),
+        slug: null,
+        listed: false,
+        city: '',
+        country: '',
+        zoneCode: '',
+        description: '',
+        logoUrl: '',
+        currency: 'eur',
+        defaultPublicVisibility: { ...DEFAULT_TOURNAMENT_PUBLIC_VISIBILITY },
         billing: { planTier: null, status: 'active' },
       });
     } else if (ownerMeta.email || ownerMeta.displayName) {
@@ -265,6 +282,87 @@ function createMockAdminIamStore() {
         }
       }
       return null;
+    },
+    async getOrganization(organizationId) {
+      return organizations.get(organizationId) || null;
+    },
+    async updateOrganizationProfile(organizationId, patch = {}, { ownerUid = '', ownerMeta = {} } = {}) {
+      if (ownerUid && organizationId === defaultOrgIdForUser(ownerUid)) {
+        ensureOrg(organizationId, ownerUid, ownerMeta);
+      }
+      const existing = organizations.get(organizationId);
+      if (!existing) {
+        const err = new Error('Organización no encontrada');
+        err.statusCode = 404;
+        throw err;
+      }
+      const prevSlug = existing.slug || null;
+      const next = { ...existing };
+      if ('name' in patch) {
+        const clean = String(patch.name || '').trim();
+        if (!clean || isEmailLikeName(clean)) {
+          const err = new Error('Nombre comercial inválido');
+          err.statusCode = 400;
+          throw err;
+        }
+        next.name = clean;
+        next.nameLower = clean.toLowerCase();
+      }
+      if ('listed' in patch) {
+        if (typeof patch.listed !== 'boolean') {
+          const err = new Error('listed debe ser booleano');
+          err.statusCode = 400;
+          throw err;
+        }
+        next.listed = patch.listed;
+      }
+      if ('slug' in patch) {
+        if (patch.slug === null || String(patch.slug).trim() === '') {
+          next.slug = null;
+        } else {
+          const cand = String(patch.slug).trim().toLowerCase();
+          if (!isValidOrganizationSlug(cand)) {
+            const err = new Error('Slug inválido o reservado');
+            err.statusCode = 400;
+            throw err;
+          }
+          next.slug = cand;
+        }
+      }
+      if ('zoneCode' in patch) next.zoneCode = String(patch.zoneCode || '').trim();
+      if ('defaultPublicVisibility' in patch) {
+        next.defaultPublicVisibility = normalizeTournamentPublicVisibility(
+          patch.defaultPublicVisibility,
+          existing.defaultPublicVisibility
+        );
+      }
+      if (next.listed) {
+        if (!isValidOrganizationSlug(next.slug)) {
+          const err = new Error('Slug requerido para listar');
+          err.statusCode = 400;
+          throw err;
+        }
+        if (!next.name || isEmailLikeName(next.name)) {
+          const err = new Error('Nombre comercial requerido');
+          err.statusCode = 400;
+          throw err;
+        }
+      }
+      if (next.slug !== prevSlug) {
+        if (next.slug && orgSlugs.has(next.slug) && orgSlugs.get(next.slug) !== organizationId) {
+          const err = new Error('Ese slug público ya está en uso');
+          err.statusCode = 409;
+          throw err;
+        }
+        if (prevSlug && orgSlugs.get(prevSlug) === organizationId) {
+          orgSlugs.delete(prevSlug);
+        }
+        if (next.slug) {
+          orgSlugs.set(next.slug, organizationId);
+        }
+      }
+      organizations.set(organizationId, next);
+      return next;
     },
     async listOrganizationMembers(organizationId) {
       return listMembersForOrg(organizationId);
@@ -939,7 +1037,7 @@ describe('Admin Portal & Account IAM Integration Tests', () => {
       403
     );
 
-    // Bob (editor) can read and create tournaments in Alice's organization, cannot manage members
+    // Bob (editor) can read and create tournaments in Alice's organization, cannot manage members or org profile
     const bobT = await fetch(`${baseUrl}/api/tournaments`, {
       method: 'POST',
       headers: bobH,
@@ -959,6 +1057,49 @@ describe('Admin Portal & Account IAM Integration Tests', () => {
     assert.equal(
       (await fetch(`${baseUrl}/api/account/members`, { method: 'POST', headers: bobH, body: JSON.stringify({ email: 'z@shop.test', role: 'viewer' }) })).status,
       403
+    );
+
+    // Organization public profile & slug RBAC / validation / collision
+    assert.equal(
+      (await fetch(`${baseUrl}/api/account/organization`, { method: 'PATCH', headers: bobH, body: JSON.stringify({ slug: 'bob-hijack' }) })).status,
+      403
+    );
+    assert.equal(
+      (await fetch(`${baseUrl}/api/account/organization`, { method: 'PATCH', headers: carolH, body: JSON.stringify({ slug: 'carol-hijack' }) })).status,
+      403
+    );
+    assert.equal(
+      (await fetch(`${baseUrl}/api/account/organization`, { method: 'PATCH', headers: aliceH, body: JSON.stringify({ slug: 'admin' }) })).status,
+      400
+    );
+    assert.equal(
+      (await fetch(`${baseUrl}/api/account/organization`, { method: 'PATCH', headers: aliceH, body: JSON.stringify({ name: 'alice@shop.test' }) })).status,
+      400
+    );
+    assert.equal(
+      (await fetch(`${baseUrl}/api/account/organization`, { method: 'PATCH', headers: aliceH, body: JSON.stringify({ listed: true }) })).status,
+      400
+    );
+    const aliceOrgRes = await fetch(`${baseUrl}/api/account/organization`, {
+      method: 'PATCH',
+      headers: aliceH,
+      body: JSON.stringify({ name: 'Alice Games', slug: 'alice-games', listed: true, zoneCode: 'ES-28' }),
+    });
+    assert.equal(aliceOrgRes.status, 200);
+    // Bob cannot steal Alice's slug
+    const ownBobH = { Authorization: 'Bearer tok-bob', 'Content-Type': 'application/json' };
+    assert.equal(
+      (await fetch(`${baseUrl}/api/account/organization`, { method: 'PATCH', headers: ownBobH, body: JSON.stringify({ name: 'Bob Games', slug: 'alice-games', listed: true }) })).status,
+      409
+    );
+    // Alice renames slug -> releases 'alice-games' so Bob can claim it
+    assert.equal(
+      (await fetch(`${baseUrl}/api/account/organization`, { method: 'PATCH', headers: aliceH, body: JSON.stringify({ slug: 'alice-store-es' }) })).status,
+      200
+    );
+    assert.equal(
+      (await fetch(`${baseUrl}/api/account/organization`, { method: 'PATCH', headers: ownBobH, body: JSON.stringify({ name: 'Bob Games', slug: 'alice-games', listed: true }) })).status,
+      200
     );
 
     // Admin sees Alice's aggregated usage including Bob's added tournament and IAM collaborators

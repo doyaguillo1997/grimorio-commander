@@ -1,10 +1,13 @@
 import { FieldValue } from 'firebase-admin/firestore';
 import {
   TOURNAMENT_STATUSES,
+  TOURNAMENT_VISIBILITY_KEYS,
   canTransitionTournamentStatus,
   mergeTournamentForStaff,
+  normalizeTournamentPublicVisibility,
   normalizeTournamentStatus,
   splitTournamentRecord,
+  toPublicTournamentDetailView,
   toPublicTournamentView,
 } from '../../lib/tournament-privacy.mjs';
 import {
@@ -123,6 +126,7 @@ export function createTournamentsRepo({
   assertConnected,
   ensureDefaultOrganization,
   getOrganization,
+  resolveListedOrganizationBySlug,
 }) {
   function getTournamentRef(id) {
     return getDb().collection(TOURNAMENTS_COLLECTION).doc(String(id));
@@ -236,7 +240,7 @@ export function createTournamentsRepo({
     return mergeTournamentForStaff(eventDoc, finDoc);
   }
 
-  async function getPublicTournamentById(id) {
+  async function getPublicTournamentById(id, { registrations, standings } = {}) {
     assertConnected();
     if (!id) return null;
     const snap = await getTournamentRef(id).get();
@@ -244,7 +248,58 @@ export function createTournamentsRepo({
     const eventDoc = normalizeDoc(snap.id, snap.data());
     const status = normalizeTournamentStatus(eventDoc.status, 'draft');
     if (status === 'draft') return null;
+    if (registrations !== undefined || standings !== undefined) {
+      return toPublicTournamentDetailView(eventDoc, { registrations, standings });
+    }
     return toPublicTournamentView(eventDoc);
+  }
+
+  async function listPublicTournaments({
+    organizerSlug = '',
+    zoneCode = '',
+    game = '',
+    format = '',
+    includeInProgress = true,
+    includeClosed = false,
+    limit = 50,
+  } = {}) {
+    assertConnected();
+    const db = getDb();
+    const safeLimit = Number.isFinite(Number(limit))
+      ? Math.min(50, Math.max(1, Math.trunc(Number(limit))))
+      : 50;
+
+    const statuses = ['published'];
+    if (includeInProgress) statuses.push('in_progress');
+    if (includeClosed) statuses.push('closed');
+
+    let query = db.collection(TOURNAMENTS_COLLECTION);
+    const slug = String(organizerSlug || '').trim().toLowerCase();
+    if (slug) {
+      if (typeof resolveListedOrganizationBySlug !== 'function') return [];
+      const resolved = await resolveListedOrganizationBySlug(slug);
+      if (!resolved) return [];
+      query = query
+        .where('organizationId', '==', resolved.organizationId)
+        .where('status', 'in', statuses);
+    } else {
+      query = query
+        .where('organizationListed', '==', true)
+        .where('status', 'in', statuses);
+      const zone = String(zoneCode || '').trim();
+      if (zone) query = query.where('zoneCode', '==', zone);
+    }
+
+    const gameVal = String(game || '').trim().toLowerCase();
+    const formatVal = String(format || '').trim().toLowerCase();
+    if (gameVal) query = query.where('game', '==', gameVal);
+    if (formatVal) query = query.where('format', '==', formatVal);
+
+    const snap = await query.orderBy('playedAt', 'desc').limit(safeLimit).get();
+    return snap.docs
+      .map((doc) => normalizeDoc(doc.id, doc.data()))
+      .filter((ev) => normalizeTournamentStatus(ev.status, 'draft') !== 'draft')
+      .map((ev) => toPublicTournamentView(ev));
   }
 
   async function insertTournament(
@@ -271,10 +326,13 @@ export function createTournamentsRepo({
     const { eventDoc, financialDoc } = splitTournamentRecord(doc, {
       tournamentId: eventRef.id,
       organizationId: orgId,
+      organizationSlug: org?.slug || '',
       organizationName: org?.name || '',
+      organizationListed: Boolean(org?.listed),
       zoneCode: org?.zoneCode || '',
       createdByUid: creatorUid,
       status,
+      defaultPublicVisibility: org?.defaultPublicVisibility,
       now,
     });
 
@@ -348,6 +406,62 @@ export function createTournamentsRepo({
     return mergeTournamentForStaff({ ...eventDoc, ...patch }, finDoc);
   }
 
+  async function updateTournamentPublicVisibility(
+    id,
+    visibilityPatch = {},
+    { organizationId } = {}
+  ) {
+    assertConnected();
+    const orgId = String(organizationId || '').trim();
+    if (!id || !orgId) return null;
+
+    if (!visibilityPatch || typeof visibilityPatch !== 'object' || Array.isArray(visibilityPatch)) {
+      const err = new Error('publicVisibility debe ser un objeto');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const validPatch = {};
+    for (const key of TOURNAMENT_VISIBILITY_KEYS) {
+      if (key in visibilityPatch) {
+        if (typeof visibilityPatch[key] !== 'boolean') {
+          const err = new Error(`El campo ${key} debe ser booleano`);
+          err.statusCode = 400;
+          throw err;
+        }
+        validPatch[key] = visibilityPatch[key];
+      }
+    }
+    if (Object.keys(validPatch).length === 0) {
+      const err = new Error(
+        `Debes enviar al menos una opción de visibilidad: ${TOURNAMENT_VISIBILITY_KEYS.join(', ')}`
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const eventRef = getTournamentRef(id);
+    const eventSnap = await eventRef.get();
+    if (!eventSnap.exists) return null;
+
+    const eventDoc = normalizeDoc(eventSnap.id, eventSnap.data());
+    if (String(eventDoc.organizationId || '') !== orgId) return null;
+
+    const nextVisibility = normalizeTournamentPublicVisibility(
+      validPatch,
+      eventDoc.publicVisibility
+    );
+    const now = new Date().toISOString();
+    await eventRef.set({ publicVisibility: nextVisibility, updatedAt: now }, { merge: true });
+
+    const finSnap = await getFinancialRef(orgId, eventDoc.id).get();
+    const finDoc = finSnap.exists ? normalizeDoc(finSnap.id, finSnap.data()) : null;
+    return mergeTournamentForStaff(
+      { ...eventDoc, publicVisibility: nextVisibility, updatedAt: now },
+      finDoc
+    );
+  }
+
   async function deleteTournament(id, { organizationId } = {}) {
     assertConnected();
     const db = getDb();
@@ -396,8 +510,10 @@ export function createTournamentsRepo({
     listTournaments,
     getTournamentById,
     getPublicTournamentById,
+    listPublicTournaments,
     insertTournament,
     updateTournamentStatus,
+    updateTournamentPublicVisibility,
     deleteTournament,
     aggregateOrganizationSummary,
     fetchFinancialDocsByIds,
