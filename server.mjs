@@ -6,6 +6,7 @@ import {
   ADMIN_ROLES,
   WORKSPACE_ROLES,
   parseOwnerEmailsFromEnv,
+  parsePlayerAllowedEmailsFromEnv,
 } from './lib/admin-metrics.mjs';
 import {
   PORTAL_MANIFEST,
@@ -66,7 +67,7 @@ function isStaticPathAllowed(normalized, enabledModules) {
   if (SHARED_STATIC_ASSETS.has(normalized) || lower.startsWith('/styles/')) {
     return true;
   }
-  if (enabledModules.has('admin') && normalized === '/auth.js') {
+  if ((enabledModules.has('admin') || enabledModules.has('player')) && normalized === '/auth.js') {
     return true;
   }
   return false;
@@ -385,6 +386,7 @@ export async function createAppServer({
   const allowedOrigins = getAllowedOrigins();
   const checkRateLimit = createRateLimiter({ max: rateLimitMax, windowMs: rateLimitWindowMs });
   const ownerEmails = new Set(parseOwnerEmailsFromEnv(env));
+  const playerAllowedEmails = new Set(parsePlayerAllowedEmailsFromEnv(env));
   const adminNoIndexHeaders = { 'X-Robots-Tag': 'noindex, nofollow' };
   const unavailableMsg = 'Firestore no disponible';
 
@@ -407,6 +409,7 @@ export async function createAppServer({
     store,
     authRequired,
     ownerEmails,
+    playerAllowedEmails,
     workspaceRoles: WORKSPACE_ROLES,
     adminRoles: ADMIN_ROLES,
     sendJson,
@@ -449,13 +452,17 @@ export async function createAppServer({
 
   const playerModule = enabledModules.has('player')
     ? createPlayerModule({
+        store,
         sendJson,
-        authEnabled: false,
+        requirePlayer: guards.requirePlayer,
+        authEnabled: true,
+        unavailableMsg,
       })
     : null;
 
   const modules = [adminModule, playerModule, storeModule].filter(Boolean);
-  const authPortalEnabled = enabledModules.has('store') || enabledModules.has('admin');
+  const authPortalEnabled =
+    enabledModules.has('store') || enabledModules.has('admin') || enabledModules.has('player');
 
   const server = http.createServer(async (req, res) => {
     const corsHeaders = buildCorsHeaders(req, allowedOrigins);

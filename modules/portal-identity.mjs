@@ -34,9 +34,9 @@ export const PORTAL_MANIFEST = Object.freeze({
     id: 'player',
     uiPath: '/play',
     apiPrefixes: Object.freeze(['/api/player/']),
-    status: 'coming-soon',
-    authMode: 'disabled',
-    registrationAllowed: true,
+    status: 'preview',
+    authMode: 'google-allowlist-only',
+    registrationAllowed: false,
   }),
 });
 
@@ -166,15 +166,17 @@ export function createPortalAuthGuards({
   store,
   authRequired,
   ownerEmails,
+  playerAllowedEmails = new Set(),
   workspaceRoles,
   adminRoles,
   sendJson,
   extractBearerToken,
   auditLog,
   adminNoIndexHeaders,
+  playerNoIndexHeaders = { 'X-Robots-Tag': 'noindex, nofollow' },
 }) {
   async function requireUser(req, res, corsHeaders, { extraHeaders = {} } = {}) {
-    if (!authRequired) return { uid: 'local', email: '', emailVerified: false, displayName: 'Local' };
+    if (!authRequired) return { uid: 'local', email: '', emailVerified: false, displayName: 'Local', photoURL: '' };
     const token = extractBearerToken(req);
     if (!token) {
       sendJson(req, res, 401, { ok: false, error: 'Inicia sesión para continuar' }, { corsHeaders, extraHeaders });
@@ -191,6 +193,7 @@ export function createPortalAuthGuards({
         email: normalizeEmail(decoded.email || ''),
         emailVerified: decoded.email_verified === true,
         displayName: decoded.name || '',
+        photoURL: typeof decoded.picture === 'string' ? decoded.picture : '',
         signInProvider: String(decoded.firebase?.sign_in_provider || ''),
       };
     } catch {
@@ -402,11 +405,116 @@ export function createPortalAuthGuards({
     return admin;
   }
 
+  async function resolvePlayerPreviewIdentity(user) {
+    if (!user || !user.email || !user.emailVerified || user.signInProvider !== 'google.com') {
+      return null;
+    }
+    let allowed = playerAllowedEmails.has(user.email) || ownerEmails.has(user.email);
+    if (!allowed && typeof store.getAdminUserByEmail === 'function') {
+      const record = await store.getAdminUserByEmail(user.email);
+      if (record && record.active !== false && String(record.role) === 'owner') {
+        allowed = true;
+      }
+    }
+    if (!allowed) return null;
+    const ctx = resolvePortalRole({ portal: 'player', user });
+    if (!ctx) return null;
+    return {
+      uid: user.uid,
+      email: user.email,
+      displayName: user.displayName || user.email,
+      photoURL: user.photoURL || '',
+      ...ctx,
+    };
+  }
+
+  async function requirePlayer(req, res, corsHeaders) {
+    const user = await requireUser(req, res, corsHeaders, { extraHeaders: playerNoIndexHeaders });
+    if (!user) return null;
+    if (user.signInProvider !== 'google.com') {
+      await auditLog('player.login_denied', { email: user.email || user.uid, role: 'non-google' }, '/play', {
+        reason: 'non_google_provider',
+        provider: user.signInProvider || 'missing',
+      });
+      sendJson(
+        req,
+        res,
+        403,
+        {
+          ok: false,
+          module: 'player',
+          code: 'non_google_provider',
+          error: 'El portal de jugadores requiere iniciar sesión con una cuenta de Google.',
+        },
+        { corsHeaders, extraHeaders: playerNoIndexHeaders }
+      );
+      return null;
+    }
+    if (!user.email || !user.emailVerified) {
+      await auditLog('player.login_denied', { email: user.email || user.uid, role: 'unverified' }, '/play', {
+        reason: 'email_not_verified',
+      });
+      sendJson(
+        req,
+        res,
+        403,
+        {
+          ok: false,
+          module: 'player',
+          code: 'email_not_verified',
+          error: 'Se requiere una cuenta de Google con correo verificado para acceder a /play.',
+        },
+        { corsHeaders, extraHeaders: playerNoIndexHeaders }
+      );
+      return null;
+    }
+    const player = await resolvePlayerPreviewIdentity(user);
+    if (!player) {
+      let cleanup = null;
+      let deletedOrphanAuthUser = false;
+      if (typeof store.deleteOrphanAuthUserIfNoAppData === 'function') {
+        cleanup = await store.deleteOrphanAuthUserIfNoAppData(user.uid, { email: user.email }).catch((err) => ({
+          deleted: false,
+          reason: err?.code || err?.message || 'delete_failed',
+        }));
+        deletedOrphanAuthUser = Boolean(cleanup?.deleted);
+      }
+      const skipAuditReasons = new Set([
+        'has_app_data',
+        'has_shared_workspace_access',
+        'existing_auth_account',
+      ]);
+      await auditLog('player.login_denied', { email: user.email, role: 'none' }, '/play', {
+        reason: 'not_in_allowlist',
+        ...(deletedOrphanAuthUser ? { deletedOrphanAuthUser: true } : {}),
+        ...(cleanup && !cleanup.deleted && cleanup.reason && !skipAuditReasons.has(cleanup.reason)
+          ? { orphanCleanupReason: String(cleanup.reason).slice(0, 120) }
+          : {}),
+      });
+      sendJson(
+        req,
+        res,
+        403,
+        {
+          ok: false,
+          module: 'player',
+          code: 'not_in_allowlist',
+          error: 'No tienes permisos para acceder al portal de jugadores. Acceso en vista previa privada.',
+        },
+        { corsHeaders, extraHeaders: playerNoIndexHeaders }
+      );
+      return null;
+    }
+    return player;
+  }
+
   return {
     requireUser,
     ensureAccountNotSuspended,
     resolveWorkspaceAccess,
     resolveAdminIdentity,
     requireAdmin,
+    resolvePlayerPreviewIdentity,
+    requirePlayer,
   };
 }

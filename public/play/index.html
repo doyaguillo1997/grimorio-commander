@@ -2,61 +2,340 @@
 <html lang="es">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="robots" content="noindex, nofollow" />
-    <title>TopCut Play · Próximamente</title>
+    <meta name="theme-color" content="#100c12" />
+    <title>TopCut Play · Portal de Jugador</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="stylesheet" href="/styles.css" />
     <link rel="stylesheet" href="/play/play.css" />
   </head>
-  <body>
-    <main class="play-gate">
-      <section class="play-card surface-card" aria-labelledby="play-title">
+  <body class="play-body">
+    <!-- Auth Gate: Google-only allowlist (preview restricted) -->
+    <main id="play-gate" class="play-gate">
+      <section class="play-gate-card surface-card" aria-labelledby="play-gate-title">
         <div class="play-brand">
           <div class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 64 64" fill="none" width="26" height="26">
+            <svg viewBox="0 0 64 64" fill="none" width="24" height="24">
               <path class="spark-outer" d="M32 4L40 25L58 32L40 39L32 60L24 39L6 32L24 25L32 4Z" fill="currentColor" />
               <polygon class="spark-core" points="32,19 38,32 32,45 26,32" />
             </svg>
           </div>
           <div>
-            <h1 id="play-title">TopCut Play</h1>
-            <p class="field-hint">Portal de participantes</p>
+            <h1 id="play-gate-title">TopCut Play</h1>
+            <p class="field-hint">Portal de jugador</p>
           </div>
         </div>
 
-        <span id="play-status-badge" class="play-badge">Próximamente</span>
+        <span class="play-pill play-pill-warn">Vista previa privada</span>
 
-        <div class="play-copy">
-          <h2>Next coming</h2>
-          <p id="play-status-copy">
-            Estamos preparando el espacio para que puedas descubrir torneos, consultar plazas e inscribirte directamente.
-          </p>
-        </div>
+        <p class="play-gate-notice">
+          Acceso restringido a cuentas de Google autorizadas mientras preparamos el portal móvil de jugadores.
+        </p>
 
-        <div class="play-roadmap" aria-label="Funciones previstas">
-          <div class="play-roadmap-item">
-            <strong>Descubrir torneos</strong>
-            <span class="field-hint">Eventos por formato y disponibilidad</span>
-          </div>
-          <div class="play-roadmap-item">
-            <strong>Inscripción rápida</strong>
-            <span class="field-hint">Reserva y gestión de tus plazas</span>
-          </div>
-          <div class="play-roadmap-item">
-            <strong>Historial personal</strong>
-            <span class="field-hint">Seguimiento independiente de tu cuenta</span>
-          </div>
-        </div>
+        <p id="play-gate-error" class="auth-error hidden" role="alert"></p>
 
-        <div class="play-foot">
-          <button type="button" id="btn-play-theme" class="mac-btn mac-btn-secondary mac-btn-sm">
+        <button type="button" id="btn-play-google" class="mac-btn mac-btn-primary play-google-btn">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" class="play-google-icon">
+            <path fill="currentColor" d="M21.35 11.1h-9.18v2.98h5.27c-.23 1.24-.92 2.29-1.96 2.99v2.48h3.17c1.86-1.71 2.93-4.23 2.93-7.21 0-.42-.04-.83-.11-1.24z" />
+            <path fill="currentColor" opacity="0.82" d="M12.17 21.5c2.65 0 4.88-.88 6.51-2.38l-3.17-2.48c-.88.59-2 0.94-3.34 0.94-2.57 0-4.75-1.74-5.53-4.07H3.36v2.56A9.83 9.83 0 0 0 12.17 21.5z" />
+            <path fill="currentColor" opacity="0.65" d="M6.64 13.51a5.88 5.88 0 0 1 0-3.77V7.18H3.36a9.83 9.83 0 0 0 0 8.89l3.28-2.56z" />
+            <path fill="currentColor" opacity="0.9" d="M12.17 5.67c1.44 0 2.74.5 3.76 1.47l2.82-2.82C17.04 2.72 14.82 1.75 12.17 1.75a9.83 9.83 0 0 0-8.81 5.43l3.28 2.56c.78-2.33 2.96-4.07 5.53-4.07z" />
+          </svg>
+          <span>Identificarse con Google</span>
+        </button>
+
+        <div class="play-gate-foot">
+          <button type="button" id="btn-play-gate-theme" class="mac-btn mac-btn-secondary mac-btn-sm">
             Cambiar tema
           </button>
-          <span class="field-hint">Acceso de usuario en preparación</span>
+          <span class="field-hint">Solo acceso autorizado</span>
         </div>
       </section>
     </main>
+
+    <!-- Authenticated Mobile-First Player Shell -->
+    <div id="play-shell" class="play-shell hidden" role="application" aria-label="TopCut Play">
+      <header class="play-topbar">
+        <div class="play-topbar-brand">
+          <div class="brand-mark play-topbar-mark" aria-hidden="true">
+            <svg viewBox="0 0 64 64" fill="none" width="18" height="18">
+              <path class="spark-outer" d="M32 4L40 25L58 32L40 39L32 60L24 39L6 32L24 25L32 4Z" fill="currentColor" />
+              <polygon class="spark-core" points="32,19 38,32 32,45 26,32" />
+            </svg>
+          </div>
+          <div class="play-topbar-meta">
+            <span class="play-topbar-title">TopCut Play</span>
+            <span id="play-user-name" class="play-topbar-user">Jugador</span>
+          </div>
+        </div>
+        <div class="play-topbar-actions">
+          <span class="play-pill play-pill-warn play-pill-compact">Vista previa</span>
+          <button type="button" id="btn-play-theme" class="play-icon-btn" aria-label="Cambiar tema" title="Cambiar tema">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+            </svg>
+          </button>
+          <button type="button" id="btn-play-logout" class="play-icon-btn" aria-label="Cerrar sesión" title="Cerrar sesión">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+              <polyline points="16 17 21 12 16 7" />
+              <line x1="21" y1="12" x2="9" y2="12" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="play-main">
+        <!-- View 1: Home / Inicio -->
+        <section id="play-view-home" class="play-panel" data-play-panel="home" aria-labelledby="play-home-heading">
+          <div class="play-preview-banner" role="note">
+            <span>Datos de ejemplo en vista previa. El buscador y el escáner QR todavía no realizan acciones reales.</span>
+          </div>
+
+          <div class="play-section-head">
+            <h2 id="play-home-heading">Tu actividad</h2>
+            <span class="field-hint">Resumen personal</span>
+          </div>
+          <div id="play-home-stats" class="play-stat-grid"></div>
+
+          <div class="play-section-head">
+            <h3>Próximo torneo</h3>
+            <button type="button" class="play-link-btn" data-play-jump="tournaments:upcoming">Ver todos</button>
+          </div>
+          <div id="play-home-next"></div>
+
+          <div class="play-quick-actions">
+            <button type="button" id="btn-play-quick-qr" class="mac-btn mac-btn-primary play-quick-btn">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="7" rx="1" />
+                <rect x="14" y="3" width="7" height="7" rx="1" />
+                <rect x="3" y="14" width="7" height="7" rx="1" />
+                <path d="M14 14h3v3h-3zM20 14v3M14 20h3M20 20h0" />
+              </svg>
+              <span>Escanear QR</span>
+            </button>
+            <button type="button" class="mac-btn mac-btn-secondary play-quick-btn" data-play-jump="explore">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+              </svg>
+              <span>Buscar tiendas</span>
+            </button>
+          </div>
+
+          <div class="play-section-head">
+            <h3>Últimos resultados</h3>
+            <button type="button" class="play-link-btn" data-play-jump="tournaments:results">Historial</button>
+          </div>
+          <div id="play-home-recent" class="play-stack"></div>
+        </section>
+
+        <!-- View 2: Tournaments / Torneos -->
+        <section id="play-view-tournaments" class="play-panel hidden" data-play-panel="tournaments" aria-labelledby="play-tournaments-heading">
+          <div class="play-section-head">
+            <h2 id="play-tournaments-heading">Mis torneos</h2>
+            <span class="play-pill play-pill-muted">Solo inscritos</span>
+          </div>
+
+          <div class="play-segmented" role="tablist" aria-label="Filtrar mis torneos">
+            <button type="button" class="play-seg-btn is-active" data-tournaments-tab="upcoming" role="tab" aria-selected="true">
+              Próximos
+            </button>
+            <button type="button" class="play-seg-btn" data-tournaments-tab="results" role="tab" aria-selected="false">
+              Resultados
+            </button>
+          </div>
+
+          <div id="play-tournaments-upcoming" class="play-stack"></div>
+          <div id="play-tournaments-results" class="play-stack hidden"></div>
+        </section>
+
+        <!-- View 3: Explore Organizers / Tiendas -->
+        <section id="play-view-explore" class="play-panel hidden" data-play-panel="explore" aria-labelledby="play-explore-heading">
+          <div class="play-section-head">
+            <h2 id="play-explore-heading">Buscar organizadores</h2>
+            <span class="play-pill play-pill-warn">Vista previa</span>
+          </div>
+
+          <div class="play-search-box">
+            <label class="sr-only" for="play-store-search">Buscar tiendas u organizadores</label>
+            <div class="play-search-wrap">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="play-search-icon">
+                <circle cx="11" cy="11" r="7" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+              </svg>
+              <input
+                id="play-store-search"
+                class="play-search-input"
+                type="search"
+                autocomplete="off"
+                enterkeyhint="search"
+                placeholder="Buscar tienda, club o ciudad…"
+                aria-describedby="play-search-hint"
+              />
+            </div>
+            <p id="play-search-hint" class="field-hint play-search-hint">
+              Buscador en vista previa: muestra organizadores de ejemplo y sus torneos publicados.
+            </p>
+          </div>
+
+          <div id="play-format-chips" class="play-chips" role="group" aria-label="Filtrar por formato"></div>
+
+          <div id="play-stores-list" class="play-stack"></div>
+        </section>
+
+        <!-- View 4: Records & Prizes / Premios -->
+        <section id="play-view-prizes" class="play-panel hidden" data-play-panel="prizes" aria-labelledby="play-prizes-heading">
+          <div class="play-section-head">
+            <h2 id="play-prizes-heading">Records personales</h2>
+            <span class="play-pill play-pill-muted">Histórico propio</span>
+          </div>
+          <div id="play-records-grid" class="play-records-grid"></div>
+
+          <div class="play-section-head">
+            <h3>Premios ganados</h3>
+            <span class="field-hint">Valor acumulado</span>
+          </div>
+          <div id="play-prizes-summary"></div>
+
+          <div class="play-section-head">
+            <h3>Desglose por torneo</h3>
+          </div>
+          <div id="play-prizes-list" class="play-stack"></div>
+        </section>
+      </main>
+
+      <!-- Fixed Mobile Bottom Navigation Bar -->
+      <nav class="play-bottom-nav" aria-label="Navegación principal de jugador">
+        <button type="button" class="play-nav-btn is-active" data-play-tab="home" aria-current="page">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 10.5L12 3l9 7.5" />
+            <path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5" />
+          </svg>
+          <span>Inicio</span>
+        </button>
+
+        <button type="button" class="play-nav-btn" data-play-tab="tournaments">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="17" rx="2" />
+            <line x1="8" y1="2" x2="8" y2="6" />
+            <line x1="16" y1="2" x2="16" y2="6" />
+            <line x1="3" y1="10" x2="21" y2="10" />
+          </svg>
+          <span>Torneos</span>
+        </button>
+
+        <button type="button" id="btn-play-qr" class="play-qr-fab" aria-label="Escanear código QR para unirse a un torneo">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1" />
+            <rect x="14" y="3" width="7" height="7" rx="1" />
+            <rect x="3" y="14" width="7" height="7" rx="1" />
+            <path d="M14 14h3v3h-3zM20 14v3M14 20h3M20 20h0" />
+          </svg>
+          <span>QR</span>
+        </button>
+
+        <button type="button" class="play-nav-btn" data-play-tab="explore">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 9l1.5-5h15L21 9" />
+            <path d="M4 9v10a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V9" />
+            <path d="M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0" />
+          </svg>
+          <span>Tiendas</span>
+        </button>
+
+        <button type="button" class="play-nav-btn" data-play-tab="prizes">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 9H4a2 2 0 0 1-2-2V5h4" />
+            <path d="M18 9h2a2 2 0 0 0 2-2V5h-4" />
+            <path d="M6 4h12v6a6 6 0 0 1-12 0V4z" />
+            <path d="M12 16v4M8 20h8" />
+          </svg>
+          <span>Premios</span>
+        </button>
+      </nav>
+    </div>
+
+    <!-- Bottom Sheet: Non-functional QR Scanner -->
+    <dialog id="play-qr-dialog" class="play-sheet" aria-labelledby="play-qr-title">
+      <div class="play-sheet-inner">
+        <div class="play-sheet-handle" aria-hidden="true"></div>
+        <div class="play-sheet-head">
+          <div>
+            <h2 id="play-qr-title">Escanear QR</h2>
+            <p class="field-hint">Unirse a un torneo</p>
+          </div>
+          <button type="button" id="btn-play-qr-close" class="mac-btn mac-btn-secondary mac-btn-sm">
+            Cerrar
+          </button>
+        </div>
+
+        <span class="play-pill play-pill-warn">Vista previa · Sin función todavía</span>
+
+        <div class="play-qr-stage" aria-hidden="true">
+          <div class="play-qr-frame">
+            <span class="play-qr-corner tl"></span>
+            <span class="play-qr-corner tr"></span>
+            <span class="play-qr-corner bl"></span>
+            <span class="play-qr-corner br"></span>
+            <div class="play-qr-scanline"></div>
+            <svg viewBox="0 0 64 64" width="76" height="76" fill="none" stroke="currentColor" stroke-width="2.5" class="play-qr-glyph">
+              <rect x="8" y="8" width="18" height="18" rx="2" />
+              <rect x="13" y="13" width="8" height="8" fill="currentColor" stroke="none" />
+              <rect x="38" y="8" width="18" height="18" rx="2" />
+              <rect x="43" y="13" width="8" height="8" fill="currentColor" stroke="none" />
+              <rect x="8" y="38" width="18" height="18" rx="2" />
+              <rect x="13" y="43" width="8" height="8" fill="currentColor" stroke="none" />
+              <path d="M38 38h6v6h-6zM50 38h6v6h-6zM44 44h6v6h-6zM38 50h6v6h-6zM50 50h6v6h-6z" fill="currentColor" stroke="none" />
+            </svg>
+          </div>
+        </div>
+
+        <p class="play-qr-copy">
+          Escanea el código QR de la tienda para unirte al torneo al instante. La cámara se activará en la siguiente fase.
+        </p>
+
+        <div class="play-sheet-actions">
+          <button type="button" id="btn-play-qr-sim" class="mac-btn mac-btn-primary play-full-btn">
+            Activar escáner (próximamente)
+          </button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Bottom Sheet: Tournament Detail -->
+    <dialog id="play-detail-dialog" class="play-sheet" aria-labelledby="play-detail-title">
+      <div class="play-sheet-inner">
+        <div class="play-sheet-handle" aria-hidden="true"></div>
+        <div class="play-sheet-head">
+          <div class="play-sheet-title-wrap">
+            <span id="play-detail-format" class="play-pill play-pill-accent">Formato</span>
+            <h2 id="play-detail-title">Detalle del torneo</h2>
+            <p id="play-detail-organizer" class="field-hint"></p>
+          </div>
+          <button type="button" id="btn-play-detail-close" class="mac-btn mac-btn-secondary mac-btn-sm">
+            Cerrar
+          </button>
+        </div>
+
+        <div id="play-detail-meta" class="play-detail-grid"></div>
+
+        <div class="play-detail-block">
+          <h3>Premios anunciados</h3>
+          <div id="play-detail-prizes" class="play-detail-prizes"></div>
+        </div>
+
+        <div class="play-sheet-actions">
+          <button type="button" id="btn-play-detail-cta" class="mac-btn mac-btn-primary play-full-btn">
+            Apuntarse (vista previa)
+          </button>
+        </div>
+      </div>
+    </dialog>
+
+    <div id="play-toast" class="play-toast hidden" role="status" aria-live="polite"></div>
 
     <script type="module" src="/play/play.js"></script>
   </body>
