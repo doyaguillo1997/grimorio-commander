@@ -13,9 +13,22 @@ const els = {
   googleBtn: $('btn-play-google'),
   gateThemeBtn: $('btn-play-gate-theme'),
   shell: $('play-shell'),
+  main: $('play-main'),
   userName: $('play-user-name'),
   themeBtn: $('btn-play-theme'),
   logoutBtn: $('btn-play-logout'),
+  // Active Round
+  activeRoundHome: $('play-active-round-home'),
+  activeRoundTournaments: $('play-active-round-tournaments'),
+  roundDialog: $('play-round-dialog'),
+  roundBadge: $('play-round-badge'),
+  roundTitle: $('play-round-title'),
+  roundSubtitle: $('play-round-subtitle'),
+  roundDialogTimer: $('play-round-dialog-timer'),
+  roundDialogTimerSub: $('play-round-dialog-timer-sub'),
+  roundMeta: $('play-round-meta'),
+  roundCloseBtn: $('btn-play-round-close'),
+  roundDetailBtn: $('btn-play-round-detail'),
   // Home
   homeStats: $('play-home-stats'),
   homeNext: $('play-home-next'),
@@ -82,6 +95,7 @@ let qrScanActive = false;
 let qrRafId = null;
 let qrBusy = false;
 let jsqrLoadPromise = null;
+let roundTimerInterval = null;
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -260,7 +274,182 @@ function makeRegistrationCard(item, { hero = false } = {}) {
   return card;
 }
 
+function getActiveInProgressItem() {
+  const candidates = myRegistrations.filter(
+    (it) => it.registration?.status !== 'dropped' && it.tournament?.status === 'in_progress'
+  );
+  if (candidates.length === 0) return null;
+  if (myActiveTournamentId) {
+    const exact = candidates.find((it) => it.tournament?.id === myActiveTournamentId);
+    if (exact) return exact;
+  }
+  return candidates[0];
+}
+
+function getRoundTimerInfo(ev) {
+  const endsRaw = ev?.roundEndsAt;
+  if (endsRaw) {
+    const endMs = Date.parse(endsRaw);
+    if (Number.isFinite(endMs)) {
+      const diffSec = Math.floor((endMs - Date.now()) / 1000);
+      if (diffSec <= 0) {
+        return { text: '00:00', expired: true, live: false, sub: 'Tiempo de ronda finalizado' };
+      }
+      const mins = Math.floor(diffSec / 60);
+      const secs = diffSec % 60;
+      const hrs = Math.floor(mins / 60);
+      const text = hrs > 0
+        ? `${hrs}:${String(mins % 60).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+        : `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+      return { text, expired: false, live: true, sub: 'Cuenta atrás en directo' };
+    }
+  }
+  const dur = Number(ev?.roundDurationMinutes);
+  if (Number.isFinite(dur) && dur > 0) {
+    return { text: `${Math.round(dur)} min`, expired: false, live: false, sub: 'Duración configurada por la tienda' };
+  }
+  return { text: '--:--', expired: false, live: false, sub: 'Sin temporizador activo' };
+}
+
+function stopRoundTimer() {
+  if (roundTimerInterval) {
+    clearInterval(roundTimerInterval);
+    roundTimerInterval = null;
+  }
+}
+
+function updateLiveRoundTimers() {
+  const activeItem = getActiveInProgressItem();
+  if (!activeItem) {
+    stopRoundTimer();
+    return;
+  }
+  const info = getRoundTimerInfo(activeItem.tournament);
+  for (const node of document.querySelectorAll('[data-live-round-timer]')) {
+    node.textContent = info.text;
+    node.classList.toggle('is-expired', info.expired);
+  }
+  if (els.roundDialog?.open && els.roundDialogTimer) {
+    els.roundDialogTimer.textContent = info.text;
+    els.roundDialogTimer.classList.toggle('is-expired', info.expired);
+    if (els.roundDialogTimerSub) els.roundDialogTimerSub.textContent = info.sub;
+  }
+  if (!info.live) {
+    stopRoundTimer();
+  }
+}
+
+function buildActiveRoundCard(item) {
+  const ev = item.tournament || {};
+  const roundNum = Number(ev.currentRound) || 0;
+  const timer = getRoundTimerInfo(ev);
+
+  const card = el('article', 'play-round-card');
+  const head = el('div', 'play-round-head');
+  const liveWrap = el('div', 'play-round-live');
+  liveWrap.append(
+    el('span', 'play-live-dot'),
+    el('span', 'play-pill play-pill-positive play-pill-compact', 'En curso')
+  );
+  head.append(liveWrap, el('span', 'play-pill play-pill-accent play-pill-compact', formatEventLabel(ev.format)));
+
+  const body = el('div', 'play-round-body');
+  const info = el('div', 'play-round-info');
+  info.append(
+    el('strong', 'play-round-label', roundNum > 0 ? `Ronda ${roundNum}` : 'Ronda actual'),
+    el('span', 'play-card-title', ev.name || 'Torneo activo'),
+    el('span', 'play-card-sub', ev.organizationName || 'Organizador')
+  );
+
+  const timerBox = el('div', 'play-round-timer');
+  const digits = el('strong', `play-round-timer-digits${timer.expired ? ' is-expired' : ''}`, timer.text);
+  digits.setAttribute('data-live-round-timer', 'true');
+  timerBox.append(el('span', 'play-round-timer-caption', 'Tiempo'), digits);
+  body.append(info, timerBox);
+
+  const btn = el('button', 'mac-btn mac-btn-primary play-full-btn', 'Ver ronda');
+  btn.type = 'button';
+  btn.addEventListener('click', () => openRoundSheet(item));
+
+  card.append(head, body, btn);
+  return card;
+}
+
+function renderActiveRoundSlots() {
+  const activeItem = getActiveInProgressItem();
+  const slots = [els.activeRoundHome, els.activeRoundTournaments].filter(Boolean);
+  for (const slot of slots) {
+    slot.textContent = '';
+    if (activeItem) {
+      slot.appendChild(buildActiveRoundCard(activeItem));
+      slot.classList.remove('hidden');
+    } else {
+      slot.classList.add('hidden');
+    }
+  }
+  stopRoundTimer();
+  if (activeItem && getRoundTimerInfo(activeItem.tournament).live) {
+    roundTimerInterval = setInterval(updateLiveRoundTimers, 1000);
+  }
+}
+
+function openRoundSheet(item) {
+  if (!els.roundDialog || !item) return;
+  const ev = item.tournament || {};
+  const reg = item.registration || {};
+  const roundNum = Number(ev.currentRound) || 0;
+  const timer = getRoundTimerInfo(ev);
+
+  if (els.roundBadge) els.roundBadge.textContent = 'En curso';
+  if (els.roundTitle) els.roundTitle.textContent = roundNum > 0 ? `Ronda ${roundNum}` : 'Ronda actual';
+  if (els.roundSubtitle) {
+    els.roundSubtitle.textContent = [ev.name, ev.organizationName].filter(Boolean).join(' · ');
+  }
+  if (els.roundDialogTimer) {
+    els.roundDialogTimer.textContent = timer.text;
+    els.roundDialogTimer.classList.toggle('is-expired', timer.expired);
+  }
+  if (els.roundDialogTimerSub) els.roundDialogTimerSub.textContent = timer.sub;
+
+  if (els.roundMeta) {
+    els.roundMeta.textContent = '';
+    for (const [k, v] of [
+      ['Formato', formatEventLabel(ev.format)],
+      ['Sistema', scoringModeLabel(ev)],
+      ['Tu estado', reg.status === 'checked_in' ? 'Check-in OK' : 'Inscrito'],
+      ['Plazas', seatsLabel(ev)],
+    ]) {
+      const cell = el('div', 'play-detail-cell');
+      cell.append(el('span', '', k), el('strong', '', v));
+      els.roundMeta.appendChild(cell);
+    }
+  }
+
+  if (els.roundDetailBtn) {
+    els.roundDetailBtn.onclick = () => {
+      closeRoundSheet();
+      openDetailSheet(ev, { registration: reg });
+    };
+  }
+
+  if (typeof els.roundDialog.showModal === 'function') {
+    if (!els.roundDialog.open) els.roundDialog.showModal();
+  } else {
+    els.roundDialog.setAttribute('open', '');
+  }
+}
+
+function closeRoundSheet() {
+  if (!els.roundDialog) return;
+  if (typeof els.roundDialog.close === 'function' && els.roundDialog.open) {
+    els.roundDialog.close();
+  } else {
+    els.roundDialog.removeAttribute('open');
+  }
+}
+
 function renderHome() {
+  renderActiveRoundSlots();
   const activeList = myRegistrations.filter(
     (it) => it.tournament?.status !== 'closed' && it.registration?.status !== 'dropped'
   );
@@ -789,6 +978,7 @@ function setActiveTab(tab) {
     if (isAct) btn.setAttribute('aria-current', 'page');
     else btn.removeAttribute('aria-current');
   }
+  if (els.main) els.main.scrollTo({ top: 0, behavior: 'auto' });
   window.scrollTo({ top: 0, behavior: 'auto' });
 }
 
@@ -898,7 +1088,10 @@ function closeDetailSheet() {
 
 function showGate() {
   stopCamera();
+  stopRoundTimer();
   activePlayer = null;
+  document.documentElement.classList.remove('play-shell-open');
+  document.body.classList.remove('play-shell-open');
   els.shell.classList.add('hidden');
   els.gate.classList.remove('hidden');
 }
@@ -907,6 +1100,8 @@ async function showShell(player) {
   activePlayer = player;
   myActiveTournamentId = player.activeTournamentId || null;
   els.userName.textContent = player.displayName || player.email || 'Jugador';
+  document.documentElement.classList.add('play-shell-open');
+  document.body.classList.add('play-shell-open');
   els.gate.classList.add('hidden');
   els.shell.classList.remove('hidden');
   renderFormatChips();
@@ -1025,8 +1220,10 @@ async function boot() {
     handleJoinByCode(els.codeInput?.value || '', 'code');
   });
 
+  els.roundCloseBtn?.addEventListener('click', closeRoundSheet);
   els.detailCloseBtn?.addEventListener('click', closeDetailSheet);
   bindDialogBackdropDismiss(els.qrDialog, closeQrSheet);
+  bindDialogBackdropDismiss(els.roundDialog, closeRoundSheet);
   bindDialogBackdropDismiss(els.detailDialog, closeDetailSheet);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) stopCamera();

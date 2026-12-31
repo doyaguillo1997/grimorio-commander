@@ -1,5 +1,12 @@
 /* TopCut Play — Mobile-First Participant Portal (reuses root TopCut theme tokens) */
 
+html.play-shell-open,
+body.play-shell-open {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 .play-body {
   min-height: 100dvh;
   margin: 0;
@@ -159,15 +166,18 @@
   gap: 6px;
 }
 
-/* --- Mobile-First App Column --- */
+/* --- Mobile-First App Column (Fixed Viewport Shell) --- */
 .play-shell {
   width: 100%;
   max-width: 480px;
-  min-height: 100dvh;
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100dvh;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
   position: relative;
+  overflow: hidden;
   background: rgba(16, 12, 18, 0.14);
 }
 
@@ -183,10 +193,10 @@
   }
 }
 
-/* --- Sticky Topbar --- */
+/* --- Pinned Topbar --- */
 .play-topbar {
-  position: sticky;
-  top: 0;
+  flex: 0 0 auto;
+  position: relative;
   z-index: 30;
   display: flex;
   align-items: center;
@@ -266,15 +276,20 @@
   color: var(--text);
 }
 
-/* --- Main Scroll Area --- */
+/* --- Main Scroll Area (Only Scrolling Region) --- */
 .play-main {
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
   display: flex;
   flex-direction: column;
   padding:
     14px
     max(14px, env(safe-area-inset-right))
-    calc(96px + env(safe-area-inset-bottom))
+    32px
     max(14px, env(safe-area-inset-left));
 }
 
@@ -768,14 +783,138 @@
   color: var(--text);
 }
 
-/* --- Fixed Bottom Navigation Bar --- */
+/* --- Active Round Card & Timer --- */
+.play-active-round-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.play-round-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  background: linear-gradient(155deg, var(--positive-soft) 0%, var(--surface) 62%);
+  border: 1px solid rgba(52, 211, 153, 0.42);
+  border-left: 4px solid var(--positive);
+  border-radius: 12px;
+  box-shadow: var(--shadow-card);
+}
+
+.play-round-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.play-round-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.play-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--positive);
+  box-shadow: 0 0 8px var(--positive);
+}
+
+.play-round-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.play-round-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.play-round-label {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: var(--text);
+}
+
+.play-round-timer {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+
+.play-round-timer-caption {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-tertiary);
+}
+
+.play-round-timer-digits {
+  font-size: 20px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  color: var(--positive);
+  line-height: 1.15;
+}
+
+.play-round-timer-digits.is-expired {
+  color: var(--danger);
+}
+
+.play-round-timer-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 18px 14px;
+  border-radius: 14px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border-strong);
+}
+
+.play-round-timer-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+}
+
+.play-round-timer-value {
+  font-size: 38px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+  line-height: 1.1;
+  color: var(--positive);
+}
+
+.play-round-timer-value.is-expired {
+  color: var(--danger);
+}
+
+/* --- Permanently Pinned Bottom Navigation Bar --- */
 .play-bottom-nav {
-  position: fixed;
-  left: 50%;
-  transform: translateX(-50%);
-  bottom: 0;
+  flex: 0 0 auto;
+  position: relative;
   z-index: 40;
-  width: min(100%, 480px);
+  width: 100%;
   display: grid;
   grid-template-columns: 1fr 1fr auto 1fr 1fr;
   align-items: end;

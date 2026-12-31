@@ -86,9 +86,11 @@
         </div>
       </header>
 
-      <main class="play-main">
+      <main id="play-main" class="play-main">
         <!-- View 1: Home / Inicio -->
         <section id="play-view-home" class="play-panel" data-play-panel="home" aria-labelledby="play-home-heading">
+          <div id="play-active-round-home" class="play-active-round-slot hidden" aria-live="polite"></div>
+
           <div class="play-section-head">
             <h2 id="play-home-heading">Tu actividad</h2>
             <span class="field-hint">Resumen personal</span>
@@ -133,6 +135,8 @@
             <h2 id="play-tournaments-heading">Mis torneos</h2>
             <span class="play-pill play-pill-muted">Solo inscritos</span>
           </div>
+
+          <div id="play-active-round-tournaments" class="play-active-round-slot hidden" aria-live="polite"></div>
 
           <div class="play-segmented" role="tablist" aria-label="Filtrar mis torneos">
             <button type="button" class="play-seg-btn is-active" data-tournaments-tab="upcoming" role="tab" aria-selected="true">
@@ -237,7 +241,7 @@
             <rect x="3" y="14" width="7" height="7" rx="1" />
             <path d="M14 14h3v3h-3zM20 14v3M14 20h3M20 20h0" />
           </svg>
-          <span>QR</span>
+          <span>Scan</span>
         </button>
 
         <button type="button" class="play-nav-btn" data-play-tab="explore">
@@ -324,6 +328,37 @@
         </form>
 
         <div id="play-qr-preview" class="play-qr-preview hidden" role="status" aria-live="polite"></div>
+      </div>
+    </dialog>
+
+    <!-- Bottom Sheet: Active Round View -->
+    <dialog id="play-round-dialog" class="play-sheet" aria-labelledby="play-round-title">
+      <div class="play-sheet-inner">
+        <div class="play-sheet-handle" aria-hidden="true"></div>
+        <div class="play-sheet-head">
+          <div class="play-sheet-title-wrap">
+            <span id="play-round-badge" class="play-pill play-pill-positive">En curso</span>
+            <h2 id="play-round-title">Ronda actual</h2>
+            <p id="play-round-subtitle" class="field-hint"></p>
+          </div>
+          <button type="button" id="btn-play-round-close" class="mac-btn mac-btn-secondary mac-btn-sm">
+            Cerrar
+          </button>
+        </div>
+
+        <div class="play-round-timer-box">
+          <span class="play-round-timer-label">Tiempo de ronda</span>
+          <strong id="play-round-dialog-timer" class="play-round-timer-value">--:--</strong>
+          <span id="play-round-dialog-timer-sub" class="field-hint"></span>
+        </div>
+
+        <div id="play-round-meta" class="play-detail-grid"></div>
+
+        <div class="play-sheet-actions">
+          <button type="button" id="btn-play-round-detail" class="mac-btn mac-btn-secondary play-full-btn">
+            Ver detalle del torneo
+          </button>
+        </div>
       </div>
     </dialog>
 
