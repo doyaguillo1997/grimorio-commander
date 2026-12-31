@@ -621,6 +621,33 @@ export async function updateOrganizationProfile(patch = {}) {
   }
 }
 
+export async function checkOrganizationSlug(slug, name = '') {
+  if (API_BASE === null) return { ok: false, error: 'Servicio no disponible' };
+  const params = new URLSearchParams({ slug: String(slug || '') });
+  if (name) params.set('name', String(name));
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(
+      `${API_BASE}/api/account/organization/slug-check?${params.toString()}`,
+      {},
+      5000
+    );
+    if (!ok || !data?.ok) {
+      return { ok: false, error: data?.error || 'No se pudo comprobar el slug.' };
+    }
+    return {
+      ok: true,
+      slug: data.slug || '',
+      valid: Boolean(data.valid),
+      available: Boolean(data.available),
+      ownedBySelf: Boolean(data.ownedBySelf),
+      reason: data.reason || '',
+      suggestedSlug: data.suggestedSlug || '',
+    };
+  } catch {
+    return { ok: false, error: 'Error de conexión al comprobar el slug.' };
+  }
+}
+
 export async function updateTournamentVisibility(id, visibilityPatch = {}) {
   const targetId = String(id || '').trim();
   if (API_BASE === null || !targetId) {

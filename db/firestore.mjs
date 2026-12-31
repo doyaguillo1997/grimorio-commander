@@ -132,6 +132,8 @@ export function createFirestoreStore({ projectId } = {}) {
     ensureDefaultOrganization: orgsRepo.ensureDefaultOrganization,
     createOrganization: orgsRepo.createOrganization,
     updateOrganizationProfile: orgsRepo.updateOrganizationProfile,
+    checkOrganizationSlugAvailability: orgsRepo.checkOrganizationSlugAvailability,
+    suggestUniqueOrganizationSlug: orgsRepo.suggestUniqueOrganizationSlug,
     resolveListedOrganizationBySlug: orgsRepo.resolveListedOrganizationBySlug,
     getPublicOrganizationBySlug: orgsRepo.getPublicOrganizationBySlug,
     searchPublicOrganizations: orgsRepo.searchPublicOrganizations,

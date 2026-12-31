@@ -1,3 +1,16 @@
+const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+function slugifyLocal(raw) {
+  return String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64)
+    .replace(/-+$/g, '');
+}
+
 export function createIamPanelController({
   iamEls,
   getCurrentUser,
@@ -5,12 +18,90 @@ export function createIamPanelController({
   fetchAccountMembers,
   fetchOrganizationProfile,
   updateOrganizationProfile,
+  checkOrganizationSlug,
   getActiveWorkspaceUid,
   setActiveWorkspaceUid,
   updateAccountMemberRole,
   removeAccountMember,
   onWorkspaceRevoked,
 }) {
+  let currentOrgIsStore = false;
+  let slugManuallyEdited = false;
+  let slugDebounceTimer = null;
+  let slugCheckSeq = 0;
+  let lastSlugCheck = null;
+
+  function setSlugHint(msg = '', tone = '') {
+    if (!iamEls.orgSlugHint) return;
+    iamEls.orgSlugHint.textContent = msg || '';
+    iamEls.orgSlugHint.classList.toggle('is-ok', tone === 'ok');
+    iamEls.orgSlugHint.classList.toggle('is-err', tone === 'err');
+    iamEls.orgSlugHint.classList.toggle('is-pending', tone === 'pending');
+  }
+
+  async function runSlugValidation(rawSlug, { auto = false } = {}) {
+    const candidate = String(rawSlug || '').trim().toLowerCase();
+    if (!candidate) {
+      lastSlugCheck = null;
+      setSlugHint('');
+      return null;
+    }
+    if (candidate.length < 3 || candidate.length > 64 || !SLUG_RE.test(candidate)) {
+      const invalid = {
+        slug: candidate,
+        valid: false,
+        available: false,
+        reason: 'Usa 3-64 letras minúsculas, números y guiones.',
+      };
+      lastSlugCheck = invalid;
+      setSlugHint(invalid.reason, 'err');
+      return invalid;
+    }
+    if (typeof checkOrganizationSlug !== 'function') {
+      const fallback = { slug: candidate, valid: true, available: true };
+      lastSlugCheck = fallback;
+      setSlugHint(auto ? 'Slug generado automáticamente (puedes editarlo)' : '', auto ? 'ok' : '');
+      return fallback;
+    }
+    const seq = ++slugCheckSeq;
+    setSlugHint('Comprobando disponibilidad…', 'pending');
+    const res = await checkOrganizationSlug(candidate, iamEls.orgName?.value.trim() || '');
+    if (seq !== slugCheckSeq) return lastSlugCheck;
+    if (!res?.ok) {
+      setSlugHint('');
+      return null;
+    }
+    if (res.valid && !res.available && auto && !slugManuallyEdited && res.suggestedSlug) {
+      if (iamEls.orgSlug) iamEls.orgSlug.value = res.suggestedSlug;
+      lastSlugCheck = { slug: res.suggestedSlug, valid: true, available: true };
+      setSlugHint('Slug generado automáticamente · Disponible (puedes editarlo)', 'ok');
+      return lastSlugCheck;
+    }
+    lastSlugCheck = res;
+    if (!res.valid) {
+      setSlugHint(res.reason || 'Slug inválido o reservado.', 'err');
+    } else if (!res.available) {
+      const msg = res.suggestedSlug
+        ? `Ya está en uso. Prueba: ${res.suggestedSlug}`
+        : res.reason || 'Ese slug público ya está en uso.';
+      setSlugHint(msg, 'err');
+    } else {
+      setSlugHint(
+        auto ? 'Slug generado automáticamente · Disponible (puedes editarlo)' : 'Slug disponible ✓',
+        'ok'
+      );
+    }
+    return res;
+  }
+
+  function scheduleSlugValidation(rawSlug, opts = {}) {
+    if (slugDebounceTimer) clearTimeout(slugDebounceTimer);
+    slugDebounceTimer = setTimeout(() => {
+      slugDebounceTimer = null;
+      runSlugValidation(rawSlug, opts);
+    }, 280);
+  }
+
   function showOrgStatus(msg = '', isError = true) {
     if (!iamEls.orgStatusMsg) return;
     if (!msg) {
@@ -25,9 +116,62 @@ export function createIamPanelController({
 
   function renderOrgProfile(org) {
     if (!iamEls.orgForm || !org) return;
-    if (iamEls.orgName) iamEls.orgName.value = org.name || '';
-    if (iamEls.orgSlug) iamEls.orgSlug.value = org.slug || '';
-    if (iamEls.orgType) iamEls.orgType.value = org.type || 'store';
+    if (slugDebounceTimer) {
+      clearTimeout(slugDebounceTimer);
+      slugDebounceTimer = null;
+    }
+    currentOrgIsStore = Boolean(org.storeActivated);
+
+    if (iamEls.orgProfileTitle) {
+      iamEls.orgProfileTitle.textContent = currentOrgIsStore
+        ? 'Perfil público de tienda'
+        : 'Perfil público de organizador';
+    }
+    if (iamEls.orgProfileSubtitle) {
+      iamEls.orgProfileSubtitle.textContent = currentOrgIsStore
+        ? 'Necesario para aparecer en el buscador de jugadores'
+        : 'Así te verán los jugadores al buscar tus torneos';
+    }
+    if (iamEls.orgNameLabel) {
+      iamEls.orgNameLabel.textContent = currentOrgIsStore ? 'Nombre comercial' : 'Nombre público';
+    }
+    if (iamEls.orgName) {
+      iamEls.orgName.value = org.name || '';
+      iamEls.orgName.placeholder = currentOrgIsStore ? 'Ej. La Forja del Dado' : 'Ej. Jose Doyague';
+    }
+    if (iamEls.orgSlug) {
+      iamEls.orgSlug.placeholder = currentOrgIsStore ? 'ej. la-forja-del-dado' : 'ej. jose-doyague';
+      if (org.slug) {
+        iamEls.orgSlug.value = org.slug;
+        slugManuallyEdited = true;
+        lastSlugCheck = { slug: org.slug, valid: true, available: true };
+        setSlugHint('Slug actual activo', 'ok');
+      } else {
+        const autoSlug = org.suggestedSlug || slugifyLocal(org.name || '');
+        iamEls.orgSlug.value = autoSlug;
+        slugManuallyEdited = false;
+        lastSlugCheck = org.suggestedSlug
+          ? { slug: org.suggestedSlug, valid: true, available: true }
+          : null;
+        setSlugHint(
+          autoSlug ? 'Slug generado automáticamente · Disponible (puedes editarlo)' : '',
+          autoSlug ? 'ok' : ''
+        );
+      }
+    }
+    if (iamEls.orgTypeOptStore) {
+      iamEls.orgTypeOptStore.hidden = !currentOrgIsStore;
+      iamEls.orgTypeOptStore.disabled = !currentOrgIsStore;
+    }
+    if (iamEls.orgType) {
+      if (currentOrgIsStore) {
+        iamEls.orgType.value = 'store';
+        iamEls.orgType.disabled = true;
+      } else {
+        iamEls.orgType.disabled = false;
+        iamEls.orgType.value = org.type === 'club' ? 'club' : 'organizer';
+      }
+    }
     if (iamEls.orgCity) iamEls.orgCity.value = org.city || '';
     if (iamEls.orgZone) iamEls.orgZone.value = org.zoneCode || '';
     if (iamEls.orgListed) iamEls.orgListed.checked = Boolean(org.listed);
@@ -168,14 +312,55 @@ export function createIamPanelController({
     renderIamMembers(membersRes.members || []);
   }
 
+  if (iamEls.orgName && iamEls.orgSlug) {
+    iamEls.orgName.addEventListener('input', () => {
+      if (slugManuallyEdited) return;
+      const gen = slugifyLocal(iamEls.orgName.value);
+      iamEls.orgSlug.value = gen;
+      scheduleSlugValidation(gen, { auto: true });
+    });
+    iamEls.orgSlug.addEventListener('input', () => {
+      const raw = iamEls.orgSlug.value.trim().toLowerCase();
+      slugManuallyEdited = Boolean(raw);
+      scheduleSlugValidation(raw, { auto: false });
+    });
+  }
+
   if (iamEls.orgForm && typeof updateOrganizationProfile === 'function') {
     iamEls.orgForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       showOrgStatus('');
+      if (slugDebounceTimer) {
+        clearTimeout(slugDebounceTimer);
+        slugDebounceTimer = null;
+      }
+      let slugVal = iamEls.orgSlug?.value.trim().toLowerCase() || '';
+      if (!slugVal && iamEls.orgName?.value.trim()) {
+        slugVal = slugifyLocal(iamEls.orgName.value);
+        if (iamEls.orgSlug) iamEls.orgSlug.value = slugVal;
+      }
+      if (slugVal) {
+        if (!lastSlugCheck || lastSlugCheck.slug !== slugVal) {
+          await runSlugValidation(slugVal, { auto: !slugManuallyEdited });
+          slugVal = iamEls.orgSlug?.value.trim().toLowerCase() || slugVal;
+        }
+        if (lastSlugCheck && (!lastSlugCheck.valid || !lastSlugCheck.available)) {
+          showOrgStatus(
+            lastSlugCheck.reason || 'El slug público no es válido o ya está en uso.',
+            true
+          );
+          return;
+        }
+      }
+      const selectedType = currentOrgIsStore
+        ? 'store'
+        : iamEls.orgType?.value === 'club'
+          ? 'club'
+          : 'organizer';
       const patch = {
         name: iamEls.orgName?.value.trim() || '',
-        slug: iamEls.orgSlug?.value.trim().toLowerCase() || null,
-        type: iamEls.orgType?.value || 'store',
+        slug: slugVal || null,
+        type: selectedType,
         city: iamEls.orgCity?.value.trim() || '',
         zoneCode: iamEls.orgZone?.value.trim() || '',
         listed: Boolean(iamEls.orgListed?.checked),

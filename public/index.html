@@ -973,7 +973,7 @@
               <button type="button" id="btn-mgr-refresh" class="mac-btn mac-btn-secondary mac-btn-sm">Refrescar</button>
             </div>
             <div id="mgr-unlist-banner" class="mgr-unlist-banner hidden" role="status">
-              <span>Tu tienda no aparece en el buscador público de jugadores. Configura tu nombre comercial y slug para que te encuentren desde «Tiendas».</span>
+              <span>Tu perfil público no aparece en el buscador de jugadores. Configura tu nombre público y slug para que te encuentren desde «Tiendas y organizadores».</span>
               <button type="button" id="btn-mgr-open-org" class="mac-btn mac-btn-secondary mac-btn-sm">Configurar perfil público</button>
             </div>
             <div id="mgr-active-list" class="mgr-active-list"></div>
@@ -2042,7 +2042,7 @@
 
         <div id="auth-signed-in-panel" class="auth-panel hidden">
           <p class="auth-user-line">Sesión iniciada como <strong id="auth-user-label"></strong></p>
-          <p class="field-hint">Tus torneos, plantillas y preferencias están sincronizados de forma privada en tu cuenta. Usa el selector de tono en la cabecera para alternar entre modo oscuro y claro.</p>
+          <p class="field-hint">Tus torneos, plantillas y preferencias están sincronizados de forma privada en tu cuenta. Usa la rueda de ajustes en el menú lateral para cambiar de tema o divisa.</p>
 
           <div id="account-store-cta" class="account-store-box hidden">
             <p>¿Eres una tienda? Activa tu perfil de tienda y accede a mejores funciones con el Plan Pro (gratis durante la beta).</p>
@@ -2064,25 +2064,26 @@
 
           <div class="iam-section">
             <div class="iam-head">
-              <strong>Perfil público de tienda</strong>
-              <span class="field-hint">Necesario para aparecer en el buscador de jugadores</span>
+              <strong id="org-profile-title">Perfil público de organizador</strong>
+              <span id="org-profile-subtitle" class="field-hint">Así te verán los jugadores al buscar tus torneos</span>
             </div>
             <form id="org-profile-form" class="org-profile-form">
               <div class="org-profile-grid">
                 <div class="field-stack">
-                  <label for="org-name">Nombre comercial</label>
-                  <input id="org-name" class="mac-input" type="text" maxlength="120" placeholder="Ej. La Forja del Dado" />
+                  <label id="org-name-label" for="org-name">Nombre público</label>
+                  <input id="org-name" class="mac-input" type="text" maxlength="120" placeholder="Ej. Jose Doyague" />
                 </div>
                 <div class="field-stack">
                   <label for="org-slug">Slug público</label>
-                  <input id="org-slug" class="mac-input" type="text" maxlength="64" placeholder="ej. la-forja-del-dado" />
+                  <input id="org-slug" class="mac-input" type="text" maxlength="64" placeholder="ej. jose-doyague" />
+                  <span id="org-slug-hint" class="field-hint org-slug-hint" role="status"></span>
                 </div>
                 <div class="field-stack">
                   <label for="org-type">Tipo</label>
                   <select id="org-type" class="mac-select">
-                    <option value="store">Tienda</option>
-                    <option value="club">Club</option>
                     <option value="organizer">Organizador</option>
+                    <option value="club">Club</option>
+                    <option value="store" id="org-type-opt-store" hidden disabled>Tienda</option>
                   </select>
                 </div>
                 <div class="field-stack">

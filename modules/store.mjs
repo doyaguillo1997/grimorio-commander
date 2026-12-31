@@ -277,6 +277,7 @@ export function createStoreModule({
       pathname === '/api/profile' ||
       pathname === '/api/account/workspaces' ||
       pathname === '/api/account/organization' ||
+      pathname === '/api/account/organization/slug-check' ||
       pathname === '/api/account/store-players' ||
       pathname === '/api/account/members' ||
       pathname.startsWith('/api/account/members/') ||
@@ -436,6 +437,43 @@ export function createStoreModule({
       return true;
     }
 
+    if (req.method === 'GET' && pathname === '/api/account/organization/slug-check') {
+      if (!store.isConnected()) {
+        sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
+        return true;
+      }
+      const user = await requireUser(req, res, corsHeaders);
+      if (!user) return true;
+      const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'read' });
+      if (!ws) return true;
+      if (typeof store.checkOrganizationSlugAvailability !== 'function') {
+        sendJson(req, res, 404, { ok: false, error: 'Comprobación de slug no disponible' }, { corsHeaders });
+        return true;
+      }
+      const rawSlug = url.searchParams.get('slug') || '';
+      const rawName = url.searchParams.get('name') || '';
+      const result = await store.checkOrganizationSlugAvailability(rawSlug, {
+        organizationId: ws.organizationId,
+      });
+      let suggestedSlug = '';
+      if (result.valid && !result.available && typeof store.suggestUniqueOrganizationSlug === 'function') {
+        suggestedSlug = await store.suggestUniqueOrganizationSlug({
+          name: rawName || result.slug,
+          email: user.email || '',
+          organizationId: ws.organizationId,
+          isStore: false,
+        });
+      }
+      sendJson(
+        req,
+        res,
+        200,
+        { ok: true, ...result, ...(suggestedSlug ? { suggestedSlug } : {}) },
+        { corsHeaders }
+      );
+      return true;
+    }
+
     if (pathname === '/api/account/organization') {
       if (!store.isConnected()) {
         sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
@@ -459,6 +497,14 @@ export function createStoreModule({
             ? await store.getLatestVerificationRequestForStore(storeDoc.id)
             : null;
         const organization = await buildOrganizationView(ws, user, org, storeDoc);
+        if (!organization.slug && typeof store.suggestUniqueOrganizationSlug === 'function') {
+          organization.suggestedSlug = await store.suggestUniqueOrganizationSlug({
+            name: org?.name || (!ws.isShared ? user.displayName : ''),
+            email: (!ws.isShared ? user.email : org?.ownerEmail) || '',
+            organizationId: ws.organizationId,
+            isStore: Boolean(storeDoc),
+          });
+        }
         const storeView = storeDoc
           ? {
               ...storeDoc,

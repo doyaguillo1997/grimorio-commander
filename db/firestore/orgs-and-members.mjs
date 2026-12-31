@@ -7,6 +7,7 @@ import {
 import {
   DEFAULT_TOURNAMENT_PUBLIC_VISIBILITY,
   TOURNAMENT_VISIBILITY_KEYS,
+  buildOrganizationSlugCandidates,
   isEmailLikeName,
   isValidOrganizationSlug,
   normalizeTournamentPublicVisibility,
@@ -412,6 +413,49 @@ export function createOrgsAndMembersRepo({ getDb, assertConnected }) {
     }
 
     return result.org;
+  }
+
+  async function checkOrganizationSlugAvailability(rawSlug, { organizationId = '' } = {}) {
+    assertConnected();
+    const candidate = String(rawSlug || '').trim().toLowerCase();
+    if (!isValidOrganizationSlug(candidate)) {
+      return {
+        slug: candidate,
+        valid: false,
+        available: false,
+        ownedBySelf: false,
+        reason: 'Usa 3-64 letras minúsculas, números y guiones (no reservados).',
+      };
+    }
+    const snap = await getDb().collection(ORGANIZATION_SLUGS_COLLECTION).doc(candidate).get();
+    const ownedBySelf =
+      snap.exists && String(snap.data()?.organizationId || '') === String(organizationId || '');
+    const available = !snap.exists || ownedBySelf;
+    return {
+      slug: candidate,
+      valid: true,
+      available,
+      ownedBySelf,
+      reason: available ? '' : 'Ese slug público ya está en uso.',
+    };
+  }
+
+  async function suggestUniqueOrganizationSlug({
+    name = '',
+    email = '',
+    organizationId = '',
+    isStore = false,
+  } = {}) {
+    assertConnected();
+    const col = getDb().collection(ORGANIZATION_SLUGS_COLLECTION);
+    const candidates = buildOrganizationSlugCandidates({ name, email, organizationId, isStore });
+    for (const candidate of candidates) {
+      const snap = await col.doc(candidate).get();
+      if (!snap.exists || String(snap.data()?.organizationId || '') === String(organizationId || '')) {
+        return candidate;
+      }
+    }
+    return `${isStore ? 'tienda' : 'org'}-${Date.now().toString(36).slice(-6)}`;
   }
 
   async function resolveListedOrganizationBySlug(slug) {
@@ -836,6 +880,8 @@ export function createOrgsAndMembersRepo({ getDb, assertConnected }) {
     ensureDefaultOrganization,
     createOrganization,
     updateOrganizationProfile,
+    checkOrganizationSlugAvailability,
+    suggestUniqueOrganizationSlug,
     syncOrgSnapshotToTournaments,
     resolveListedOrganizationBySlug,
     getPublicOrganizationBySlug,

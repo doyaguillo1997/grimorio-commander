@@ -10,7 +10,11 @@ import {
   normalizeStoreAddress,
   validateDomainEmailMatch,
 } from '../lib/store-verification.mjs';
-import { FORBIDDEN_PUBLIC_ORGANIZATION_KEYS } from '../lib/tournament-privacy.mjs';
+import {
+  FORBIDDEN_PUBLIC_ORGANIZATION_KEYS,
+  buildBaseOrganizationSlug,
+  buildOrganizationSlugCandidates,
+} from '../lib/tournament-privacy.mjs';
 import { createUsersRepo } from '../db/firestore/users.mjs';
 import { createOrgsAndMembersRepo } from '../db/firestore/orgs-and-members.mjs';
 import { createStoresRepo } from '../db/firestore/stores.mjs';
@@ -514,5 +518,98 @@ describe('Additive Store Onboarding, Level 0, Level 1 Verification & Google-only
     ).json();
     assert.equal(phoneConfirm.ok, true);
     assert.equal(phoneConfirm.store.verificationLevel, 'owner_verified');
+  });
+
+  it('auto-generates unique public slugs and validates availability via slug-check', async () => {
+    // Unit checks on slug candidate generation
+    assert.equal(buildBaseOrganizationSlug('Jose Doyague', 'josedoy97@gmail.com'), 'jose-doyague');
+    assert.equal(buildBaseOrganizationSlug('Mi tienda', 'josedoy97@gmail.com'), 'josedoy97');
+    assert.equal(buildBaseOrganizationSlug('mi@correo.es', 'player.one@gmail.com'), 'player-one');
+    const cands = buildOrganizationSlugCandidates({
+      name: 'Jose Doyague',
+      email: 'josedoy97@gmail.com',
+      organizationId: 'org_u-org',
+    });
+    assert.ok(cands.length >= 5);
+    assert.ok(cands.every((c) => !c.includes('@') && !c.includes('gmail')));
+    assert.equal(cands[0], 'jose-doyague');
+    assert.ok(cands.includes('jose-doyague-97'));
+
+    const orgH = {
+      Authorization: 'Bearer tok-google-org',
+      'Content-Type': 'application/json',
+    };
+    const storeH = {
+      Authorization: 'Bearer tok-google-store',
+      'Content-Type': 'application/json',
+    };
+
+    // Clear previous test's slug so we verify suggestedSlug generation on unset slug
+    const clearRes = await fetch(`${baseUrl}/api/account/organization`, {
+      method: 'PATCH',
+      headers: orgH,
+      body: JSON.stringify({ slug: null, listed: false }),
+    });
+    assert.equal(clearRes.status, 200);
+
+    // GET /api/account/organization suggests a unique slug when unset
+    const getOrgRes = await fetch(`${baseUrl}/api/account/organization`, { headers: orgH });
+    const getOrg = await getOrgRes.json();
+    assert.equal(getOrgRes.status, 200);
+    assert.equal(getOrg.ok, true);
+    assert.equal(getOrg.organization.slug, null);
+    assert.ok(getOrg.organization.suggestedSlug);
+    assert.equal(getOrg.organization.suggestedSlug.includes('@'), false);
+
+    // Unused valid slug -> available
+    const availRes = await (
+      await fetch(`${baseUrl}/api/account/organization/slug-check?slug=organizador-madrid-test`, {
+        headers: orgH,
+      })
+    ).json();
+    assert.equal(availRes.ok, true);
+    assert.equal(availRes.valid, true);
+    assert.equal(availRes.available, true);
+
+    // Reserved slug -> invalid
+    const reservedRes = await (
+      await fetch(`${baseUrl}/api/account/organization/slug-check?slug=admin`, {
+        headers: orgH,
+      })
+    ).json();
+    assert.equal(reservedRes.ok, true);
+    assert.equal(reservedRes.valid, false);
+    assert.equal(reservedRes.available, false);
+
+    // Another org claims slug 'la-forja-unica'
+    const claimRes = await fetch(`${baseUrl}/api/account/organization`, {
+      method: 'PATCH',
+      headers: storeH,
+      body: JSON.stringify({ name: 'La Forja Unica', slug: 'la-forja-unica', listed: true }),
+    });
+    assert.equal(claimRes.status, 200);
+
+    // First org sees it as unavailable + gets a free suggestedSlug
+    const takenRes = await (
+      await fetch(
+        `${baseUrl}/api/account/organization/slug-check?slug=la-forja-unica&name=La+Forja+Unica`,
+        { headers: orgH }
+      )
+    ).json();
+    assert.equal(takenRes.ok, true);
+    assert.equal(takenRes.valid, true);
+    assert.equal(takenRes.available, false);
+    assert.ok(takenRes.suggestedSlug && takenRes.suggestedSlug !== 'la-forja-unica');
+
+    // Owning org sees its own slug as available + ownedBySelf
+    const selfRes = await (
+      await fetch(`${baseUrl}/api/account/organization/slug-check?slug=la-forja-unica`, {
+        headers: storeH,
+      })
+    ).json();
+    assert.equal(selfRes.ok, true);
+    assert.equal(selfRes.valid, true);
+    assert.equal(selfRes.available, true);
+    assert.equal(selfRes.ownedBySelf, true);
   });
 });

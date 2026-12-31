@@ -186,6 +186,10 @@
 .org-profile-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .org-listed-wrap { align-self: end; min-height: 34px; }
 .org-profile-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.org-slug-hint { font-size: 11px; min-height: 15px; line-height: 1.3; }
+.org-slug-hint.is-ok { color: var(--positive); }
+.org-slug-hint.is-err { color: var(--danger); }
+.org-slug-hint.is-pending { color: var(--text-muted); }
 
 @media (max-width: 960px) {
   .mgr-grid { grid-template-columns: 1fr; }
