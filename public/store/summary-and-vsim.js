@@ -5,6 +5,7 @@ export function createSummaryAndVsimController({
   els,
   getState,
   isUserAuthenticated,
+  canUseStoreVouchers = () => true,
   getVsimCollapsed,
   getTiersSectionCollapsed,
   getCreditAutoApplied,
@@ -146,16 +147,21 @@ export function createSummaryAndVsimController({
     const creditAutoApplied = getCreditAutoApplied();
     const vsimCustomShares = getVsimCustomShares();
 
+    els.prizePanelsBody?.classList.toggle('hidden', tiersSectionCollapsed);
+    const panelsSection = $('prize-panels-section');
+    panelsSection?.classList.toggle('is-collapsed', tiersSectionCollapsed);
+    els.btnToggleTiersSection?.setAttribute('aria-expanded', tiersSectionCollapsed ? 'false' : 'true');
+
+    if (!canUseStoreVouchers()) {
+      els.voucherSimCard.classList.add('hidden');
+      return;
+    }
+
     els.voucherSimCard.classList.remove('hidden');
 
     els.vsimBody?.classList.toggle('hidden', vsimCollapsed);
     els.voucherSimCard.classList.toggle('is-collapsed', vsimCollapsed);
     els.btnToggleVsim?.setAttribute('aria-expanded', vsimCollapsed ? 'false' : 'true');
-
-    els.prizePanelsBody?.classList.toggle('hidden', tiersSectionCollapsed);
-    const panelsSection = $('prize-panels-section');
-    panelsSection?.classList.toggle('is-collapsed', tiersSectionCollapsed);
-    els.btnToggleTiersSection?.setAttribute('aria-expanded', tiersSectionCollapsed ? 'false' : 'true');
 
     const { eq } = computeCreditEquilibrium(result.entryFee);
     const sim = eq.sim;

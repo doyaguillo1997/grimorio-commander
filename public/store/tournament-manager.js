@@ -62,6 +62,7 @@ export function createTournamentManagerController({
   updateTournamentStatus,
   updateTournamentRules,
   updateTournamentVisibility,
+  isStoreActivated = () => true,
   onEditTournamentInCreator,
   onOpenOrgProfile,
   refreshHistoryCount,
@@ -279,7 +280,9 @@ export function createTournamentManagerController({
       const tdKind = document.createElement('td');
       const kindSel = document.createElement('select');
       kindSel.className = 'mac-select mgr-edit-sel';
+      const allowVouchers = isStoreActivated();
       for (const [k, label] of PRIZE_KIND_LABELS) {
+        if (k === 'voucher' && !allowVouchers && row.kind !== 'voucher') continue;
         const opt = new Option(label, k);
         if (row.kind === k) opt.selected = true;
         kindSel.appendChild(opt);
@@ -659,15 +662,28 @@ export function createTournamentManagerController({
   els.mgrEditEntry?.addEventListener('input', renderKpis);
   els.mgrEditCapacity?.addEventListener('input', renderKpis);
   els.btnMgrAddPrize?.addEventListener('click', () => {
-    editPrizes.push({
-      id: makeId(),
-      kind: 'voucher',
-      place: '1º',
-      name: 'Vale tienda',
-      qty: 1,
-      _market: 10,
-      _cost: 6,
-    });
+    const allowVouchers = isStoreActivated();
+    editPrizes.push(
+      allowVouchers
+        ? {
+            id: makeId(),
+            kind: 'voucher',
+            place: '1º',
+            name: 'Vale tienda',
+            qty: 1,
+            _market: 10,
+            _cost: 6,
+          }
+        : {
+            id: makeId(),
+            kind: 'sealed',
+            place: '1º',
+            name: 'Premio',
+            qty: 1,
+            _market: 10,
+            _cost: 10,
+          }
+    );
     renderEditPrizes();
     renderKpis();
   });

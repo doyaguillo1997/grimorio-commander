@@ -426,8 +426,38 @@ function syncGuestComposerTabs() {
   els.tabRaffle?.classList.toggle('hidden', activeAddTab !== 'raffle');
 }
 
+function canUseStoreVouchers() {
+  return !isUserAuthenticated() || Boolean(accountStoreState.storeActivated);
+}
+
+function syncVoucherPrizeUI() {
+  const allowVouchers = canUseStoreVouchers();
+  const voucherTabBtn = document.querySelector('[data-add-tab="voucher"]');
+  if (voucherTabBtn) {
+    voucherTabBtn.textContent = allowVouchers ? 'Vales y sellado' : 'Sellado y otros';
+  }
+  const voucherKindBtn = document.querySelector('[data-vs-kind="voucher"]');
+  voucherKindBtn?.classList.toggle('hidden', !allowVouchers);
+  if (!allowVouchers && activeVsKind === 'voucher') {
+    activeVsKind = 'sealed';
+  }
+  document.querySelectorAll('[data-vs-kind]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.vsKind === activeVsKind);
+  });
+  els.vsPanelVoucher?.classList.toggle('hidden', !allowVouchers || activeVsKind !== 'voucher');
+  els.vsPanelSealed?.classList.toggle('hidden', activeVsKind !== 'sealed');
+  els.vsPanelCustom?.classList.toggle('hidden', activeVsKind !== 'custom');
+  els.voucherSimCard?.classList.toggle('hidden', !allowVouchers);
+}
+
 function syncCreditAutoPrizes() {
   const authed = isUserAuthenticated();
+  if (authed && !accountStoreState.storeActivated) {
+    creditAutoApplied = false;
+    state.prizes = state.prizes.filter((p) => !p.fromSimulator);
+    lastCreditEq = null;
+    return null;
+  }
   if (!authed && state.profitMode === 'entry') {
     state.profitMode = 'fixed';
   }
@@ -509,6 +539,9 @@ function applyAuthModeUI() {
     }
     ensureExamplePoolsLoaded();
   }
+
+  syncCreditAutoPrizes();
+  syncVoucherPrizeUI();
 
   const authedOnlyViews = new Set(['store-profile', 'manager', 'history', 'insights', 'leagues-beta', 'stock-beta', 'zone-beta']);
   if (!authed && authedOnlyViews.has(activeView)) {
@@ -708,6 +741,7 @@ const { renderSummary, renderProfitAdvice, renderVoucherSimulator } = createSumm
   els,
   getState: () => state,
   isUserAuthenticated,
+  canUseStoreVouchers,
   getVsimCollapsed: () => vsimCollapsed,
   getTiersSectionCollapsed: () => tiersSectionCollapsed,
   getCreditAutoApplied: () => creditAutoApplied,
@@ -1871,6 +1905,7 @@ els.voucherFace.addEventListener('input', updateVoucherLiveHint);
 els.voucherMargin.addEventListener('input', updateVoucherLiveHint);
 
 els.btnAddVoucher.addEventListener('click', () => {
+  if (!canUseStoreVouchers()) return;
   const faceValue = parseNumInput(els.voucherFace);
   if (faceValue === null || faceValue <= 0) {
     els.voucherFace.focus();
@@ -2098,6 +2133,7 @@ function syncStoreAccessUI() {
     }
   }
   syncRailAccountSubtitle();
+  syncVoucherPrizeUI();
 }
 
 async function refreshAccountStoreState() {
@@ -2113,6 +2149,9 @@ async function refreshAccountStoreState() {
     organization: organization || null,
   };
   syncStoreAccessUI();
+  if (activeView === 'designer') {
+    render();
+  }
   if (activeView === 'store-profile' && store) {
     storeProfileCtrl.renderStoreView(store, store.latestVerificationRequest || null);
   }
@@ -2526,6 +2565,7 @@ const managerCtrl = createTournamentManagerController({
   updateTournamentStatus,
   updateTournamentRules,
   updateTournamentVisibility,
+  isStoreActivated: () => Boolean(accountStoreState.storeActivated),
   onEditTournamentInCreator: (item) => loadTournamentIntoDesigner(item, { asEdit: true }),
   onOpenOrgProfile: () => openAuthDialog(false),
   refreshHistoryCount,

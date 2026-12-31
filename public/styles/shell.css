@@ -271,31 +271,23 @@
   filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.45));
 }
 
-.rail-settings-popover::before {
-  content: "";
-  position: absolute;
-  left: -9px;
-  bottom: 16px;
-  width: 0;
-  height: 0;
-  border-style: solid;
-  border-width: 9px 9px 9px 0;
-  border-color: transparent var(--accent) transparent transparent;
-}
-
 .rail-settings-popover::after {
   content: "";
   position: absolute;
-  left: -7px;
-  bottom: 18px;
-  width: 0;
-  height: 0;
-  border-style: solid;
-  border-width: 7px 7px 7px 0;
-  border-color: transparent var(--surface) transparent transparent;
+  left: -6px;
+  bottom: 19px;
+  width: 12px;
+  height: 12px;
+  background: var(--surface);
+  border-left: 1px solid var(--accent);
+  border-bottom: 1px solid var(--accent);
+  transform: rotate(45deg);
+  z-index: 2;
 }
 
 .rail-pop-body {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   gap: 8px;
