@@ -140,6 +140,25 @@
   background: var(--track-bg);
 }
 
+.play-pill-verified {
+  color: var(--positive);
+  background: var(--positive-soft);
+  border-color: rgba(52, 211, 153, 0.45);
+}
+
+.play-pill-unverified {
+  color: var(--text-secondary);
+  background: var(--surface-alt);
+  border-color: var(--border);
+}
+
+.play-store-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
 /* --- Mobile-First App Column --- */
 .play-shell {
   width: 100%;

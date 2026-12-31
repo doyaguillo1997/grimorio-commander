@@ -8,15 +8,17 @@
 // Firebase ID tokens.
 //
 // Managed server-side collections — Firestore v2 (no direct client access):
-//   - users/{uid} (identity, preferences, adminMeta status/note)
+//   - users/{uid} (identity, preferences, storeId/storeRole link, adminMeta status/note)
 //   - players/{uid} (participant profile; future active portal)
-//   - organizations/{orgId} (store/club/organizer entity, ownerUid, billing)
+//   - organizations/{orgId} (organizer/store workspace entity, ownerUid, slug, listed, billing)
+//   - stores/{storeId} (decoupled store commercial profile, address, verificationLevel, subscriptionTier — server-only)
+//   - storeVerificationRequests/{requestId} (Level 1 ownership verification requests & hashed codes — server-only)
 //   - organizations/{orgId}/tournamentFinancials/{tournamentId} (private P&L, config, metrics, notes; same id as tournaments/{tournamentId})
 //   - organizations/{orgId}/stats/{period} (precomputed org analytics: all, YYYY-MM)
 //   - organizationSlugs/{slug} (unique public slug -> organizationId reservation)
 //   - memberships/{orgId}_{uid} (active N:M org membership & role)
 //   - invitations/{orgId}_{emailDocId} (pending email invitations)
-//   - tournaments/{tournamentId} (public/operational event only; status draft|published|in_progress|closed; zero private financials)
+//   - tournaments/{tournamentId} (public/operational event only; organizerUid, storeId, status draft|published|in_progress|closed; zero private financials)
 //   - platformStats/{period} (precomputed admin platform analytics: all, YYYY-MM)
 //   - adminUsers/{emailDocId} (admin allowlist)
 //   - adminAuditLogs/{logId} (admin audit trail)

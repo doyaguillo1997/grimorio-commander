@@ -22,6 +22,9 @@ const els = {
   logoutBtn: $('btn-admin-logout'),
   navIam: $('nav-admin-iam'),
   navAudit: $('nav-admin-audit'),
+  verificationsBadge: $('admin-verifications-badge'),
+  verificationsStatusFilter: $('verifications-status-filter'),
+  verificationsTbody: $('verifications-tbody'),
   toast: $('admin-toast'),
   // Overview
   overviewKpis: $('overview-kpis'),
@@ -81,6 +84,7 @@ const VIEW_TITLES = {
   overview: 'Resumen global',
   costs: 'Costes y servicios',
   users: 'Consumo por usuario',
+  verifications: 'Verificaciones de tiendas',
   iam: 'IAM Administradores',
   audit: 'Auditoría',
 };
@@ -315,6 +319,7 @@ async function refreshActiveView({ fromAuto = false } = {}) {
     if (activeView === 'overview') await loadOverview({ isStale, silent: fromAuto });
     else if (activeView === 'costs') await loadCosts({ isStale, silent: fromAuto });
     else if (activeView === 'users') await loadUsers({ isStale });
+    else if (activeView === 'verifications') await loadVerifications({ isStale });
     else if (activeView === 'iam') await loadIam({ isStale });
     else if (activeView === 'audit') await loadAudit({ isStale });
   } finally {
@@ -798,6 +803,133 @@ async function loadIam({ isStale = () => false } = {}) {
   updateLastRefreshedLabel();
 }
 
+async function loadVerifications({ isStale = () => false } = {}) {
+  const status = els.verificationsStatusFilter?.value || 'pending_review';
+  const { ok, data } = await apiFetch(`/api/admin/verifications?status=${encodeURIComponent(status)}&limit=100`);
+  if (isStale()) return;
+  if (!ok || !data?.ok) {
+    showToast(data?.error || 'No se pudieron cargar las verificaciones.');
+    return;
+  }
+  const requests = data.requests || [];
+  if (els.verificationsBadge && status === 'pending_review') {
+    els.verificationsBadge.textContent = String(requests.length);
+  }
+  if (!els.verificationsTbody) return;
+  els.verificationsTbody.textContent = '';
+  if (requests.length === 0) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 6;
+    td.className = 'field-hint';
+    td.textContent = 'No hay solicitudes en este estado.';
+    tr.appendChild(td);
+    els.verificationsTbody.appendChild(tr);
+    return;
+  }
+  const methodLabels = {
+    google_phone: 'Teléfono oficial',
+    domain_email: 'Correo dominio',
+    social_dm: 'DM Redes',
+  };
+  const statusLabels = {
+    code_generated: ['Código generado', ''],
+    code_sent: ['Código enviado', ''],
+    pending_review: ['Pendiente', 'review'],
+    approved: ['Aprobada', 'active'],
+    rejected: ['Rechazada', 'suspended'],
+    expired: ['Caducada', ''],
+  };
+  const canManage = can('users:manage');
+
+  for (const r of requests) {
+    const tr = document.createElement('tr');
+    const tdStore = document.createElement('td');
+    const sName = document.createElement('strong');
+    sName.textContent = r.storeName || r.storeId || 'Tienda';
+    const sAddr = document.createElement('div');
+    sAddr.className = 'field-hint';
+    sAddr.textContent = r.storeAddress || '';
+    tdStore.append(sName, sAddr);
+
+    const tdMethod = document.createElement('td');
+    tdMethod.appendChild(makeBadge(methodLabels[r.method] || r.method || '—'));
+
+    const tdData = document.createElement('td');
+    const parts = [];
+    if (r.verificationCode) parts.push(`Código: ${r.verificationCode}`);
+    if (r.payload?.platform) parts.push(r.payload.platform);
+    if (r.payload?.handle) parts.push(r.payload.handle);
+    if (r.payload?.phone) parts.push(r.payload.phone);
+    if (r.payload?.googleMapsUrl) parts.push(r.payload.googleMapsUrl);
+    if (r.payload?.websiteUrl) parts.push(r.payload.websiteUrl);
+    if (r.payload?.email) parts.push(r.payload.email);
+    tdData.textContent = parts.join(' · ') || '—';
+
+    const tdDate = document.createElement('td');
+    tdDate.textContent = fmtDate(r.submittedAt || r.createdAt);
+
+    const tdStatus = document.createElement('td');
+    const [stText, stCls] = statusLabels[r.status] || [r.status || '—', ''];
+    tdStatus.appendChild(makeBadge(stText, stCls));
+    if (r.rejectionReason) {
+      const rNote = document.createElement('div');
+      rNote.className = 'field-hint';
+      rNote.textContent = r.rejectionReason;
+      tdStatus.appendChild(rNote);
+    }
+
+    const tdAct = document.createElement('td');
+    if (canManage && ['pending_review', 'code_sent', 'code_generated'].includes(r.status)) {
+      const approveBtn = document.createElement('button');
+      approveBtn.type = 'button';
+      approveBtn.className = 'mac-btn mac-btn-primary mac-btn-sm';
+      approveBtn.textContent = 'Aprobar';
+      approveBtn.addEventListener('click', async () => {
+        const res = await apiFetch(`/api/admin/verifications/${encodeURIComponent(r.id)}/decision`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ decision: 'approve' }),
+        });
+        if (!res.ok) return showToast(res.data?.error || 'No se pudo aprobar.');
+        showToast('Tienda verificada (Nivel 1).');
+        await loadVerifications();
+      });
+
+      const rejectBtn = document.createElement('button');
+      rejectBtn.type = 'button';
+      rejectBtn.className = 'mac-btn mac-btn-secondary mac-btn-sm';
+      rejectBtn.textContent = 'Rechazar';
+      rejectBtn.addEventListener('click', async () => {
+        const reason = window.prompt('Motivo del rechazo (opcional):', '') ?? null;
+        if (reason === null) return;
+        const res = await apiFetch(`/api/admin/verifications/${encodeURIComponent(r.id)}/decision`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ decision: 'reject', reason }),
+        });
+        if (!res.ok) return showToast(res.data?.error || 'No se pudo rechazar.');
+        showToast('Solicitud rechazada.');
+        await loadVerifications();
+      });
+      tdAct.append(approveBtn, document.createTextNode(' '), rejectBtn);
+    } else {
+      tdAct.textContent = r.reviewedBy ? `Por ${r.reviewedBy}` : '—';
+    }
+
+    tr.append(tdStore, tdMethod, tdData, tdDate, tdStatus, tdAct);
+    els.verificationsTbody.appendChild(tr);
+  }
+  updateLastRefreshedLabel();
+}
+
+async function loadPendingVerificationsBadge() {
+  const { ok, data } = await apiFetch('/api/admin/verifications?status=pending_review&limit=100');
+  if (ok && data?.ok && els.verificationsBadge) {
+    els.verificationsBadge.textContent = String((data.requests || []).length);
+  }
+}
+
 async function loadAudit({ isStale = () => false } = {}) {
   if (!can('audit:read')) return;
   const { ok, data } = await apiFetch('/api/admin/audit?limit=150');
@@ -844,6 +976,7 @@ function showShell(admin) {
   els.navAudit.classList.toggle('hidden', !can('audit:read'));
   updateAutoRefreshButton();
   setAdminView(activeView);
+  loadPendingVerificationsBadge();
   startAutoRefresh();
 }
 
@@ -918,6 +1051,7 @@ async function boot() {
   els.usersSearch?.addEventListener('input', renderUsersTable);
   els.usersTierFilter?.addEventListener('change', renderUsersTable);
   els.usersSort?.addEventListener('change', renderUsersTable);
+  els.verificationsStatusFilter?.addEventListener('change', () => loadVerifications());
 
   els.userMetaForm?.addEventListener('submit', async (e) => {
     e.preventDefault();

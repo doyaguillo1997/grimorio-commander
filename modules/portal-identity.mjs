@@ -15,6 +15,7 @@ export const PORTAL_MANIFEST = Object.freeze({
       '/api/insights',
       '/api/profile',
       '/api/account/',
+      '/api/store/',
       '/api/salt-scores',
       '/api/meta-staples',
     ]),
@@ -69,6 +70,8 @@ export function detectPortalFromPath(pathname = '/') {
     p === '/api/profile' ||
     p === '/api/account' ||
     p.startsWith('/api/account/') ||
+    p === '/api/store' ||
+    p.startsWith('/api/store/') ||
     p === '/api/salt-scores' ||
     p === '/api/meta-staples'
   ) {
@@ -165,6 +168,7 @@ export function resolvePortalRole({
 export function createPortalAuthGuards({
   store,
   authRequired,
+  allowEmailPasswordAuth = false,
   ownerEmails,
   playerAllowedEmails = new Set(),
   workspaceRoles,
@@ -200,6 +204,26 @@ export function createPortalAuthGuards({
       sendJson(req, res, 401, { ok: false, error: 'Sesión inválida o caducada' }, { corsHeaders, extraHeaders });
       return null;
     }
+  }
+
+  async function requireStoreUser(req, res, corsHeaders, opts = {}) {
+    const user = await requireUser(req, res, corsHeaders, opts);
+    if (!user) return null;
+    if (authRequired && !allowEmailPasswordAuth && user.signInProvider !== 'google.com') {
+      sendJson(
+        req,
+        res,
+        403,
+        {
+          ok: false,
+          code: 'google_signin_required',
+          error: 'Actualmente el acceso solo está disponible con cuenta de Google.',
+        },
+        { corsHeaders, extraHeaders: opts.extraHeaders || {} }
+      );
+      return null;
+    }
+    return user;
   }
 
   async function ensureAccountNotSuspended(req, res, targetUid, corsHeaders) {
@@ -510,6 +534,7 @@ export function createPortalAuthGuards({
 
   return {
     requireUser,
+    requireStoreUser,
     ensureAccountNotSuspended,
     resolveWorkspaceAccess,
     resolveAdminIdentity,

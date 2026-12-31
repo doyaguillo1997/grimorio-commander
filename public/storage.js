@@ -373,6 +373,203 @@ export async function fetchOrganizationProfile() {
   }
 }
 
+export async function fetchAccountOrganizationFull() {
+  if (API_BASE === null) return { organization: null, store: null };
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(`${API_BASE}/api/account/organization`, {}, 8000);
+    if (!ok || !data) return { organization: null, store: null };
+    return {
+      organization: data.organization || null,
+      store: data.store || null,
+    };
+  } catch {
+    return { organization: null, store: null };
+  }
+}
+
+export async function activateStoreProfile(payload = {}) {
+  if (API_BASE === null) return { ok: false, error: 'Servicio no disponible' };
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(
+      `${API_BASE}/api/store/activate`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      15000
+    );
+    return {
+      ok: Boolean(ok && data?.ok),
+      store: data?.store || null,
+      organization: data?.organization || null,
+      progressPct: data?.progressPct ?? 0,
+      error: data?.error || (ok ? '' : 'No se pudo activar el perfil de tienda.'),
+    };
+  } catch {
+    return { ok: false, error: 'Error de conexión al activar el perfil de tienda.' };
+  }
+}
+
+export async function updateStoreProfile(patch = {}) {
+  if (API_BASE === null) return { ok: false, error: 'Servicio no disponible' };
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(
+      `${API_BASE}/api/store/profile`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      },
+      15000
+    );
+    return {
+      ok: Boolean(ok && data?.ok),
+      store: data?.store || null,
+      error: data?.error || (ok ? '' : 'No se pudo actualizar la tienda.'),
+    };
+  } catch {
+    return { ok: false, error: 'Error de conexión al actualizar la tienda.' };
+  }
+}
+
+export async function fetchStoreVerification() {
+  if (API_BASE === null) return { ok: false, store: null, progressPct: 0, latestRequest: null };
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(`${API_BASE}/api/store/verification`, {}, 10000);
+    return ok && data?.ok
+      ? {
+          ok: true,
+          store: data.store || null,
+          progressPct: data.progressPct ?? 0,
+          latestRequest: data.latestRequest || null,
+        }
+      : { ok: false, store: null, progressPct: 0, latestRequest: null };
+  } catch {
+    return { ok: false, store: null, progressPct: 0, latestRequest: null };
+  }
+}
+
+export async function requestGooglePhoneVerification(payload = {}) {
+  if (API_BASE === null) return { ok: false, error: 'Servicio no disponible' };
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(
+      `${API_BASE}/api/store/verification/google-phone/request`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      15000
+    );
+    return ok && data?.ok
+      ? { ok: true, ...data }
+      : { ok: false, error: data?.error || 'No se pudo solicitar la verificación por teléfono.' };
+  } catch {
+    return { ok: false, error: 'Error de conexión.' };
+  }
+}
+
+export async function confirmGooglePhoneVerification(payload = {}) {
+  if (API_BASE === null) return { ok: false, error: 'Servicio no disponible' };
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(
+      `${API_BASE}/api/store/verification/google-phone/confirm`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      15000
+    );
+    return ok && data?.ok
+      ? { ok: true, ...data }
+      : { ok: false, error: data?.error || 'Código incorrecto o caducado.' };
+  } catch {
+    return { ok: false, error: 'Error de conexión.' };
+  }
+}
+
+export async function requestDomainEmailVerification(payload = {}) {
+  if (API_BASE === null) return { ok: false, error: 'Servicio no disponible' };
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(
+      `${API_BASE}/api/store/verification/domain-email/request`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      15000
+    );
+    return ok && data?.ok
+      ? { ok: true, ...data }
+      : { ok: false, error: data?.error || 'No se pudo solicitar la verificación por dominio.' };
+  } catch {
+    return { ok: false, error: 'Error de conexión.' };
+  }
+}
+
+export async function confirmDomainEmailVerification(payload = {}) {
+  if (API_BASE === null) return { ok: false, error: 'Servicio no disponible' };
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(
+      `${API_BASE}/api/store/verification/domain-email/confirm`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      15000
+    );
+    return ok && data?.ok
+      ? { ok: true, ...data }
+      : { ok: false, error: data?.error || 'Código incorrecto o caducado.' };
+  } catch {
+    return { ok: false, error: 'Error de conexión.' };
+  }
+}
+
+export async function startSocialDmVerification(payload = {}) {
+  if (API_BASE === null) return { ok: false, error: 'Servicio no disponible' };
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(
+      `${API_BASE}/api/store/verification/social-dm/start`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      15000
+    );
+    return ok && data?.ok
+      ? { ok: true, ...data }
+      : { ok: false, error: data?.error || 'No se pudo generar el código temporal.' };
+  } catch {
+    return { ok: false, error: 'Error de conexión.' };
+  }
+}
+
+export async function submitSocialDmVerification(payload = {}) {
+  if (API_BASE === null) return { ok: false, error: 'Servicio no disponible' };
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(
+      `${API_BASE}/api/store/verification/social-dm/submit`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      15000
+    );
+    return ok && data?.ok
+      ? { ok: true, ...data }
+      : { ok: false, error: data?.error || 'No se pudo enviar la solicitud de revisión.' };
+  } catch {
+    return { ok: false, error: 'Error de conexión.' };
+  }
+}
+
 export async function updateOrganizationProfile(patch = {}) {
   if (API_BASE === null) return { ok: false, error: 'Servicio no disponible' };
   try {

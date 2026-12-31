@@ -553,6 +553,66 @@ export function createAdminModule({
       }
     }
 
+    if (req.method === 'GET' && pathname === '/api/admin/verifications') {
+      const admin = await requireAdmin(req, res, corsHeaders, 'users:read');
+      if (!admin) return true;
+      if (typeof store.listStoreVerificationRequests !== 'function') {
+        sendJson(req, res, 200, { ok: true, requests: [] }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+        return true;
+      }
+      const status = String(url.searchParams.get('status') || 'all').trim().toLowerCase();
+      const limit = Math.min(200, Math.max(1, Math.trunc(Number(url.searchParams.get('limit')) || 100)));
+      const requests = await store.listStoreVerificationRequests({ status, limit });
+      sendJson(req, res, 200, { ok: true, requests }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+      return true;
+    }
+
+    const verifDecisionMatch = pathname.match(/^\/api\/admin\/verifications\/([^/]+)\/decision$/);
+    if (req.method === 'POST' && verifDecisionMatch) {
+      const admin = await requireAdmin(req, res, corsHeaders, 'users:manage');
+      if (!admin) return true;
+      if (typeof store.decideStoreVerificationRequest !== 'function') {
+        sendJson(req, res, 501, { ok: false, error: 'Verificaciones no soportadas en este backend' }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+        return true;
+      }
+      if (!isJsonContentType(req)) {
+        sendJson(req, res, 415, { ok: false, error: 'Content-Type debe ser application/json' }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+        return true;
+      }
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch (err) {
+        sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, {
+          corsHeaders,
+          extraHeaders: { ...adminNoIndexHeaders, ...(err.statusCode === 413 ? { Connection: 'close' } : {}) },
+        });
+        return true;
+      }
+      try {
+        const result = await store.decideStoreVerificationRequest(verifDecisionMatch[1], {
+          decision: body.decision,
+          reason: body.reason || '',
+          actorEmail: admin.email,
+        });
+        await auditLog(
+          body.decision === 'approve' ? 'store.verification_approved' : 'store.verification_rejected',
+          admin,
+          result.store?.name || result.request?.storeId || verifDecisionMatch[1],
+          {
+            requestId: result.request?.id,
+            storeId: result.request?.storeId,
+            method: result.request?.method,
+            ...(body.reason ? { reason: String(body.reason).slice(0, 200) } : {}),
+          }
+        );
+        sendJson(req, res, 200, { ok: true, ...result }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+      } catch (err) {
+        sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, { corsHeaders, extraHeaders: adminNoIndexHeaders });
+      }
+      return true;
+    }
+
     if (req.method === 'GET' && pathname === '/api/admin/audit') {
       const admin = await requireAdmin(req, res, corsHeaders, 'audit:read');
       if (!admin) return true;

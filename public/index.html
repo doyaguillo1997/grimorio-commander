@@ -46,10 +46,15 @@
                 <button type="button" class="subnav-tab" data-view="insights" role="tab" aria-selected="false">Analítica</button>
               </div>
             </div>
-            <button type="button" class="rail-nav-btn" data-view="leagues-beta" role="tab" aria-selected="false">Ligas <span class="beta-pill">Beta</span></button>
-            <button type="button" class="rail-nav-btn" data-view="stock-beta" role="tab" aria-selected="false">Inventario <span class="beta-pill">Beta</span></button>
-            <button type="button" class="rail-nav-btn" data-view="zone-beta" role="tab" aria-selected="false">Torneos en tu zona <span class="beta-pill">Beta</span></button>
+            <button type="button" class="rail-nav-btn hidden" data-store-only="true" data-view="store-profile" role="tab" aria-selected="false">Perfil de tienda <span class="count-pill" id="store-progress-pill">25%</span></button>
+            <button type="button" class="rail-nav-btn hidden" data-store-only="true" data-view="leagues-beta" role="tab" aria-selected="false">Ligas <span class="beta-pill">Beta</span></button>
+            <button type="button" class="rail-nav-btn hidden" data-store-only="true" data-view="stock-beta" role="tab" aria-selected="false">Inventario <span class="beta-pill">Beta</span></button>
+            <button type="button" class="rail-nav-btn hidden" data-store-only="true" data-view="zone-beta" role="tab" aria-selected="false">Torneos en tu zona <span class="beta-pill">Beta</span></button>
             <button type="button" class="rail-nav-btn" data-view="tutorial" role="tab" aria-selected="false">Tutorial</button>
+            <div id="rail-store-cta" class="rail-store-cta hidden">
+              <p>¿Eres una tienda? Activa tu perfil de tienda y accede a mejores funciones con el Plan Pro (gratis durante la beta).</p>
+              <button type="button" id="btn-rail-activate-store" class="mac-btn mac-btn-primary mac-btn-sm">Activar perfil de tienda</button>
+            </div>
           </nav>
 
           <div class="rail-footer">
@@ -84,7 +89,7 @@
             </p>
             <div class="landing-ctas">
               <button type="button" class="mac-btn mac-btn-primary landing-cta-btn" data-landing-go="designer">Abrir calculadora</button>
-              <button type="button" class="mac-btn mac-btn-secondary landing-cta-btn" data-landing-auth="register">Crear cuenta gratis</button>
+              <button type="button" class="mac-btn mac-btn-secondary landing-cta-btn" data-landing-auth="register">Continuar con Google</button>
               <button type="button" class="mac-btn mac-btn-toolbar landing-cta-btn" data-landing-go="tutorial">Cómo funciona</button>
             </div>
           </div>
@@ -528,8 +533,7 @@
                   </p>
                 </div>
                 <div class="upgrade-cta-actions">
-                  <button type="button" class="mac-btn mac-btn-primary" data-landing-auth="register">Crear cuenta gratis</button>
-                  <button type="button" class="mac-btn mac-btn-secondary" data-landing-auth="login">Iniciar sesión</button>
+                  <button type="button" class="mac-btn mac-btn-primary" data-landing-auth="register">Continuar con Google</button>
                 </div>
               </div>
             </section>
@@ -1456,6 +1460,192 @@
           </div>
         </section>
 
+        <!-- View: Store Profile & Level 1 Verification (Store Only) -->
+        <section id="view-store-profile" class="page-view hidden" aria-label="Perfil de tienda">
+          <div class="surface-card">
+            <div class="sp-hero-head">
+              <div>
+                <h2 id="sp-store-name">Tu tienda</h2>
+                <span class="field-hint">Nivel de perfil y verificación de titularidad</span>
+              </div>
+              <div class="sp-badges">
+                <span class="badge badge-scryfall">Plan Pro · Beta gratuita</span>
+                <span id="sp-verify-badge" class="badge badge-neutral">Tienda sin verificar · Tier 0</span>
+              </div>
+            </div>
+
+            <div class="store-progress-wrap">
+              <div class="store-progress-head">
+                <span>Progreso hacia la verificación completa</span>
+                <strong id="sp-progress-pct">25%</strong>
+              </div>
+              <div class="store-progress-track">
+                <div id="sp-progress-bar" class="store-progress-fill" style="width: 25%"></div>
+              </div>
+              <span class="field-hint">Este porcentaje no bloquea ninguna función actual; te prepara para el sello oficial, vales y pagos futuros.</span>
+            </div>
+
+            <div class="store-milestones">
+              <div id="sp-step-0" class="store-milestone is-done">
+                <strong>25% · Nivel 0</strong>
+                <span>Perfil de entrada creado (nombre y dirección).</span>
+              </div>
+              <div id="sp-step-1" class="store-milestone is-active">
+                <strong>50% · Nivel 1</strong>
+                <span>Titularidad verificada por teléfono, dominio o DM social.</span>
+              </div>
+              <div class="store-milestone is-soon">
+                <strong>75% · Nivel 2 (Próximamente)</strong>
+                <span>Verificación comercial y fiscal. Necesario en el futuro para sello de Tienda Oficial.</span>
+              </div>
+              <div class="store-milestone is-soon">
+                <strong>100% · Nivel 3 (Próximamente)</strong>
+                <span>Verificación de pagos y vales. Necesario en el futuro para gestionar pagos e inscripciones.</span>
+              </div>
+            </div>
+          </div>
+
+          <div id="sp-verify-card" class="surface-card">
+            <div class="card-head">
+              <div>
+                <h3>Verificar titularidad (Nivel 1 · 50%)</h3>
+                <span class="field-hint">Las 3 vías son equivalentes: no necesitas correo con dominio propio si trabajas con Gmail.</span>
+              </div>
+            </div>
+            <div id="sp-verify-status-banner" class="sp-status-banner hidden" role="status"></div>
+
+            <div class="verify-tabs" role="tablist" aria-label="Vías de verificación Nivel 1">
+              <button type="button" class="chip active" data-verify-tab="google_phone" role="tab" aria-selected="true">Teléfono oficial (Google Maps)</button>
+              <button type="button" class="chip" data-verify-tab="domain_email" role="tab" aria-selected="false">Correo con dominio propio</button>
+              <button type="button" class="chip" data-verify-tab="social_dm" role="tab" aria-selected="false">DM redes (Instagram / Facebook)</button>
+            </div>
+
+            <div id="sp-panel-phone" class="verify-panel">
+              <div class="sp-address-grid">
+                <div class="field-stack">
+                  <label for="sp-phone-input">Teléfono público de la tienda</label>
+                  <input id="sp-phone-input" class="mac-input" type="tel" maxlength="30" placeholder="+34 600 123 456" />
+                </div>
+                <div class="field-stack">
+                  <label for="sp-maps-url">Enlace a ficha de Google Maps (opcional)</label>
+                  <input id="sp-maps-url" class="mac-input" type="url" maxlength="400" placeholder="https://maps.google.com/..." />
+                </div>
+              </div>
+              <div>
+                <button type="button" id="btn-sp-phone-req" class="mac-btn mac-btn-primary mac-btn-sm">Solicitar código SMS</button>
+              </div>
+              <div id="sp-phone-confirm-box" class="verify-confirm-box hidden">
+                <div class="field-stack">
+                  <label for="sp-phone-code">Código de 6 dígitos</label>
+                  <input id="sp-phone-code" class="mac-input" type="text" inputmode="numeric" maxlength="6" placeholder="123456" />
+                </div>
+                <button type="button" id="btn-sp-phone-confirm" class="mac-btn mac-btn-primary mac-btn-sm">Confirmar código</button>
+              </div>
+              <p id="sp-phone-hint" class="sp-hint hidden" role="status"></p>
+            </div>
+
+            <div id="sp-panel-domain" class="verify-panel hidden">
+              <div class="sp-address-grid">
+                <div class="field-stack">
+                  <label for="sp-domain-website">Web oficial de la tienda</label>
+                  <input id="sp-domain-website" class="mac-input" type="url" maxlength="200" placeholder="https://mitienda.es" />
+                </div>
+                <div class="field-stack">
+                  <label for="sp-domain-email">Correo del mismo dominio</label>
+                  <input id="sp-domain-email" class="mac-input" type="email" maxlength="160" placeholder="hola@mitienda.es" />
+                </div>
+              </div>
+              <div>
+                <button type="button" id="btn-sp-domain-req" class="mac-btn mac-btn-primary mac-btn-sm">Enviar código de verificación</button>
+              </div>
+              <div id="sp-domain-confirm-box" class="verify-confirm-box hidden">
+                <div class="field-stack">
+                  <label for="sp-domain-code">Código de 6 dígitos recibido</label>
+                  <input id="sp-domain-code" class="mac-input" type="text" inputmode="numeric" maxlength="6" placeholder="123456" />
+                </div>
+                <button type="button" id="btn-sp-domain-confirm" class="mac-btn mac-btn-primary mac-btn-sm">Validar dominio</button>
+              </div>
+              <p id="sp-domain-hint" class="sp-hint hidden" role="status"></p>
+            </div>
+
+            <div id="sp-panel-social" class="verify-panel hidden">
+              <div class="sp-address-grid">
+                <div class="field-stack">
+                  <label for="sp-social-platform">Red social oficial</label>
+                  <select id="sp-social-platform" class="mac-select">
+                    <option value="instagram" selected>Instagram</option>
+                    <option value="facebook">Facebook</option>
+                  </select>
+                </div>
+                <div class="field-stack">
+                  <label for="sp-social-handle">Perfil de la tienda (@usuario)</label>
+                  <input id="sp-social-handle" class="mac-input" type="text" maxlength="65" placeholder="@latiendamagic" />
+                </div>
+              </div>
+              <div>
+                <button type="button" id="btn-sp-social-gen" class="mac-btn mac-btn-secondary mac-btn-sm">Generar código temporal</button>
+              </div>
+              <div id="sp-social-code-box" class="verify-code-box hidden">
+                <div>
+                  <span class="field-hint">Envía este código por DM desde tu cuenta oficial:</span><br />
+                  <strong id="sp-social-code" class="verify-code-pill">VER-0000</strong>
+                </div>
+                <div class="hist-actions">
+                  <button type="button" id="btn-sp-social-copy" class="mac-btn mac-btn-secondary mac-btn-sm">Copiar</button>
+                  <button type="button" id="btn-sp-social-submit" class="mac-btn mac-btn-primary mac-btn-sm">He enviado el código por DM</button>
+                </div>
+              </div>
+              <p id="sp-social-hint" class="sp-hint hidden" role="status"></p>
+            </div>
+          </div>
+
+          <div class="surface-card">
+            <div class="card-head">
+              <div>
+                <h3>Datos comerciales de la tienda</h3>
+                <span class="field-hint">Dirección estandarizada preparada para mapas y directorio público</span>
+              </div>
+            </div>
+            <form id="sp-edit-form" class="org-profile-form">
+              <div class="sp-address-grid">
+                <div class="field-stack span-2">
+                  <label for="sp-edit-name">Nombre de la tienda</label>
+                  <input id="sp-edit-name" class="mac-input" type="text" required maxlength="120" />
+                </div>
+                <div class="field-stack span-2">
+                  <label for="sp-edit-street">Calle y número</label>
+                  <input id="sp-edit-street" class="mac-input" type="text" required maxlength="160" />
+                </div>
+                <div class="field-stack">
+                  <label for="sp-edit-postal">Código postal</label>
+                  <input id="sp-edit-postal" class="mac-input" type="text" required maxlength="24" />
+                </div>
+                <div class="field-stack">
+                  <label for="sp-edit-city">Ciudad</label>
+                  <input id="sp-edit-city" class="mac-input" type="text" required maxlength="80" />
+                </div>
+                <div class="field-stack">
+                  <label for="sp-edit-province">Provincia</label>
+                  <input id="sp-edit-province" class="mac-input" type="text" required maxlength="80" />
+                </div>
+                <div class="field-stack">
+                  <label for="sp-edit-country">País</label>
+                  <input id="sp-edit-country" class="mac-input" type="text" required maxlength="80" value="España" />
+                </div>
+              </div>
+              <label class="mac-switch-wrap mgr-switch-row">
+                <input id="sp-edit-allow-dir" type="checkbox" class="mac-switch-input" checked />
+                <span class="mac-switch" aria-hidden="true"></span>
+                <span>Permitir aparecer en el directorio público (con badge de verificación)</span>
+              </label>
+              <div class="org-profile-foot">
+                <span id="sp-edit-status" class="sp-hint hidden" role="status"></span>
+                <button type="submit" id="btn-sp-edit-save" class="mac-btn mac-btn-primary mac-btn-sm">Guardar datos de tienda</button>
+              </div>
+            </form>
+          </div>
+        </section>
+
         <!-- View 7: Native Interactive Simulated Tutorial -->
         <section id="view-tutorial" class="page-view hidden" aria-label="Tutorial interactivo de TopCut">
           <div class="surface-card tutorial-head-card">
@@ -1479,7 +1669,7 @@
                 <p class="field-hint">Crea una cuenta gratuita para ver y usar el modo Entrada fija, selección de cartas, propuestas automáticas Commander/cEDH, premios por tramos, Torneos activos, Historial privado y Analítica.</p>
               </div>
               <div class="upgrade-cta-actions">
-                <button type="button" class="mac-btn mac-btn-primary" data-landing-auth="register">Crear cuenta gratis</button>
+                <button type="button" class="mac-btn mac-btn-primary" data-landing-auth="register">Continuar con Google</button>
               </div>
             </div>
           </section>
@@ -1778,6 +1968,18 @@
           <p class="auth-user-line">Sesión iniciada como <strong id="auth-user-label"></strong></p>
           <p class="field-hint">Tus torneos, plantillas y preferencias están sincronizados de forma privada en tu cuenta. Usa el selector de tono en la cabecera para alternar entre modo oscuro y claro.</p>
 
+          <div id="account-store-cta" class="account-store-box hidden">
+            <p>¿Eres una tienda? Activa tu perfil de tienda y accede a mejores funciones con el Plan Pro (gratis durante la beta).</p>
+            <button type="button" id="btn-account-activate-store" class="mac-btn mac-btn-primary mac-btn-sm">Activar perfil de tienda</button>
+          </div>
+          <div id="account-store-active-box" class="account-store-active hidden">
+            <div>
+              <span class="badge badge-pos">Plan Pro · Beta gratuita</span>
+              <span id="account-store-label" class="field-hint"></span>
+            </div>
+            <button type="button" id="btn-account-open-store" class="mac-btn mac-btn-secondary mac-btn-sm">Ir a Perfil de tienda</button>
+          </div>
+
           <div id="iam-workspace-wrap" class="iam-section hidden">
             <label class="iam-label" for="iam-workspace-select">Cuenta activa</label>
             <select id="iam-workspace-select" class="mac-select"></select>
@@ -1852,29 +2054,72 @@
 
         <div id="auth-signed-out-panel" class="auth-panel">
           <button type="button" id="btn-auth-google" class="mac-btn mac-btn-primary auth-google-btn">Continuar con Google</button>
-          <div class="auth-divider"><span>o con email</span></div>
+          <div id="auth-email-section" class="hidden">
+            <div class="auth-divider"><span>o con email</span></div>
 
-          <form id="auth-email-form" class="auth-form">
-            <div class="field-stack hidden" id="auth-name-group">
-              <label for="auth-name">Nombre visible</label>
-              <input id="auth-name" class="mac-input" type="text" maxlength="80" placeholder="Tu nombre o tienda" />
-            </div>
-            <div class="field-stack">
-              <label for="auth-email">Email</label>
-              <input id="auth-email" class="mac-input" type="email" required placeholder="tu@email.com" />
-            </div>
-            <div class="field-stack">
-              <label for="auth-password">Contraseña</label>
-              <input id="auth-password" class="mac-input" type="password" required minlength="6" placeholder="Mínimo 6 caracteres" />
-            </div>
-            <p id="auth-error" class="auth-error hidden" role="alert"></p>
-            <div class="auth-actions">
-              <button type="submit" id="btn-auth-submit" class="mac-btn mac-btn-primary">Entrar</button>
-              <button type="button" id="btn-auth-toggle-mode" class="mac-btn mac-btn-secondary">Crear cuenta</button>
-            </div>
-          </form>
+            <form id="auth-email-form" class="auth-form">
+              <div class="field-stack hidden" id="auth-name-group">
+                <label for="auth-name">Nombre visible</label>
+                <input id="auth-name" class="mac-input" type="text" maxlength="80" placeholder="Tu nombre o tienda" />
+              </div>
+              <div class="field-stack">
+                <label for="auth-email">Email</label>
+                <input id="auth-email" class="mac-input" type="email" required placeholder="tu@email.com" />
+              </div>
+              <div class="field-stack">
+                <label for="auth-password">Contraseña</label>
+                <input id="auth-password" class="mac-input" type="password" required minlength="6" placeholder="Mínimo 6 caracteres" />
+              </div>
+              <p id="auth-error" class="auth-error hidden" role="alert"></p>
+              <div class="auth-actions">
+                <button type="submit" id="btn-auth-submit" class="mac-btn mac-btn-primary">Entrar</button>
+                <button type="button" id="btn-auth-toggle-mode" class="mac-btn mac-btn-secondary">Crear cuenta</button>
+              </div>
+            </form>
+          </div>
         </div>
       </div>
+    </dialog>
+
+    <!-- Activate Store Profile Dialog (Level 0) -->
+    <dialog id="activate-store-dialog" class="save-dialog">
+      <form id="activate-store-form" class="dialog-inner" method="dialog">
+        <div class="dialog-head">
+          <strong>Activar perfil de tienda (Nivel 0)</strong>
+          <button type="button" id="activate-store-close" class="mac-btn mac-btn-secondary mac-btn-sm">Cancelar</button>
+        </div>
+        <p class="field-hint">Desbloquea al instante las funciones de tienda con el <strong>Plan Pro (gratis durante la beta)</strong> sin esperas. Podrás completar la verificación de titularidad después.</p>
+        <div class="sp-address-grid">
+          <div class="field-stack span-2">
+            <label for="act-store-name">Nombre de la tienda</label>
+            <input id="act-store-name" class="mac-input" type="text" required maxlength="120" placeholder="Ej. La Forja del Dado" />
+          </div>
+          <div class="field-stack span-2">
+            <label for="act-store-street">Calle y número</label>
+            <input id="act-store-street" class="mac-input" type="text" required maxlength="160" placeholder="Ej. Calle Mayor 14" />
+          </div>
+          <div class="field-stack">
+            <label for="act-store-postal">Código postal</label>
+            <input id="act-store-postal" class="mac-input" type="text" required maxlength="24" placeholder="28013" />
+          </div>
+          <div class="field-stack">
+            <label for="act-store-city">Ciudad</label>
+            <input id="act-store-city" class="mac-input" type="text" required maxlength="80" placeholder="Madrid" />
+          </div>
+          <div class="field-stack">
+            <label for="act-store-province">Provincia</label>
+            <input id="act-store-province" class="mac-input" type="text" required maxlength="80" placeholder="Madrid" />
+          </div>
+          <div class="field-stack">
+            <label for="act-store-country">País</label>
+            <input id="act-store-country" class="mac-input" type="text" required maxlength="80" value="España" />
+          </div>
+        </div>
+        <p id="act-store-error" class="auth-error hidden" role="alert"></p>
+        <div class="dialog-foot">
+          <button type="submit" id="btn-confirm-activate-store" class="mac-btn mac-btn-primary">Activar tienda (Plan Pro Beta gratis)</button>
+        </div>
+      </form>
     </dialog>
 
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>

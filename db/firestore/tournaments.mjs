@@ -449,18 +449,25 @@ export function createTournamentsRepo({
     const eventRef = db.collection(TOURNAMENTS_COLLECTION).doc();
     const finRef = getFinancialRef(orgId, eventRef.id);
 
-    const { eventDoc, financialDoc } = splitTournamentRecord(doc, {
-      tournamentId: eventRef.id,
-      organizationId: orgId,
-      organizationSlug: org?.slug || '',
-      organizationName: org?.name || '',
-      organizationListed: Boolean(org?.listed),
-      zoneCode: org?.zoneCode || '',
-      createdByUid: creatorUid,
-      status,
-      defaultPublicVisibility: org?.defaultPublicVisibility,
-      now,
-    });
+    const { eventDoc, financialDoc } = splitTournamentRecord(
+      {
+        ...doc,
+        organizerUid: creatorUid,
+        storeId: org?.storeId || null,
+      },
+      {
+        tournamentId: eventRef.id,
+        organizationId: orgId,
+        organizationSlug: org?.slug || '',
+        organizationName: org?.name || '',
+        organizationListed: Boolean(org?.listed),
+        zoneCode: org?.zoneCode || '',
+        createdByUid: creatorUid,
+        status,
+        defaultPublicVisibility: org?.defaultPublicVisibility,
+        now,
+      }
+    );
 
     const period = String(eventDoc.playedAt || '').slice(0, 7);
     const statsDelta = buildStatsDelta(eventDoc, financialDoc, 1);

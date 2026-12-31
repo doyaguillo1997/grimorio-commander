@@ -361,8 +361,21 @@ function buildOrganizerCard(org, { isLinkedSection = false } = {}) {
   toggle.setAttribute('aria-expanded', String(isOpen));
 
   const info = el('div', 'play-store-info');
+  const titleRow = el('div', 'play-store-title-row');
+  const tier = Number(org.verificationTier) || 0;
+  const fallbackLabel =
+    org.isStore || org.type === 'store'
+      ? 'Tienda sin verificar · Tier 0'
+      : 'Organizador sin verificar';
+  const verifyLabel = org.verificationBadgeLabel || fallbackLabel;
+  const verifyPill = el(
+    'span',
+    `play-pill play-pill-compact ${tier >= 1 ? 'play-pill-verified' : 'play-pill-unverified'}`,
+    verifyLabel
+  );
+  titleRow.append(el('span', 'play-store-title', org.name || 'Organizador'), verifyPill);
   info.append(
-    el('span', 'play-store-title', org.name || 'Organizador'),
+    titleRow,
     el('span', 'play-store-meta', [org.type, org.city, org.zoneCode].filter(Boolean).join(' · ') || 'Organizador')
   );
 

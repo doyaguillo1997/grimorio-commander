@@ -32,8 +32,20 @@ function createMockMultiUserStore() {
   let seq = 1;
 
   const tokens = {
-    'token-alice': { uid: 'alice', email: 'alice@example.com', email_verified: true, name: 'Alice' },
-    'token-bob': { uid: 'bob', email: 'bob@example.com', email_verified: true, name: 'Bob' },
+    'token-alice': {
+      uid: 'alice',
+      email: 'alice@example.com',
+      email_verified: true,
+      name: 'Alice',
+      firebase: { sign_in_provider: 'google.com' },
+    },
+    'token-bob': {
+      uid: 'bob',
+      email: 'bob@example.com',
+      email_verified: true,
+      name: 'Bob',
+      firebase: { sign_in_provider: 'google.com' },
+    },
   };
 
   return {

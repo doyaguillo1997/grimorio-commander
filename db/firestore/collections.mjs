@@ -3,6 +3,8 @@ import { emailToDocId } from '../../lib/admin-metrics.mjs';
 export const USERS_COLLECTION = 'users';
 export const PLAYERS_COLLECTION = 'players';
 export const ORGANIZATIONS_COLLECTION = 'organizations';
+export const STORES_COLLECTION = 'stores';
+export const STORE_VERIFICATION_REQUESTS_COLLECTION = 'storeVerificationRequests';
 export const ORGANIZATION_SLUGS_COLLECTION = 'organizationSlugs';
 export const MEMBERSHIPS_COLLECTION = 'memberships';
 export const INVITATIONS_COLLECTION = 'invitations';
@@ -30,6 +32,12 @@ export function defaultOrgIdForUser(uid) {
   const clean = String(uid || '').trim();
   if (!clean) throw new Error('uid requerido');
   return clean.startsWith('org_') ? clean : `org_${clean}`;
+}
+
+export function defaultStoreIdForOrg(organizationId) {
+  const clean = String(organizationId || '').trim().replace(/^org_/, '');
+  if (!clean) throw new Error('organizationId requerido');
+  return `st_${clean}`;
 }
 
 export function membershipDocId(organizationId, uid) {

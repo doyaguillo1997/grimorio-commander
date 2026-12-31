@@ -11,6 +11,10 @@ import {
   sanitizePublicOrganizerName,
   sanitizePublicPrize,
 } from '../lib/tournament-privacy.mjs';
+import {
+  computePublicVerificationMeta,
+  computeVerificationProgressPct,
+} from '../lib/store-verification.mjs';
 import { buildJoinQrPayload, buildJoinQrSvg } from '../lib/join-codes.mjs';
 import { defaultOrgIdForUser } from '../db/firestore/collections.mjs';
 import {
@@ -255,6 +259,8 @@ function fallbackNormalizeTournament(body = {}) {
  */
 export function createStoreModule({
   store,
+  env = process.env,
+  fetchImpl,
   requireUser,
   ensureAccountNotSuspended,
   resolveWorkspaceAccess,
@@ -274,10 +280,47 @@ export function createStoreModule({
       pathname === '/api/account/store-players' ||
       pathname === '/api/account/members' ||
       pathname.startsWith('/api/account/members/') ||
+      pathname === '/api/store' ||
+      pathname.startsWith('/api/store/') ||
       pathname === '/api/tournaments' ||
       pathname.startsWith('/api/tournaments/') ||
       pathname === '/api/insights'
     );
+  }
+
+  async function buildOrganizationView(ws, user, org, storeDoc) {
+    const verifyMeta = computePublicVerificationMeta({
+      ...(org || {}),
+      storeId: storeDoc?.id || org?.storeId || null,
+      type: storeDoc ? 'store' : org?.type || 'organizer',
+      verificationLevel: storeDoc?.verificationLevel || org?.verificationLevel || 'unverified',
+    });
+    const progressPct = computeVerificationProgressPct(storeDoc);
+    return {
+      organizationId: ws.organizationId,
+      slug: org?.slug || null,
+      listed: Boolean(org?.listed),
+      allowInPublicDirectory: org?.allowInPublicDirectory !== false,
+      name: sanitizePublicOrganizerName(org?.name || (!ws.isShared ? user.displayName : ''), 'Mi espacio'),
+      type: storeDoc ? 'store' : org?.type || 'organizer',
+      storeId: storeDoc?.id || org?.storeId || null,
+      storeActivated: Boolean(storeDoc),
+      verificationLevel: verifyMeta.verificationLevel,
+      verificationTier: verifyMeta.verificationTier,
+      verificationBadgeLabel: verifyMeta.verificationBadgeLabel,
+      verificationProgressPct: progressPct,
+      city: org?.city || '',
+      country: org?.country || '',
+      zoneCode: org?.zoneCode || '',
+      description: org?.description || '',
+      logoUrl: org?.logoUrl || '',
+      currency: org?.currency || 'eur',
+      defaultPublicVisibility: normalizeTournamentPublicVisibility(
+        org?.defaultPublicVisibility,
+        DEFAULT_TOURNAMENT_PUBLIC_VISIBILITY
+      ),
+      workspaceRole: ws.role,
+    };
   }
 
   async function handle(req, res, url, pathname, corsHeaders) {
@@ -407,25 +450,25 @@ export function createStoreModule({
           typeof store.getOrganization === 'function'
             ? await store.getOrganization(ws.organizationId)
             : null;
-        const organization = {
-          organizationId: ws.organizationId,
-          slug: org?.slug || null,
-          listed: Boolean(org?.listed),
-          name: sanitizePublicOrganizerName(org?.name || (!ws.isShared ? user.displayName : ''), 'Mi tienda'),
-          type: org?.type || 'store',
-          city: org?.city || '',
-          country: org?.country || '',
-          zoneCode: org?.zoneCode || '',
-          description: org?.description || '',
-          logoUrl: org?.logoUrl || '',
-          currency: org?.currency || 'eur',
-          defaultPublicVisibility: normalizeTournamentPublicVisibility(
-            org?.defaultPublicVisibility,
-            DEFAULT_TOURNAMENT_PUBLIC_VISIBILITY
-          ),
-          workspaceRole: ws.role,
-        };
-        sendJson(req, res, 200, { ok: true, organization }, { corsHeaders });
+        const storeDoc =
+          typeof store.getStoreByOrganizationId === 'function'
+            ? await store.getStoreByOrganizationId(ws.organizationId)
+            : null;
+        const latestVerificationRequest =
+          storeDoc && typeof store.getLatestVerificationRequestForStore === 'function'
+            ? await store.getLatestVerificationRequestForStore(storeDoc.id)
+            : null;
+        const organization = await buildOrganizationView(ws, user, org, storeDoc);
+        const storeView = storeDoc
+          ? {
+              ...storeDoc,
+              progressPct: organization.verificationProgressPct,
+              verificationBadgeLabel: organization.verificationBadgeLabel,
+              verificationTier: organization.verificationTier,
+              latestVerificationRequest,
+            }
+          : null;
+        sendJson(req, res, 200, { ok: true, organization, store: storeView }, { corsHeaders });
         return true;
       }
       if (req.method === 'PATCH') {
@@ -457,29 +500,119 @@ export function createStoreModule({
             ownerMeta: { email: user.email, displayName: user.displayName },
             sanitizeHttpsUrl,
           });
+          const storeDoc =
+            typeof store.getStoreByOrganizationId === 'function'
+              ? await store.getStoreByOrganizationId(ws.organizationId)
+              : null;
+          const organization = await buildOrganizationView(ws, user, updated, storeDoc);
+          sendJson(req, res, 200, { ok: true, organization }, { corsHeaders });
+        } catch (err) {
+          sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, { corsHeaders });
+        }
+        return true;
+      }
+      return false;
+    }
+
+    if (pathname === '/api/store' || pathname.startsWith('/api/store/')) {
+      if (!store.isConnected()) {
+        sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
+        return true;
+      }
+      const user = await requireUser(req, res, corsHeaders);
+      if (!user) return true;
+
+      const parseStoreJsonBody = async () => {
+        if (!isJsonContentType(req)) {
+          sendJson(req, res, 415, { ok: false, error: 'Content-Type debe ser application/json' }, { corsHeaders });
+          return null;
+        }
+        try {
+          return await readJsonBody(req);
+        } catch (err) {
+          sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, {
+            corsHeaders,
+            extraHeaders: err.statusCode === 413 ? { Connection: 'close' } : {},
+          });
+          return null;
+        }
+      };
+
+      if (req.method === 'POST' && pathname === '/api/store/activate') {
+        const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'manage' });
+        if (!ws) return true;
+        const allowed = await ensureAccountNotSuspended(req, res, ws.ownerUid || user.uid, corsHeaders);
+        if (!allowed) return true;
+        if (typeof store.activateStoreForOrganization !== 'function') {
+          sendJson(req, res, 404, { ok: false, error: 'Activación de tienda no disponible' }, { corsHeaders });
+          return true;
+        }
+        const body = await parseStoreJsonBody();
+        if (body === null) return true;
+        try {
+          const result = await store.activateStoreForOrganization({
+            organizationId: ws.organizationId,
+            ownerUid: ws.ownerUid || user.uid,
+            ownerMeta: { email: user.email, displayName: user.displayName },
+            name: body.name,
+            address: body.address,
+          });
+          const organization = await buildOrganizationView(ws, user, result.organization, result.store);
+          sendJson(
+            req,
+            res,
+            201,
+            {
+              ok: true,
+              store: {
+                ...result.store,
+                progressPct: result.progressPct,
+                verificationBadgeLabel: organization.verificationBadgeLabel,
+                verificationTier: organization.verificationTier,
+              },
+              organization,
+              progressPct: result.progressPct,
+            },
+            { corsHeaders }
+          );
+        } catch (err) {
+          sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, { corsHeaders });
+        }
+        return true;
+      }
+
+      if (req.method === 'PATCH' && pathname === '/api/store/profile') {
+        const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'manage' });
+        if (!ws) return true;
+        const allowed = await ensureAccountNotSuspended(req, res, ws.ownerUid || user.uid, corsHeaders);
+        if (!allowed) return true;
+        if (typeof store.updateStoreProfile !== 'function') {
+          sendJson(req, res, 404, { ok: false, error: 'Edición de tienda no disponible' }, { corsHeaders });
+          return true;
+        }
+        const body = await parseStoreJsonBody();
+        if (body === null) return true;
+        try {
+          const updatedStore = await store.updateStoreProfile({
+            organizationId: ws.organizationId,
+            ...(body.name !== undefined ? { name: body.name } : {}),
+            ...(body.address !== undefined ? { address: body.address } : {}),
+            ...(body.allowInPublicDirectory !== undefined
+              ? { allowInPublicDirectory: body.allowInPublicDirectory }
+              : {}),
+          });
+          const meta = computePublicVerificationMeta({ ...updatedStore, type: 'store', storeId: updatedStore.id });
           sendJson(
             req,
             res,
             200,
             {
               ok: true,
-              organization: {
-                organizationId: updated.id || ws.organizationId,
-                slug: updated.slug || null,
-                listed: Boolean(updated.listed),
-                name: sanitizePublicOrganizerName(updated.name, 'Mi tienda'),
-                type: updated.type || 'store',
-                city: updated.city || '',
-                country: updated.country || '',
-                zoneCode: updated.zoneCode || '',
-                description: updated.description || '',
-                logoUrl: updated.logoUrl || '',
-                currency: updated.currency || 'eur',
-                defaultPublicVisibility: normalizeTournamentPublicVisibility(
-                  updated.defaultPublicVisibility,
-                  DEFAULT_TOURNAMENT_PUBLIC_VISIBILITY
-                ),
-                workspaceRole: ws.role,
+              store: {
+                ...updatedStore,
+                progressPct: computeVerificationProgressPct(updatedStore),
+                verificationBadgeLabel: meta.verificationBadgeLabel,
+                verificationTier: meta.verificationTier,
               },
             },
             { corsHeaders }
@@ -489,6 +622,174 @@ export function createStoreModule({
         }
         return true;
       }
+
+      if (req.method === 'GET' && pathname === '/api/store/verification') {
+        const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'read' });
+        if (!ws) return true;
+        const storeDoc =
+          typeof store.getStoreByOrganizationId === 'function'
+            ? await store.getStoreByOrganizationId(ws.organizationId)
+            : null;
+        if (!storeDoc) {
+          sendJson(req, res, 200, { ok: true, store: null, progressPct: 0, latestRequest: null }, { corsHeaders });
+          return true;
+        }
+        const latestRequest =
+          typeof store.getLatestVerificationRequestForStore === 'function'
+            ? await store.getLatestVerificationRequestForStore(storeDoc.id)
+            : null;
+        const meta = computePublicVerificationMeta({ ...storeDoc, type: 'store', storeId: storeDoc.id });
+        const progressPct = computeVerificationProgressPct(storeDoc);
+        sendJson(
+          req,
+          res,
+          200,
+          {
+            ok: true,
+            store: {
+              ...storeDoc,
+              progressPct,
+              verificationBadgeLabel: meta.verificationBadgeLabel,
+              verificationTier: meta.verificationTier,
+            },
+            progressPct,
+            latestRequest,
+          },
+          { corsHeaders }
+        );
+        return true;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/store/verification/google-phone/request') {
+        const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'manage' });
+        if (!ws) return true;
+        const allowed = await ensureAccountNotSuspended(req, res, ws.ownerUid || user.uid, corsHeaders);
+        if (!allowed) return true;
+        const body = await parseStoreJsonBody();
+        if (body === null) return true;
+        try {
+          const result = await store.requestGooglePhoneVerification({
+            organizationId: ws.organizationId,
+            ownerUid: ws.ownerUid || user.uid,
+            phone: body.phone,
+            googleMapsUrl: body.googleMapsUrl || '',
+            env,
+            fetchImpl,
+          });
+          sendJson(req, res, 201, { ok: true, ...result }, { corsHeaders });
+        } catch (err) {
+          sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, { corsHeaders });
+        }
+        return true;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/store/verification/google-phone/confirm') {
+        const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'manage' });
+        if (!ws) return true;
+        const allowed = await ensureAccountNotSuspended(req, res, ws.ownerUid || user.uid, corsHeaders);
+        if (!allowed) return true;
+        const body = await parseStoreJsonBody();
+        if (body === null) return true;
+        try {
+          const result = await store.confirmVerificationCode({
+            organizationId: ws.organizationId,
+            requestId: body.requestId,
+            code: body.code,
+            expectedMethod: 'google_phone',
+          });
+          sendJson(req, res, 200, { ok: true, ...result }, { corsHeaders });
+        } catch (err) {
+          sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, { corsHeaders });
+        }
+        return true;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/store/verification/domain-email/request') {
+        const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'manage' });
+        if (!ws) return true;
+        const allowed = await ensureAccountNotSuspended(req, res, ws.ownerUid || user.uid, corsHeaders);
+        if (!allowed) return true;
+        const body = await parseStoreJsonBody();
+        if (body === null) return true;
+        try {
+          const result = await store.requestDomainEmailVerification({
+            organizationId: ws.organizationId,
+            ownerUid: ws.ownerUid || user.uid,
+            websiteUrl: body.websiteUrl,
+            email: body.email,
+            env,
+            fetchImpl,
+          });
+          sendJson(req, res, 201, { ok: true, ...result }, { corsHeaders });
+        } catch (err) {
+          sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, { corsHeaders });
+        }
+        return true;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/store/verification/domain-email/confirm') {
+        const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'manage' });
+        if (!ws) return true;
+        const allowed = await ensureAccountNotSuspended(req, res, ws.ownerUid || user.uid, corsHeaders);
+        if (!allowed) return true;
+        const body = await parseStoreJsonBody();
+        if (body === null) return true;
+        try {
+          const result = await store.confirmVerificationCode({
+            organizationId: ws.organizationId,
+            requestId: body.requestId,
+            code: body.code,
+            expectedMethod: 'domain_email',
+          });
+          sendJson(req, res, 200, { ok: true, ...result }, { corsHeaders });
+        } catch (err) {
+          sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, { corsHeaders });
+        }
+        return true;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/store/verification/social-dm/start') {
+        const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'manage' });
+        if (!ws) return true;
+        const allowed = await ensureAccountNotSuspended(req, res, ws.ownerUid || user.uid, corsHeaders);
+        if (!allowed) return true;
+        const body = await parseStoreJsonBody();
+        if (body === null) return true;
+        try {
+          const result = await store.startSocialDmVerification({
+            organizationId: ws.organizationId,
+            ownerUid: ws.ownerUid || user.uid,
+            platform: body.platform || 'instagram',
+            handle: body.handle || '',
+          });
+          sendJson(req, res, 201, { ok: true, ...result }, { corsHeaders });
+        } catch (err) {
+          sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, { corsHeaders });
+        }
+        return true;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/store/verification/social-dm/submit') {
+        const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'manage' });
+        if (!ws) return true;
+        const allowed = await ensureAccountNotSuspended(req, res, ws.ownerUid || user.uid, corsHeaders);
+        if (!allowed) return true;
+        const body = await parseStoreJsonBody();
+        if (body === null) return true;
+        try {
+          const result = await store.submitSocialDmVerification({
+            organizationId: ws.organizationId,
+            requestId: body.requestId,
+            platform: body.platform,
+            handle: body.handle,
+          });
+          sendJson(req, res, 200, { ok: true, ...result }, { corsHeaders });
+        } catch (err) {
+          sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, { corsHeaders });
+        }
+        return true;
+      }
+
       return false;
     }
 

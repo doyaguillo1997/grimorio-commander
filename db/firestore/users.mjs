@@ -18,19 +18,44 @@ export function createUsersRepo({ getDb, getAuth }) {
   async function getUserProfile(uid) {
     const snap = await getUserDocRef(uid).get();
     if (!snap.exists) {
-      return { uid: String(uid), preferences: { theme: 'codex-dark' } };
+      return {
+        uid: String(uid),
+        storeId: null,
+        storeRole: null,
+        preferences: { theme: 'codex-dark' },
+      };
     }
     const data = snap.data() || {};
     return {
       uid: String(uid),
       displayName: data.displayName || '',
       email: data.email || '',
+      storeId: data.storeId || null,
+      storeRole: data.storeRole || null,
       preferences: {
         theme: 'codex-dark',
         ...(data.preferences || {}),
       },
       updatedAt: data.updatedAt || null,
     };
+  }
+
+  async function setUserStoreLink(uid, { storeId = null, storeRole = null } = {}) {
+    if (!uid) throw new Error('uid requerido');
+    const cleanStoreId = storeId ? String(storeId).trim().slice(0, 128) : null;
+    const cleanRole = cleanStoreId && (storeRole === 'owner' || storeRole === 'event_manager')
+      ? storeRole
+      : cleanStoreId
+        ? 'owner'
+        : null;
+    const payload = {
+      schemaVersion: 1,
+      storeId: cleanStoreId,
+      storeRole: cleanRole,
+      updatedAt: new Date().toISOString(),
+    };
+    await getUserDocRef(uid).set(payload, { merge: true });
+    return payload;
   }
 
   async function upsertUserProfile(uid, patch = {}) {
@@ -125,6 +150,7 @@ export function createUsersRepo({ getDb, getAuth }) {
     getUserDocRef,
     getUserProfile,
     upsertUserProfile,
+    setUserStoreLink,
     getUserAdminStatus,
     deleteOrphanAuthUserIfNoAppData,
   };

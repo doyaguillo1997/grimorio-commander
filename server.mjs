@@ -408,6 +408,8 @@ export async function createAppServer({
 
   const authRequired =
     typeof customAuthRequired === 'boolean' ? customAuthRequired : true;
+  const allowEmailPasswordAuth =
+    String(env.ALLOW_EMAIL_PASSWORD_AUTH || '').trim().toLowerCase() === 'true';
   const allowedOrigins = getAllowedOrigins();
   const checkRateLimit = createRateLimiter({ max: rateLimitMax, windowMs: rateLimitWindowMs });
   const ownerEmails = new Set(parseOwnerEmailsFromEnv(env));
@@ -433,6 +435,7 @@ export async function createAppServer({
   const guards = createPortalAuthGuards({
     store,
     authRequired,
+    allowEmailPasswordAuth,
     ownerEmails,
     playerAllowedEmails,
     workspaceRoles: WORKSPACE_ROLES,
@@ -464,7 +467,8 @@ export async function createAppServer({
   const storeModule = enabledModules.has('store')
     ? createStoreModule({
         store,
-        requireUser: guards.requireUser,
+        env,
+        requireUser: guards.requireStoreUser,
         ensureAccountNotSuspended: guards.ensureAccountNotSuspended,
         resolveWorkspaceAccess: guards.resolveWorkspaceAccess,
         sendJson,
@@ -575,6 +579,7 @@ export async function createAppServer({
               ok: true,
               backend: 'firestore',
               authRequired,
+              allowEmailPasswordAuth,
               firebase: authPortalEnabled ? getPublicFirebaseConfig(env) : null,
             },
             { corsHeaders }

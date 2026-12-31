@@ -3,6 +3,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
 import { createUsersRepo } from './firestore/users.mjs';
 import { createOrgsAndMembersRepo } from './firestore/orgs-and-members.mjs';
+import { createStoresRepo } from './firestore/stores.mjs';
 import { createTournamentsRepo } from './firestore/tournaments.mjs';
 import { createRegistrationsRepo } from './firestore/registrations.mjs';
 import { createAdminRepo } from './firestore/admin.mjs';
@@ -80,6 +81,15 @@ export function createFirestoreStore({ projectId } = {}) {
     assertConnected,
   });
 
+  const storesRepo = createStoresRepo({
+    getDb,
+    assertConnected,
+    ensureDefaultOrganization: orgsRepo.ensureDefaultOrganization,
+    getOrganization: orgsRepo.getOrganization,
+    syncOrgSnapshotToTournaments: orgsRepo.syncOrgSnapshotToTournaments,
+    setUserStoreLink: usersRepo.setUserStoreLink,
+  });
+
   const tournamentsRepo = createTournamentsRepo({
     getDb,
     assertConnected,
@@ -114,6 +124,7 @@ export function createFirestoreStore({ projectId } = {}) {
     // Users
     getUserProfile: usersRepo.getUserProfile,
     upsertUserProfile: usersRepo.upsertUserProfile,
+    setUserStoreLink: usersRepo.setUserStoreLink,
     getUserAdminStatus: usersRepo.getUserAdminStatus,
     deleteOrphanAuthUserIfNoAppData: usersRepo.deleteOrphanAuthUserIfNoAppData,
     // Organizations, memberships & invitations
@@ -131,6 +142,19 @@ export function createFirestoreStore({ projectId } = {}) {
     addOrganizationMember: orgsRepo.addOrganizationMember,
     updateOrganizationMemberRole: orgsRepo.updateOrganizationMemberRole,
     removeOrganizationMember: orgsRepo.removeOrganizationMember,
+    // Stores (decoupled Level 0 activation & Level 1 verification)
+    getStoreById: storesRepo.getStoreById,
+    getStoreByOrganizationId: storesRepo.getStoreByOrganizationId,
+    activateStoreForOrganization: storesRepo.activateStoreForOrganization,
+    updateStoreProfile: storesRepo.updateStoreProfile,
+    getLatestVerificationRequestForStore: storesRepo.getLatestVerificationRequestForStore,
+    requestGooglePhoneVerification: storesRepo.requestGooglePhoneVerification,
+    requestDomainEmailVerification: storesRepo.requestDomainEmailVerification,
+    confirmVerificationCode: storesRepo.confirmVerificationCode,
+    startSocialDmVerification: storesRepo.startSocialDmVerification,
+    submitSocialDmVerification: storesRepo.submitSocialDmVerification,
+    listStoreVerificationRequests: storesRepo.listStoreVerificationRequests,
+    decideStoreVerificationRequest: storesRepo.decideStoreVerificationRequest,
     // Tournaments (split event + private financials + lifecycle)
     listTournaments: tournamentsRepo.listTournaments,
     getTournamentById: tournamentsRepo.getTournamentById,

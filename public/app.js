@@ -18,18 +18,23 @@ import {
 } from './charts.js';
 import {
   API_BASE,
+  activateStoreProfile,
   addAccountMember,
   addTournamentRegistration,
   checkBackendHealth,
   clearLocalSessionCache,
+  confirmDomainEmailVerification,
+  confirmGooglePhoneVerification,
   deleteHistoryItem,
   exportHistoryJson,
   fetchAccountMembers,
+  fetchAccountOrganizationFull,
   fetchInsightsData,
   fetchOrganizationProfile,
   fetchProfile,
   fetchPublicConfig,
   fetchStorePlayers,
+  fetchStoreVerification,
   fetchTournamentById,
   fetchTournamentQr,
   fetchTournamentRegistrations,
@@ -40,12 +45,17 @@ import {
   regenerateTournamentQr,
   removeAccountMember,
   removeTournamentRegistration,
+  requestDomainEmailVerification,
+  requestGooglePhoneVerification,
   saveProfile,
   saveTournament,
   setActiveWorkspaceUid,
   setAuthTokenProvider,
+  startSocialDmVerification,
+  submitSocialDmVerification,
   updateAccountMemberRole,
   updateOrganizationProfile,
+  updateStoreProfile,
   updateTournament,
   updateTournamentRegistration,
   updateTournamentRules,
@@ -88,6 +98,7 @@ import { createInsightsController } from './store/insights.js';
 import { createIamPanelController } from './store/iam-panel.js';
 import { createHistoryController } from './store/history.js';
 import { createTournamentManagerController } from './store/tournament-manager.js';
+import { createStoreProfileController } from './store/store-profile.js';
 import { createExampleListsController } from './store/examples.js';
 import { createStaplesController } from './store/staples.js';
 import { createCardPickerController } from './store/card-picker.js';
@@ -164,6 +175,7 @@ let activeAddTab = 'card';
 let activeVsKind = 'voucher';
 let activeView = 'landing';
 let firebaseAuthEnabled = false;
+let accountStoreState = { storeActivated: false, store: null, organization: null };
 let creditAutoApplied = false;
 let lastCreditEq = null;
 let vsimCollapsed = false;
@@ -498,10 +510,11 @@ function applyAuthModeUI() {
     ensureExamplePoolsLoaded();
   }
 
-  const authedOnlyViews = new Set(['manager', 'history', 'insights', 'stock-beta', 'zone-beta']);
+  const authedOnlyViews = new Set(['store-profile', 'manager', 'history', 'insights', 'leagues-beta', 'stock-beta', 'zone-beta']);
   if (!authed && authedOnlyViews.has(activeView)) {
     switchView('landing');
   } else {
+    syncStoreAccessUI();
     switchView(activeView);
   }
 }
@@ -2055,13 +2068,69 @@ function loadTournamentIntoDesigner(item, { asEdit = false } = {}) {
   switchView('designer');
 }
 
+function syncStoreAccessUI() {
+  const authed = isUserAuthenticated();
+  const isStore = Boolean(authed && accountStoreState.storeActivated);
+  document.querySelectorAll('[data-store-only="true"]').forEach((el) => {
+    el.classList.toggle('hidden', !isStore);
+  });
+  els.railStoreCta?.classList.toggle('hidden', !authed || isStore);
+  els.accountStoreCta?.classList.toggle('hidden', !authed || isStore);
+  els.accountStoreActiveBox?.classList.toggle('hidden', !isStore);
+  if (isStore && accountStoreState.store) {
+    if (els.accountStoreLabel) {
+      els.accountStoreLabel.textContent = ` · ${accountStoreState.store.name || ''}`;
+    }
+    if (els.storeProgressPill) {
+      els.storeProgressPill.textContent = `${accountStoreState.store.progressPct ?? 25}%`;
+    }
+  }
+}
+
+async function refreshAccountStoreState() {
+  if (!isUserAuthenticated()) {
+    accountStoreState = { storeActivated: false, store: null, organization: null };
+    syncStoreAccessUI();
+    return;
+  }
+  const { organization, store } = await fetchAccountOrganizationFull();
+  accountStoreState = {
+    storeActivated: Boolean(organization?.storeActivated && store),
+    store: store || null,
+    organization: organization || null,
+  };
+  syncStoreAccessUI();
+  if (activeView === 'store-profile' && store) {
+    storeProfileCtrl.renderStoreView(store, store.latestVerificationRequest || null);
+  }
+}
+
+function openActivateStoreDialog() {
+  if (els.actStoreError) {
+    els.actStoreError.textContent = '';
+    els.actStoreError.classList.add('hidden');
+  }
+  if (els.actStoreCountry && !els.actStoreCountry.value.trim()) {
+    els.actStoreCountry.value = 'España';
+  }
+  if (typeof els.activateStoreDialog?.showModal === 'function') {
+    els.activateStoreDialog.showModal();
+  }
+}
+
 function switchView(view) {
   const authed = isUserAuthenticated();
-  const authedOnlyViews = new Set(['manager', 'history', 'insights', 'leagues-beta', 'stock-beta', 'zone-beta']);
+  const authedOnlyViews = new Set(['store-profile', 'manager', 'history', 'insights', 'leagues-beta', 'stock-beta', 'zone-beta']);
+  const storeOnlyViews = new Set(['store-profile', 'leagues-beta', 'stock-beta', 'zone-beta']);
   if (!authed && authedOnlyViews.has(view)) {
     view = 'landing';
   }
   if (authed && view === 'landing') {
+    view = 'designer';
+  }
+  if (authed && storeOnlyViews.has(view) && !accountStoreState.storeActivated) {
+    showToast('Activa tu perfil de tienda para desbloquear esta sección.');
+    openActivateStoreDialog();
     view = 'designer';
   }
 
@@ -2088,6 +2157,7 @@ function switchView(view) {
     manager: els.viewManager,
     history: els.viewHistory,
     insights: els.viewInsights,
+    'store-profile': els.viewStoreProfile,
     'leagues-beta': els.viewLeaguesBeta,
     'stock-beta': els.viewStockBeta,
     'zone-beta': els.viewZoneBeta,
@@ -2107,6 +2177,9 @@ function switchView(view) {
   if (view === 'designer') {
     syncEditBanner();
     render();
+  }
+  if (view === 'store-profile') {
+    storeProfileCtrl.refreshStoreProfile();
   }
   if (view === 'manager') {
     managerCtrl.refreshManagerView();
@@ -2195,6 +2268,85 @@ els.btnCancelEditTournament?.addEventListener('click', () => {
   if (prevId) managerCtrl.setActiveTournamentId(prevId);
   switchView('manager');
   showToast('Edición cancelada.');
+});
+
+// --- Store Profile & Level 1 Verification ---
+const storeProfileCtrl = createStoreProfileController({
+  els,
+  fetchStoreVerification,
+  updateStoreProfile,
+  requestGooglePhoneVerification,
+  confirmGooglePhoneVerification,
+  requestDomainEmailVerification,
+  confirmDomainEmailVerification,
+  startSocialDmVerification,
+  submitSocialDmVerification,
+  onStoreUpdated: (updatedStore) => {
+    accountStoreState.storeActivated = true;
+    accountStoreState.store = updatedStore;
+    syncStoreAccessUI();
+  },
+  showToast,
+});
+
+els.btnRailActivateStore?.addEventListener('click', openActivateStoreDialog);
+els.btnAccountActivateStore?.addEventListener('click', () => {
+  authEls.dialog?.close();
+  openActivateStoreDialog();
+});
+els.btnAccountOpenStore?.addEventListener('click', () => {
+  authEls.dialog?.close();
+  switchView('store-profile');
+});
+els.activateStoreClose?.addEventListener('click', () => els.activateStoreDialog?.close());
+els.activateStoreDialog?.addEventListener('click', (e) => {
+  if (e.target === els.activateStoreDialog) els.activateStoreDialog.close();
+});
+els.activateStoreForm?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (els.actStoreError) {
+    els.actStoreError.textContent = '';
+    els.actStoreError.classList.add('hidden');
+  }
+  const payload = {
+    name: els.actStoreName?.value.trim() || '',
+    address: {
+      street: els.actStoreStreet?.value.trim() || '',
+      postalCode: els.actStorePostal?.value.trim() || '',
+      city: els.actStoreCity?.value.trim() || '',
+      province: els.actStoreProvince?.value.trim() || '',
+      country: els.actStoreCountry?.value.trim() || '',
+    },
+  };
+  const btn = els.btnConfirmActivateStore;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Activando…';
+  }
+  try {
+    const res = await activateStoreProfile(payload);
+    if (!res.ok) {
+      if (els.actStoreError) {
+        els.actStoreError.textContent = res.error;
+        els.actStoreError.classList.remove('hidden');
+      }
+      return;
+    }
+    accountStoreState = {
+      storeActivated: true,
+      store: res.store,
+      organization: res.organization,
+    };
+    syncStoreAccessUI();
+    els.activateStoreDialog?.close();
+    showToast('Perfil de tienda activado con Plan Pro (beta gratuita).');
+    switchView('store-profile');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Activar tienda (Plan Pro Beta gratis)';
+    }
+  }
 });
 
 // --- Active Tournaments Manager View (List, KPIs, Quick Edit, QR, Code, Rules & Registrations) ---
@@ -2522,6 +2674,7 @@ async function setupCloudAuth() {
   }
 
   firebaseAuthEnabled = true;
+  authEls.emailSection?.classList.toggle('hidden', config.allowEmailPasswordAuth !== true);
   authEls.openBtn?.classList.remove('hidden');
   setAuthTokenProvider(getIdToken);
 
@@ -2533,6 +2686,7 @@ async function setupCloudAuth() {
     if (prevUid && !nextUid) {
       // Signed out: wipe any cached user records from memory & local storage
       setActiveWorkspaceUid('');
+      accountStoreState = { storeActivated: false, store: null, organization: null };
       clearLocalSessionCache();
       clearHistoryCache();
       els.historyCount.textContent = '0';
@@ -2553,6 +2707,7 @@ async function setupCloudAuth() {
     applyAuthModeUI();
     refreshHealthStatus();
     if (user) {
+      refreshAccountStoreState();
       refreshHistoryCount();
       if (activeView === 'history') refreshHistoryView();
       if (activeView === 'insights') refreshInsightsView();
@@ -2615,6 +2770,7 @@ async function setupCloudAuth() {
     setActiveWorkspaceUid(nextUid);
     clearHistoryCache();
     await refreshIamPanel();
+    await refreshAccountStoreState();
     await refreshHistoryCount();
     if (activeView === 'history') await refreshHistoryView();
     if (activeView === 'insights') await refreshInsightsView();

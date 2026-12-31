@@ -72,6 +72,9 @@
           <button type="button" class="rail-nav-btn" data-admin-view="users" role="tab" aria-selected="false">
             Consumo por usuario
           </button>
+          <button type="button" class="rail-nav-btn" data-admin-view="verifications" id="nav-admin-verifications" role="tab" aria-selected="false">
+            Verificaciones <span class="count-pill" id="admin-verifications-badge">0</span>
+          </button>
           <button type="button" class="rail-nav-btn" data-admin-view="iam" id="nav-admin-iam" role="tab" aria-selected="false">
             IAM Administradores
           </button>
@@ -239,6 +242,39 @@
                     </tr>
                   </thead>
                   <tbody id="users-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- View: Store Verifications (Level 1) -->
+          <section id="admin-view-verifications" class="admin-section hidden">
+            <div class="surface-card admin-card">
+              <div class="admin-card-head">
+                <div>
+                  <h3>Solicitudes de verificación de tiendas (Nivel 1)</h3>
+                  <p class="field-hint">Revisa códigos de DM social, teléfonos oficiales y correos de dominio pendientes de aprobación manual.</p>
+                </div>
+                <select id="verifications-status-filter" class="mac-select" aria-label="Filtrar estado">
+                  <option value="pending_review" selected>Pendientes de revisión</option>
+                  <option value="all">Todas</option>
+                  <option value="approved">Aprobadas</option>
+                  <option value="rejected">Rechazadas</option>
+                </select>
+              </div>
+              <div class="admin-table-wrap">
+                <table class="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Tienda y dirección</th>
+                      <th>Vía</th>
+                      <th>Datos / Código</th>
+                      <th>Fecha</th>
+                      <th>Estado</th>
+                      <th>Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody id="verifications-tbody"></tbody>
                 </table>
               </div>
             </div>

@@ -56,7 +56,10 @@ export function createOrgsAndMembersRepo({ getDb, assertConnected }) {
       const safeName = sanitizePublicOrganizerName(ownerName, 'Mi tienda');
       const orgDoc = {
         schemaVersion: 1,
-        type: 'store',
+        type: 'organizer',
+        storeId: null,
+        verificationLevel: 'unverified',
+        allowInPublicDirectory: true,
         name: safeName,
         nameLower: safeName.toLowerCase(),
         slug: null,
@@ -264,6 +267,13 @@ export function createOrgsAndMembersRepo({ getDb, assertConnected }) {
         updatePatch.listed = patch.listed;
       }
 
+      if ('allowInPublicDirectory' in patch) {
+        if (typeof patch.allowInPublicDirectory !== 'boolean') {
+          throw makeHttpError(400, 'El campo allowInPublicDirectory debe ser booleano');
+        }
+        updatePatch.allowInPublicDirectory = patch.allowInPublicDirectory;
+      }
+
       let nextSlug = prevSlug;
       if ('slug' in patch) {
         if (patch.slug === null || String(patch.slug).trim() === '') {
@@ -418,7 +428,11 @@ export function createOrgsAndMembersRepo({ getDb, assertConnected }) {
     const orgSnap = await getOrgDocRef(orgId).get();
     if (!orgSnap.exists) return null;
     const org = normalizeDoc(orgSnap.id, orgSnap.data());
-    if (org.listed !== true || String(org.slug || '').toLowerCase() !== normSlug) {
+    if (
+      org.listed !== true ||
+      org.allowInPublicDirectory === false ||
+      String(org.slug || '').toLowerCase() !== normSlug
+    ) {
       return null;
     }
     return { organizationId: orgId, org };
@@ -463,7 +477,12 @@ export function createOrgsAndMembersRepo({ getDb, assertConnected }) {
     }
     return snap.docs
       .map((doc) => doc.data() || {})
-      .filter((org) => org.listed === true && isValidOrganizationSlug(String(org.slug || '')))
+      .filter(
+        (org) =>
+          org.listed === true &&
+          org.allowInPublicDirectory !== false &&
+          isValidOrganizationSlug(String(org.slug || ''))
+      )
       .filter((org) => !zone || String(org.zoneCode || '') === zone)
       .filter((org) => !orgType || !ORGANIZATION_TYPES.includes(orgType) || String(org.type || '') === orgType)
       .filter((org) => !qLower || String(org.nameLower || org.name || '').toLowerCase().startsWith(qLower))
@@ -817,6 +836,7 @@ export function createOrgsAndMembersRepo({ getDb, assertConnected }) {
     ensureDefaultOrganization,
     createOrganization,
     updateOrganizationProfile,
+    syncOrgSnapshotToTournaments,
     resolveListedOrganizationBySlug,
     getPublicOrganizationBySlug,
     searchPublicOrganizations,
