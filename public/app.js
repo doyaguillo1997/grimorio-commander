@@ -46,6 +46,7 @@ import {
   setAuthTokenProvider,
   updateAccountMemberRole,
   updateOrganizationProfile,
+  updateTournament,
   updateTournamentRegistration,
   updateTournamentRules,
   updateTournamentStatus,
@@ -83,7 +84,6 @@ import {
 import { formatPrintOptionLabel } from './store/scryfall.js';
 import { $, createStoreDomRefs } from './store/dom.js';
 import { createThemeController } from './store/theme.js';
-import { createSimulatorController } from './store/simulators.js';
 import { createInsightsController } from './store/insights.js';
 import { createIamPanelController } from './store/iam-panel.js';
 import { createHistoryController } from './store/history.js';
@@ -169,8 +169,7 @@ let lastCreditEq = null;
 let vsimCollapsed = false;
 let tiersSectionCollapsed = false;
 let collapsedTierPanels = new Set();
-let simMode = 'pod4';
-let simModeManualOverride = false;
+let editingTournament = null;
 let toastTimer = null;
 let lastProfitAdvice = null;
 let lastVoucherSim = null;
@@ -499,7 +498,7 @@ function applyAuthModeUI() {
     ensureExamplePoolsLoaded();
   }
 
-  const authedOnlyViews = new Set(['cedh', 'manager', 'history', 'insights', 'stock-beta', 'zone-beta']);
+  const authedOnlyViews = new Set(['manager', 'history', 'insights', 'stock-beta', 'zone-beta']);
   if (!authed && authedOnlyViews.has(activeView)) {
     switchView('landing');
   } else {
@@ -2008,16 +2007,57 @@ els.btnAddRaffle.addEventListener('click', () => {
 
 // --- View Navigation & Backend Status ---
 
-const { syncSimulatorModeUI, renderCedhSimulator } = createSimulatorController({
-  els,
-  getCurrency: () => state.currency,
-  currencySymbol,
-  getSimMode: () => simMode,
-});
+function syncEditBanner() {
+  const isEditing = Boolean(editingTournament && editingTournament.id);
+  els.designerEditBanner?.classList.toggle('hidden', !isEditing);
+  if (isEditing && els.designerEditLabel) {
+    els.designerEditLabel.textContent = `${editingTournament.name || 'Torneo'} · ${editingTournament.playedAt || ''}`;
+  }
+  if (els.btnOpenSave) {
+    els.btnOpenSave.classList.toggle('hidden', !isUserAuthenticated() || isEditing);
+  }
+}
+
+function loadTournamentIntoDesigner(item, { asEdit = false } = {}) {
+  if (!item || typeof item !== 'object') return;
+  const cfg = item.config && typeof item.config === 'object' ? item.config : {};
+  const nextFormat = String(item.format || cfg.format || 'commander').toLowerCase();
+  const safeMeta = getFormatMeta(nextFormat);
+  state = {
+    ...defaultState(),
+    ...cfg,
+    format: safeMeta.id,
+    eventType: String(item.eventType || safeMeta.defaultEventType || 'weekly'),
+    players: Number(cfg.players || item.plannedPlayers || item.capacity || 16) || 16,
+    profitMode: migrateProfitMode(cfg.profitMode),
+    fixedEntryFee: Number(cfg.fixedEntryFee ?? item.entryFee ?? 15) || 0,
+    limitedUnitsPerPlayer:
+      cfg.limitedUnitsPerPlayer ?? safeMeta.limitedDefaults?.unitsPerPlayer ?? 3,
+    limitedUnitCost:
+      cfg.limitedUnitCost ?? safeMeta.limitedDefaults?.unitCost ?? 3.4,
+    limitedExtraPerPlayer: cfg.limitedExtraPerPlayer ?? 0,
+    prizes: Array.isArray(cfg.prizes)
+      ? cfg.prizes.map((p) => ({ ...p, id: p.id || makeId() }))
+      : [],
+  };
+  simulatedPlayers = null;
+  if (state.profitMode === 'fixed-prizes') {
+    creditAutoApplied = false;
+    state.prizes = state.prizes.filter((p) => !p.fromSimulator);
+  }
+  editingTournament = asEdit
+    ? { id: item.id, name: item.name, playedAt: item.playedAt, status: item.status }
+    : null;
+  exampleListsCtrl.resetPoolsLoaded();
+  render();
+  if (isUserAuthenticated()) ensureExamplePoolsLoaded();
+  syncEditBanner();
+  switchView('designer');
+}
 
 function switchView(view) {
   const authed = isUserAuthenticated();
-  const authedOnlyViews = new Set(['cedh', 'manager', 'history', 'insights', 'leagues-beta', 'stock-beta', 'zone-beta']);
+  const authedOnlyViews = new Set(['manager', 'history', 'insights', 'leagues-beta', 'stock-beta', 'zone-beta']);
   if (!authed && authedOnlyViews.has(view)) {
     view = 'landing';
   }
@@ -2026,7 +2066,7 @@ function switchView(view) {
   }
 
   activeView = view;
-  const isTournamentModule = ['designer', 'cedh', 'manager', 'history', 'insights'].includes(view);
+  const isTournamentModule = ['designer', 'manager', 'history', 'insights'].includes(view);
 
   document.querySelectorAll('[data-view]').forEach((btn) => {
     const isActive = btn.dataset.view === view;
@@ -2045,7 +2085,6 @@ function switchView(view) {
   const viewMap = {
     landing: els.viewLanding,
     designer: els.viewDesigner,
-    cedh: els.viewCedh,
     manager: els.viewManager,
     history: els.viewHistory,
     insights: els.viewInsights,
@@ -2065,12 +2104,9 @@ function switchView(view) {
     }
   }
 
-  if (view === 'designer') render();
-  if (view === 'cedh') {
-    if (!simModeManualOverride) {
-      simMode = getFormatMeta(state.format).matchMode;
-    }
-    renderCedhSimulator();
+  if (view === 'designer') {
+    syncEditBanner();
+    render();
   }
   if (view === 'manager') {
     managerCtrl.refreshManagerView();
@@ -2110,10 +2146,58 @@ async function refreshHealthStatus() {
 
 async function refreshHistoryCount() {
   const res = await listHistory({});
-  els.historyCount.textContent = String(res.items.length);
+  const items = res.items || [];
+  els.historyCount.textContent = String(items.length);
+  if (els.activeTournamentsCount) {
+    els.activeTournamentsCount.textContent = String(items.filter((t) => t.status !== 'closed').length);
+  }
 }
 
-// --- Tournament Manager View (QR, Code, Rules & Registrations) ---
+els.btnSaveEditTournament?.addEventListener('click', async () => {
+  if (!editingTournament?.id) return;
+  const targetId = editingTournament.id;
+  const btn = els.btnSaveEditTournament;
+  btn.disabled = true;
+  btn.textContent = 'Guardando…';
+  try {
+    const effectivePlayers = simulatedPlayers !== null ? simulatedPlayers : state.players;
+    const res = await updateTournament(targetId, {
+      format: getFormatMeta(state.format).id,
+      eventType: state.eventType || 'weekly',
+      plannedPlayers: state.players,
+      actualPlayers: effectivePlayers,
+      config: {
+        ...state,
+        format: getFormatMeta(state.format).id,
+        players: effectivePlayers,
+      },
+    });
+    if (!res.ok) {
+      showToast(res.error || 'No se pudieron guardar los cambios.');
+      return;
+    }
+    editingTournament = null;
+    syncEditBanner();
+    showToast('Cambios guardados en el torneo.');
+    await refreshHistoryCount();
+    managerCtrl.setActiveTournamentId(res.item?.id || targetId);
+    switchView('manager');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Guardar cambios';
+  }
+});
+
+els.btnCancelEditTournament?.addEventListener('click', () => {
+  const prevId = editingTournament?.id || '';
+  editingTournament = null;
+  syncEditBanner();
+  if (prevId) managerCtrl.setActiveTournamentId(prevId);
+  switchView('manager');
+  showToast('Edición cancelada.');
+});
+
+// --- Active Tournaments Manager View (List, KPIs, Quick Edit, QR, Code, Rules & Registrations) ---
 const managerCtrl = createTournamentManagerController({
   els,
   listHistory,
@@ -2126,9 +2210,11 @@ const managerCtrl = createTournamentManagerController({
   removeTournamentRegistration,
   fetchStorePlayers,
   fetchOrganizationProfile,
+  updateTournament,
   updateTournamentStatus,
   updateTournamentRules,
   updateTournamentVisibility,
+  onEditTournamentInCreator: (item) => loadTournamentIntoDesigner(item, { asEdit: true }),
   onOpenOrgProfile: () => openAuthDialog(false),
   refreshHistoryCount,
   showToast,
@@ -2144,6 +2230,8 @@ const { refreshHistoryView, clearHistoryCache } = createHistoryController({
   getActiveView: () => activeView,
   listHistory,
   saveTournament,
+  fetchTournamentRegistrations,
+  updateTournament,
   exportHistoryJson,
   showToast,
   refreshHistoryCount,
@@ -2154,31 +2242,7 @@ const { refreshHistoryView, clearHistoryCache } = createHistoryController({
   },
   onLoadTemplate: (item) => {
     if (item.config && typeof item.config === 'object') {
-      const nextFormat = String(item.format || item.config.format || 'commander').toLowerCase();
-      const safeMeta = getFormatMeta(nextFormat);
-      state = {
-        ...defaultState(),
-        ...item.config,
-        format: safeMeta.id,
-        eventType: String(item.eventType || safeMeta.defaultEventType || 'weekly'),
-        profitMode: migrateProfitMode(item.config.profitMode),
-        limitedUnitsPerPlayer:
-          item.config.limitedUnitsPerPlayer ?? safeMeta.limitedDefaults?.unitsPerPlayer ?? 3,
-        limitedUnitCost:
-          item.config.limitedUnitCost ?? safeMeta.limitedDefaults?.unitCost ?? 3.4,
-        limitedExtraPerPlayer: item.config.limitedExtraPerPlayer ?? 0,
-        prizes: Array.isArray(item.config.prizes)
-          ? item.config.prizes.map((p) => ({ ...p, id: p.id || makeId() }))
-          : [],
-      };
-      if (state.profitMode === 'fixed-prizes') {
-        creditAutoApplied = false;
-        state.prizes = state.prizes.filter((p) => !p.fromSimulator);
-      }
-      exampleListsCtrl.resetPoolsLoaded();
-      render();
-      if (isUserAuthenticated()) ensureExamplePoolsLoaded();
-      switchView('designer');
+      loadTournamentIntoDesigner(item, { asEdit: false });
       showToast(`Plantilla "${item.name}" cargada`);
     }
   },
@@ -2329,57 +2393,6 @@ els.btnApplyVouchers.addEventListener('click', () => {
   );
 });
 
-document.querySelectorAll('[data-sim-mode]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    simMode = btn.dataset.simMode === '1v1' ? '1v1' : 'pod4';
-    simModeManualOverride = true;
-    renderCedhSimulator();
-  });
-});
-
-[
-  els.cedhPlayers,
-  els.cedhEntry,
-  els.cedhRounds,
-  els.cedhPodPrize,
-  els.cedhDrawPct,
-  els.cedhDistPct,
-  els.cedhMarginPct,
-  els.cedhExtra,
-  els.simMaterialPerPlayer,
-  els.cedhPreset,
-  els.cedhRounding,
-].filter(Boolean).forEach((el) => {
-  el.addEventListener('input', renderCedhSimulator);
-  el.addEventListener('change', renderCedhSimulator);
-});
-
-els.btnCedhMatchEntry.addEventListener('click', () => {
-  els.cedhPodPrize.value = els.cedhEntry.value;
-  renderCedhSimulator();
-});
-
-els.btnCedhImport.addEventListener('click', () => {
-  const cur = calcTournament(getCalcInput());
-  const meta = getFormatMeta(state.format);
-  simMode = meta.matchMode;
-  simModeManualOverride = false;
-  const struct = calcMatchStructure(cur.basePlayers || 16, meta.id);
-  els.cedhPlayers.value = String(Math.max(meta.matchMode === '1v1' ? 2 : 4, cur.basePlayers || 16));
-  els.cedhEntry.value = cur.entryFee.toFixed(2);
-  els.cedhRounds.value = String(Math.max(1, struct.recommendedRounds || 3));
-  els.cedhPodPrize.value =
-    meta.matchMode === '1v1'
-      ? (cur.entryFee * 0.25).toFixed(2)
-      : cur.entryFee.toFixed(2);
-  els.cedhExtra.value = String(cur.extraCosts || 0);
-  if (els.simMaterialPerPlayer) {
-    els.simMaterialPerPlayer.value = String(cur.limitedMaterialPerPlayer || 0);
-  }
-  renderCedhSimulator();
-  showToast('Datos importados de la calculadora.');
-});
-
 document.querySelectorAll('[data-quick-tier]').forEach((btn) => {
   btn.addEventListener('click', () => addTierTarget(btn.dataset.quickTier));
 });
@@ -2523,6 +2536,9 @@ async function setupCloudAuth() {
       clearLocalSessionCache();
       clearHistoryCache();
       els.historyCount.textContent = '0';
+      if (els.activeTournamentsCount) els.activeTournamentsCount.textContent = '0';
+      editingTournament = null;
+      syncEditBanner();
       state = { ...defaultState(), profitMode: 'fixed' };
       creditAutoApplied = false;
       lastCreditEq = null;
@@ -2542,6 +2558,7 @@ async function setupCloudAuth() {
       if (activeView === 'insights') refreshInsightsView();
     } else {
       els.historyCount.textContent = '0';
+      if (els.activeTournamentsCount) els.activeTournamentsCount.textContent = '0';
     }
   });
 

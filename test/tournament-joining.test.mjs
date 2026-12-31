@@ -519,5 +519,107 @@ describe('Fase 1 Tournament Joining E2E (QR, Unique Code, Store Auto-Join, Staff
     });
     assert.equal(ci2Ok.status, 200);
     assert.equal((await ci2Ok.json()).activeTournamentId, t2.id);
+
+    // PATCH active tournament (t2): edit entryFee & prizes -> recalculates metrics, keeps public clean
+    const patchActive = await fetch(`${baseUrl}/api/tournaments/${t2.id}`, {
+      method: 'PATCH',
+      headers: storeH,
+      body: JSON.stringify({
+        entryFee: 20,
+        capacity: 12,
+        prizes: [
+          { place: '1º', kind: 'voucher', name: 'Vale 1º', qty: 1, faceValue: 60, storeMarginPct: 40 },
+          { place: '2º', kind: 'voucher', name: 'Vale 2º', qty: 1, faceValue: 30, storeMarginPct: 40 },
+        ],
+      }),
+    });
+    assert.equal(patchActive.status, 200);
+    const updatedT2 = (await patchActive.json()).item;
+    assert.equal(updatedT2.entryFee, 20);
+    assert.equal(updatedT2.capacity, 12);
+    assert.equal(updatedT2.publicPrizes.length, 2);
+    assert.equal(updatedT2.metrics.entryFee, 20);
+    assert.equal(updatedT2.metrics.actualRevenue, 240);
+    assert.equal(updatedT2.metrics.prizeMarket, 90);
+    assert.equal(updatedT2.metrics.prizeCost, 54);
+    assert.equal(updatedT2.metrics.netProfit, 186);
+
+    // Verify public tournament view never leaks private financial fields or awardedPrizes
+    const pubT2 = await store.getPublicTournamentById(t2.id);
+    assert.ok(pubT2);
+    assert.equal(pubT2.entryFee, 20);
+    assert.equal(pubT2.publicPrizes.length, 2);
+    assert.equal('awardedPrizes' in pubT2, false);
+    for (const k of FORBIDDEN_PUBLIC_FINANCIAL_KEYS) {
+      assert.equal(k in pubT2, false, `Financial leak after PATCH: ${k}`);
+    }
+    const playerT2 = await (
+      await fetch(`${baseUrl}/api/player/tournaments/${t2.id}`, { headers: p1H })
+    ).json();
+    assert.equal(playerT2.ok, true);
+    assert.equal(playerT2.tournament.entryFee, 20);
+    assert.equal('awardedPrizes' in playerT2.tournament, false);
+
+    // Cross-org PATCH must return 404
+    const crossPatch = await fetch(`${baseUrl}/api/tournaments/${t2.id}`, {
+      method: 'PATCH',
+      headers: otherH,
+      body: JSON.stringify({ entryFee: 99 }),
+    });
+    assert.equal(crossPatch.status, 404);
+
+    // Closed tournament (t1): core edits (entryFee/prizes) must return 400
+    const badClosedPatch = await fetch(`${baseUrl}/api/tournaments/${t1.id}`, {
+      method: 'PATCH',
+      headers: storeH,
+      body: JSON.stringify({ entryFee: 25 }),
+    });
+    assert.equal(badClosedPatch.status, 400);
+
+    // Closed tournament (t1): awardedPrizes IS allowed and persists without leaking to public view
+    const awardsPatch = await fetch(`${baseUrl}/api/tournaments/${t1.id}`, {
+      method: 'PATCH',
+      headers: storeH,
+      body: JSON.stringify({
+        awardedPrizes: [
+          {
+            place: '1º',
+            prizeName: 'Vale tienda 40€',
+            kind: 'voucher',
+            qty: 1,
+            faceValue: 40,
+            recipientName: 'Carlos',
+            recipientUid: 'u-p1',
+          },
+          {
+            place: '2º',
+            prizeName: 'Sobre promo',
+            kind: 'sealed',
+            qty: 2,
+            faceValue: 6,
+            recipientName: 'Lucia',
+            recipientUid: 'u-p2',
+          },
+        ],
+      }),
+    });
+    assert.equal(awardsPatch.status, 200);
+    const closedWithAwards = (await awardsPatch.json()).item;
+    assert.equal(closedWithAwards.awardedPrizes.length, 2);
+    assert.equal(closedWithAwards.awardedPrizes[0].recipientName, 'Carlos');
+    assert.equal(closedWithAwards.awardedPrizes[0].recipientUid, 'u-p1');
+
+    const reloadedT1 = await (await fetch(`${baseUrl}/api/tournaments/${t1.id}`, { headers: storeH })).json();
+    assert.equal(reloadedT1.item.awardedPrizes.length, 2);
+    assert.equal(reloadedT1.item.awardedPrizes[1].recipientName, 'Lucia');
+
+    const pubT1 = await store.getPublicTournamentById(t1.id);
+    assert.ok(pubT1);
+    assert.equal('awardedPrizes' in pubT1, false);
+    const playerT1 = await (
+      await fetch(`${baseUrl}/api/player/tournaments/${t1.id}`, { headers: p1H })
+    ).json();
+    assert.equal(playerT1.ok, true);
+    assert.equal('awardedPrizes' in playerT1.tournament, false);
   });
 });

@@ -137,6 +137,7 @@ export function createFirestoreStore({ projectId } = {}) {
     getPublicTournamentById: tournamentsRepo.getPublicTournamentById,
     listPublicTournaments: tournamentsRepo.listPublicTournaments,
     insertTournament: tournamentsRepo.insertTournament,
+    updateTournament: tournamentsRepo.updateTournament,
     updateTournamentStatus: tournamentsRepo.updateTournamentStatus,
     updateTournamentRules: tournamentsRepo.updateTournamentRules,
     updateTournamentPublicVisibility: tournamentsRepo.updateTournamentPublicVisibility,

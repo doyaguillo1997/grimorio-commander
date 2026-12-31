@@ -1,9 +1,20 @@
+import { calcPrizeUnitPrice, formatMoney, getPlaceMultiplier } from '../calc.mjs';
+import { makeId } from './constants.js';
+
 const STATUS_META = {
   draft: { label: 'Borrador', cls: 'badge-neutral' },
   published: { label: 'Publicado', cls: 'badge-scryfall' },
   in_progress: { label: 'En curso', cls: 'badge-pos' },
   closed: { label: 'Cerrado', cls: 'badge-neutral' },
 };
+
+const PRIZE_KIND_LABELS = [
+  ['voucher', 'Vale tienda'],
+  ['sealed', 'Sellado'],
+  ['card', 'Carta'],
+  ['raffle', 'Sorteo'],
+  ['custom', 'Otro'],
+];
 
 const VIA_LABELS = {
   qr: 'QR',
@@ -47,9 +58,11 @@ export function createTournamentManagerController({
   removeTournamentRegistration,
   fetchStorePlayers,
   fetchOrganizationProfile,
+  updateTournament,
   updateTournamentStatus,
   updateTournamentRules,
   updateTournamentVisibility,
+  onEditTournamentInCreator,
   onOpenOrgProfile,
   refreshHistoryCount,
   showToast,
@@ -60,10 +73,278 @@ export function createTournamentManagerController({
   let activeQr = null;
   let activeRegistrations = [];
   let storePlayers = [];
+  let editPrizes = [];
   let pollTimer = null;
 
   function setActiveTournamentId(id) {
     activeId = String(id || '').trim();
+  }
+
+  function prizeToEditableRow(p, currency) {
+    const { unitPrice, marketPrice } = calcPrizeUnitPrice(p, currency);
+    return {
+      ...p,
+      id: p.id || makeId(),
+      place: String(p.place || ''),
+      name: String(p.name || ''),
+      kind: PRIZE_KIND_LABELS.some(([k]) => k === p.kind) ? p.kind : 'custom',
+      qty: Math.max(1, Math.floor(Number(p.qty) || 1)),
+      _market: Math.round((Number(marketPrice ?? p.faceValue ?? p.marketValue ?? 0) || 0) * 100) / 100,
+      _cost: Math.round((Number(unitPrice ?? p.manualCost ?? p.manualPrice ?? 0) || 0) * 100) / 100,
+    };
+  }
+
+  function seedEditPrizesFromTournament(t) {
+    const cur = t?.currency || 'eur';
+    if (Array.isArray(t?.config?.prizes) && t.config.prizes.length > 0) {
+      return t.config.prizes.map((p) => prizeToEditableRow(p, cur));
+    }
+    if (Array.isArray(t?.publicPrizes) && t.publicPrizes.length > 0) {
+      return t.publicPrizes.map((p) => prizeToEditableRow(p, cur));
+    }
+    return [];
+  }
+
+  function serializeEditablePrizes(rows) {
+    return rows
+      .filter((r) => String(r.name || '').trim() || String(r.place || '').trim())
+      .map((r) => {
+        const market = Math.max(0, Number(r._market) || 0);
+        const cost = Math.max(0, Number(r._cost) || 0);
+        const qty = Math.max(1, Math.floor(Number(r.qty) || 1));
+        const base = { ...r };
+        delete base._market;
+        delete base._cost;
+        base.place = String(r.place || '').trim() || '1º';
+        base.name = String(r.name || '').trim() || 'Premio';
+        base.kind = PRIZE_KIND_LABELS.some(([k]) => k === r.kind) ? r.kind : 'custom';
+        base.qty = qty;
+        if (base.kind === 'voucher') {
+          base.faceValue = market;
+          base.storeMarginPct =
+            market > 0 ? Math.max(0, Math.min(95, Math.round((1 - cost / market) * 1000) / 10)) : 0;
+        } else if (base.kind === 'card') {
+          base.manualPrice = cost;
+          if (!base.prices) {
+            base.prices = { eur: market || null, eur_foil: null, usd: market || null, usd_foil: null };
+          }
+        } else {
+          base.marketValue = market;
+          base.manualCost = cost;
+        }
+        return base;
+      });
+  }
+
+  function renderActiveList() {
+    if (!els.mgrActiveList) return;
+    els.mgrActiveList.textContent = '';
+    for (const t of tournaments) {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `mgr-active-card${t.id === activeId ? ' is-selected' : ''}`;
+      const st = STATUS_META[t.status] || STATUS_META.draft;
+      const cur = t.currency || 'eur';
+      const entry = Number(t.entryFee ?? t.metrics?.entryFee ?? 0) || 0;
+      const regCount = Number(t.registeredCount) || 0;
+      const cap = Number(t.capacity ?? t.plannedPlayers ?? 0) || 0;
+
+      const head = document.createElement('div');
+      head.className = 'mgr-active-card-head';
+      const title = document.createElement('strong');
+      title.className = 'mgr-active-card-title';
+      title.textContent = t.name || 'Torneo';
+      const badge = document.createElement('span');
+      badge.className = `badge ${st.cls}`;
+      badge.textContent = st.label;
+      head.append(title, badge);
+
+      const meta = document.createElement('div');
+      meta.className = 'mgr-active-card-meta';
+      meta.textContent = `${String(t.format || 'commander').toUpperCase()} · ${t.playedAt || 'Sin fecha'}`;
+
+      const stats = document.createElement('div');
+      stats.className = 'mgr-active-card-stats';
+      stats.textContent = `${regCount}/${cap > 0 ? cap : '∞'} apunt. · ${formatMoney(entry, cur)} · Est. ${formatMoney(entry * regCount, cur)}`;
+
+      card.append(head, meta, stats);
+      card.addEventListener('click', async () => {
+        if (activeId === t.id) return;
+        activeId = t.id;
+        renderActiveList();
+        renderSelector();
+        await loadActiveDetails({ includeQr: true });
+      });
+      els.mgrActiveList.appendChild(card);
+    }
+  }
+
+  function renderKpis() {
+    const t = activeTournament;
+    if (!t) return;
+    const cur = t.currency || 'eur';
+    const activeRegs = activeRegistrations.filter((r) => r.status !== 'dropped');
+    const checkedInRegs = activeRegs.filter((r) => r.status === 'checked_in');
+    const paidRegs = activeRegs.filter((r) => r.paid);
+    const regCount = activeRegs.length;
+    const cap = Math.max(0, Math.floor(Number(els.mgrEditCapacity?.value ?? t.capacity ?? t.plannedPlayers ?? 0) || 0));
+    const entry = Math.max(0, Number(els.mgrEditEntry?.value ?? t.entryFee ?? t.metrics?.entryFee ?? 0) || 0);
+    const extraCosts = Number(t.config?.extraCosts ?? t.metrics?.extraCosts ?? 0) || 0;
+    const matPerPlayer = Number(t.metrics?.limitedMaterialPerPlayer ?? 0) || 0;
+
+    let prizeCost = 0;
+    let prizeMarket = 0;
+    const refPlayers = Math.max(1, regCount > 0 ? regCount : cap || 1);
+    for (const r of editPrizes) {
+      const mult = getPlaceMultiplier(r.place, refPlayers);
+      const qty = Math.max(1, Math.floor(Number(r.qty) || 1));
+      prizeCost += (Number(r._cost) || 0) * qty * mult;
+      prizeMarket += (Number(r._market) || 0) * qty * mult;
+    }
+
+    const totalCost = prizeCost + extraCosts + matPerPlayer * regCount;
+    const estRevenue = entry * regCount;
+    const plannedRevenue = entry * cap;
+    const estProfit = estRevenue - totalCost;
+    const plannedProfit = plannedRevenue - (prizeCost + extraCosts + matPerPlayer * cap);
+
+    if (els.mgrKpiRegistered) {
+      els.mgrKpiRegistered.textContent = cap > 0 ? `${regCount} / ${cap}` : String(regCount);
+    }
+    if (els.mgrKpiRegisteredMeta) {
+      els.mgrKpiRegisteredMeta.textContent = `${checkedInRegs.length} check-in · ${paidRegs.length} pagados`;
+    }
+    if (els.mgrKpiRevenue) {
+      els.mgrKpiRevenue.textContent = formatMoney(estRevenue, cur);
+    }
+    if (els.mgrKpiRevenueMeta) {
+      els.mgrKpiRevenueMeta.textContent =
+        cap > 0
+          ? `Aforo completo: ${formatMoney(plannedRevenue, cur)}`
+          : `Entrada: ${formatMoney(entry, cur)} / jug.`;
+    }
+    if (els.mgrKpiCost) {
+      els.mgrKpiCost.textContent = formatMoney(totalCost, cur);
+    }
+    if (els.mgrKpiCostMeta) {
+      els.mgrKpiCostMeta.textContent = `PVP premios: ${formatMoney(prizeMarket, cur)}`;
+    }
+    if (els.mgrKpiProfit) {
+      els.mgrKpiProfit.textContent = formatMoney(estProfit, cur);
+      els.mgrKpiProfit.className = `kpi-value ${estProfit >= 0 ? 'is-pos' : 'is-neg'}`;
+    }
+    if (els.mgrKpiProfitMeta) {
+      els.mgrKpiProfitMeta.textContent =
+        cap > 0 ? `Plan (${cap} jug.): ${formatMoney(plannedProfit, cur)}` : `Entrada: ${formatMoney(entry, cur)}`;
+    }
+  }
+
+  function renderEditPrizes() {
+    if (!els.mgrEditPrizesBody) return;
+    els.mgrEditPrizesBody.textContent = '';
+    const hasPrizes = editPrizes.length > 0;
+    els.mgrEditPrizesEmpty?.classList.toggle('hidden', hasPrizes);
+
+    editPrizes.forEach((row, idx) => {
+      const tr = document.createElement('tr');
+      tr.className = 'mgr-prize-edit-row';
+
+      const makeInput = (type, value, opts = {}) => {
+        const inp = document.createElement('input');
+        inp.type = type;
+        inp.className = `mac-input mgr-edit-inp${opts.cls ? ` ${opts.cls}` : ''}`;
+        inp.value = String(value ?? '');
+        if (opts.min !== undefined) inp.min = String(opts.min);
+        if (opts.step !== undefined) inp.step = String(opts.step);
+        if (opts.maxLength !== undefined) inp.maxLength = opts.maxLength;
+        if (opts.placeholder) inp.placeholder = opts.placeholder;
+        return inp;
+      };
+
+      const tdPlace = document.createElement('td');
+      const placeInp = makeInput('text', row.place, { cls: 'w-place', maxLength: 40, placeholder: '1º' });
+      placeInp.addEventListener('input', () => {
+        row.place = placeInp.value;
+        renderKpis();
+      });
+      tdPlace.appendChild(placeInp);
+
+      const tdName = document.createElement('td');
+      const nameInp = makeInput('text', row.name, { maxLength: 120, placeholder: 'Premio' });
+      nameInp.addEventListener('input', () => {
+        row.name = nameInp.value;
+      });
+      tdName.appendChild(nameInp);
+
+      const tdKind = document.createElement('td');
+      const kindSel = document.createElement('select');
+      kindSel.className = 'mac-select mgr-edit-sel';
+      for (const [k, label] of PRIZE_KIND_LABELS) {
+        const opt = new Option(label, k);
+        if (row.kind === k) opt.selected = true;
+        kindSel.appendChild(opt);
+      }
+      kindSel.addEventListener('change', () => {
+        row.kind = kindSel.value;
+      });
+      tdKind.appendChild(kindSel);
+
+      const tdQty = document.createElement('td');
+      tdQty.className = 'num';
+      const qtyInp = makeInput('number', row.qty, { cls: 'w-num', min: 1, step: 1 });
+      qtyInp.addEventListener('input', () => {
+        row.qty = Math.max(1, Math.floor(Number(qtyInp.value) || 1));
+        renderKpis();
+      });
+      tdQty.appendChild(qtyInp);
+
+      const tdMarket = document.createElement('td');
+      tdMarket.className = 'num';
+      const marketInp = makeInput('number', row._market, { cls: 'w-money', min: 0, step: 0.5 });
+      marketInp.addEventListener('input', () => {
+        row._market = Math.max(0, Number(marketInp.value) || 0);
+        renderKpis();
+      });
+      tdMarket.appendChild(marketInp);
+
+      const tdCost = document.createElement('td');
+      tdCost.className = 'num';
+      const costInp = makeInput('number', row._cost, { cls: 'w-money', min: 0, step: 0.5 });
+      costInp.addEventListener('input', () => {
+        row._cost = Math.max(0, Number(costInp.value) || 0);
+        renderKpis();
+      });
+      tdCost.appendChild(costInp);
+
+      const tdDel = document.createElement('td');
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn-icon';
+      delBtn.textContent = '×';
+      delBtn.title = 'Quitar premio';
+      delBtn.addEventListener('click', () => {
+        editPrizes.splice(idx, 1);
+        renderEditPrizes();
+        renderKpis();
+      });
+      tdDel.appendChild(delBtn);
+
+      tr.append(tdPlace, tdName, tdKind, tdQty, tdMarket, tdCost, tdDel);
+      els.mgrEditPrizesBody.appendChild(tr);
+    });
+  }
+
+  function syncEditForm(t) {
+    if (!t) return;
+    if (els.mgrEditEntry) {
+      els.mgrEditEntry.value = String(Number(t.entryFee ?? t.metrics?.entryFee ?? 0) || 0);
+    }
+    if (els.mgrEditCapacity) {
+      els.mgrEditCapacity.value = String(Math.max(0, Math.floor(Number(t.capacity ?? t.plannedPlayers ?? 0) || 0)));
+    }
+    editPrizes = seedEditPrizesFromTournament(t);
+    renderEditPrizes();
+    renderKpis();
   }
 
   function renderSelector() {
@@ -309,12 +590,14 @@ export function createTournamentManagerController({
     renderHeaderAndQr();
     renderStorePlayersSelect();
     renderRegistrations();
+    syncEditForm(activeTournament);
+    renderActiveList();
   }
 
   async function refreshManagerView({ preferredId = '' } = {}) {
     if (preferredId) activeId = String(preferredId).trim();
     const [listRes, org] = await Promise.all([listHistory({}), fetchOrganizationProfile()]);
-    tournaments = listRes?.items || [];
+    tournaments = (listRes?.items || []).filter((t) => t.status !== 'closed');
 
     els.mgrUnlistBanner?.classList.toggle('hidden', Boolean(org?.listed && org?.slug));
 
@@ -325,6 +608,8 @@ export function createTournamentManagerController({
       activeTournament = null;
       activeQr = null;
       activeRegistrations = [];
+      editPrizes = [];
+      renderActiveList();
       renderSelector();
       return;
     }
@@ -334,6 +619,7 @@ export function createTournamentManagerController({
       activeId = (preferred || tournaments[0]).id;
     }
 
+    renderActiveList();
     renderSelector();
     await loadActiveDetails({ includeQr: true });
   }
@@ -367,7 +653,59 @@ export function createTournamentManagerController({
   // Event bindings
   els.mgrTournamentSelect?.addEventListener('change', async () => {
     activeId = els.mgrTournamentSelect.value;
+    renderActiveList();
     await loadActiveDetails({ includeQr: true });
+  });
+  els.mgrEditEntry?.addEventListener('input', renderKpis);
+  els.mgrEditCapacity?.addEventListener('input', renderKpis);
+  els.btnMgrAddPrize?.addEventListener('click', () => {
+    editPrizes.push({
+      id: makeId(),
+      kind: 'voucher',
+      place: '1º',
+      name: 'Vale tienda',
+      qty: 1,
+      _market: 10,
+      _cost: 6,
+    });
+    renderEditPrizes();
+    renderKpis();
+  });
+  els.btnMgrEditInCreator?.addEventListener('click', () => {
+    if (!activeTournament) return;
+    onEditTournamentInCreator?.(activeTournament);
+  });
+  els.mgrEditForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!activeId || !activeTournament) return;
+    const entryFee = Math.max(0, Number(els.mgrEditEntry?.value) || 0);
+    const capacity = Math.max(0, Math.floor(Number(els.mgrEditCapacity?.value) || 0));
+    const prizes = serializeEditablePrizes(editPrizes);
+    const btn = els.btnMgrSaveEdits;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Guardando…';
+    }
+    try {
+      const res = await updateTournament(activeId, { entryFee, capacity, prizes });
+      if (!res.ok) {
+        showToast(res.error || 'No se pudieron guardar los cambios.');
+        return;
+      }
+      activeTournament = res.item;
+      tournaments = tournaments.map((t) => (t.id === activeId ? res.item : t));
+      syncEditForm(res.item);
+      renderHeaderAndQr();
+      renderActiveList();
+      renderSelector();
+      showToast('Entrada y premios actualizados.');
+      refreshHistoryCount?.();
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Guardar cambios';
+      }
+    }
   });
   els.btnMgrRefresh?.addEventListener('click', () => refreshManagerView({ preferredId: activeId }));
   els.btnMgrOpenOrg?.addEventListener('click', () => onOpenOrgProfile?.());

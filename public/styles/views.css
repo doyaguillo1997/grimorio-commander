@@ -191,3 +191,65 @@
   .mgr-grid { grid-template-columns: 1fr; }
   .mgr-add-form { grid-template-columns: 1fr 1fr; }
 }
+
+/* --- Active Tournaments List, KPIs, Quick Edit & Creator Edit Banner --- */
+.designer-edit-banner {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  width: min(1240px, calc(100% - 48px)); margin: 12px auto 0;
+  padding: 10px 14px; background: var(--accent-soft);
+  border: 1px solid var(--accent); border-radius: 6px; font-size: 13px;
+}
+.designer-edit-info { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.designer-edit-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.mgr-active-list-card { display: flex; flex-direction: column; gap: 12px; }
+.mgr-active-list {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px;
+}
+.mgr-active-card {
+  display: flex; flex-direction: column; gap: 5px; text-align: left;
+  padding: 12px 14px; background: var(--surface-alt);
+  border: 1px solid var(--border); border-radius: 6px;
+  cursor: pointer; color: var(--text); font: inherit;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.mgr-active-card:hover { border-color: var(--border-strong); background: var(--surface); }
+.mgr-active-card.is-selected {
+  border-color: var(--accent); background: var(--accent-soft);
+}
+.mgr-active-card-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+}
+.mgr-active-card-title { font-size: 13.5px; font-weight: 700; color: var(--text); line-height: 1.25; }
+.mgr-active-card-meta { font-size: 11.5px; color: var(--text-secondary); }
+.mgr-active-card-stats { font-size: 12px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+
+.mgr-detail-wrap { display: flex; flex-direction: column; gap: 16px; }
+.mgr-kpi-strip { border: 1px solid var(--border); background: var(--surface); }
+.mgr-edit-form { display: flex; flex-direction: column; gap: 12px; }
+.mgr-edit-head-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 180px)); gap: 10px; }
+.mgr-edit-table-wrap { overflow-x: auto; }
+.mgr-edit-prizes-table th, .mgr-edit-prizes-table td { padding: 6px 6px; vertical-align: middle; }
+.mgr-edit-inp { height: 30px; padding: 0 8px; font-size: 12.5px; }
+.mgr-edit-inp.w-place { width: 72px; }
+.mgr-edit-inp.w-num { width: 58px; text-align: right; }
+.mgr-edit-inp.w-money { width: 78px; text-align: right; }
+.mgr-edit-sel { height: 30px; padding: 0 6px; font-size: 12px; min-width: 106px; }
+.mgr-edit-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* --- Expandable History Rows (Awarded Prizes Dropdown) --- */
+.hist-row.is-clickable { cursor: pointer; }
+.hist-row.is-clickable:hover td { background: var(--surface-alt); }
+.hist-row.is-expanded td { background: var(--accent-soft); border-bottom-color: transparent; }
+.hist-chevron { display: inline-block; width: 12px; color: var(--text-secondary); font-size: 11px; }
+.hist-detail-row td { padding: 0; background: var(--surface-alt); border-top: 0; }
+.hist-detail-panel {
+  padding: 14px 18px; display: flex; flex-direction: column; gap: 10px;
+  border-top: 1px dashed var(--border);
+}
+.hist-detail-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.hist-awards-wrap { overflow-x: auto; }
+.hist-awards-table th, .hist-awards-table td { padding: 6px 6px; vertical-align: middle; }
+.hist-detail-foot {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+}

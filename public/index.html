@@ -31,7 +31,7 @@
           <!-- Guest Vertical Navigation -->
           <nav id="nav-guest" class="rail-nav" role="tablist" aria-label="Navegación principal">
             <button type="button" class="rail-nav-btn active" data-view="landing" role="tab" aria-selected="true">Inicio</button>
-            <button type="button" class="rail-nav-btn" data-view="designer" role="tab" aria-selected="false">Calculadora</button>
+            <button type="button" class="rail-nav-btn" data-view="designer" role="tab" aria-selected="false">Creador de torneos</button>
             <button type="button" class="rail-nav-btn" data-view="tutorial" role="tab" aria-selected="false">Tutorial</button>
           </nav>
 
@@ -40,9 +40,8 @@
             <div class="rail-group">
               <button type="button" class="rail-nav-btn active" data-module="tournaments" role="tab" aria-selected="true">Torneos y premios</button>
               <div id="subnav-tournaments" class="workspace-subnav rail-subnav hidden" role="tablist" aria-label="Herramientas de torneos">
-                <button type="button" class="subnav-tab active" data-view="designer" role="tab" aria-selected="true">Calculadora</button>
-                <button type="button" class="subnav-tab" data-view="cedh" role="tab" aria-selected="false">Simulador rondas</button>
-                <button type="button" class="subnav-tab" data-view="manager" role="tab" aria-selected="false">Gestor</button>
+                <button type="button" class="subnav-tab active" data-view="designer" role="tab" aria-selected="true">Creador de torneos</button>
+                <button type="button" class="subnav-tab" data-view="manager" role="tab" aria-selected="false">Torneos activos <span class="count-pill" id="active-tournaments-count">0</span></button>
                 <button type="button" class="subnav-tab" data-view="history" role="tab" aria-selected="false">Historial <span class="count-pill" id="history-count">0</span></button>
                 <button type="button" class="subnav-tab" data-view="insights" role="tab" aria-selected="false">Analítica</button>
               </div>
@@ -116,7 +115,7 @@
                 <li>Buscador de cartas con precios actuales de mercado, ediciones y estados</li>
                 <li>Propuestas automáticas de premios para Commander, cEDH y 1v1</li>
                 <li><strong>Tramos por asistencia</strong>, sellado (Draft/Sealed/Pres.) y sorteos</li>
-                <li><strong>Simulador de rondas</strong>, <strong>Historial</strong> y <strong>Analítica</strong> privados en tu cuenta</li>
+                <li><strong>Torneos activos</strong>, <strong>Historial</strong> y <strong>Analítica</strong> privados en tu cuenta</li>
               </ul>
             </article>
           </div>
@@ -124,6 +123,17 @@
 
         <!-- View 1: Commander Table Designer (Guest Credit Mode / Full Auth Mode) -->
         <div id="view-designer" class="designer-view hidden">
+          <div id="designer-edit-banner" class="designer-edit-banner hidden" role="status" aria-live="polite">
+            <div class="designer-edit-info">
+              <span class="badge badge-scryfall">Editando torneo</span>
+              <strong id="designer-edit-label"></strong>
+            </div>
+            <div class="designer-edit-actions">
+              <button type="button" id="btn-save-edit-tournament" class="mac-btn mac-btn-primary mac-btn-sm">Guardar cambios</button>
+              <button type="button" id="btn-cancel-edit-tournament" class="mac-btn mac-btn-secondary mac-btn-sm">Cancelar edición</button>
+            </div>
+          </div>
+
           <!-- Sticky Top Mode Bar + 80% Asymmetric KPI Bar (scrolls content underneath) -->
           <div class="kpi-sticky-dock">
             <div class="mode-switcher-bar" aria-label="Modo de cálculo principal">
@@ -514,7 +524,7 @@
                   <span class="badge badge-scryfall">Cuenta gratuita</span>
                   <h3>Desbloquea premios con cartas, tramos por asistencia e historial</h3>
                   <p class="field-hint">
-                    Sin registro puedes calcular torneos con <strong>Beneficio fijo</strong>, <strong>Premios fijos</strong> y <strong>premios en crédito</strong> o manuales. Crea tu cuenta gratis para usar el modo <strong>Entrada fija</strong>, el selector de cartas, las propuestas automáticas Commander/cEDH, los <strong>tramos por asistencia</strong>, el <strong>Simulador cEDH</strong> y tu <strong>Historial</strong> y <strong>Analítica</strong> privados.
+                    Sin registro puedes calcular torneos con <strong>Beneficio fijo</strong>, <strong>Premios fijos</strong> y <strong>premios en crédito</strong> o manuales. Crea tu cuenta gratis para usar el modo <strong>Entrada fija</strong>, el selector de cartas, las propuestas automáticas Commander/cEDH, los <strong>tramos por asistencia</strong>, <strong>Torneos activos</strong> y tu <strong>Historial</strong> y <strong>Analítica</strong> privados.
                   </p>
                 </div>
                 <div class="upgrade-cta-actions">
@@ -872,184 +882,69 @@
           </div>
         </div>
 
-        <!-- View 2: Dual Round Prize Simulator (cEDH Pod4 / Swiss 1v1) -->
-        <section id="view-cedh" class="page-view hidden" aria-label="Simulador de rondas y premios">
-          <div class="kpi-sticky-dock">
-            <section class="summary-strip" aria-label="Resumen simulador de rondas">
-              <div class="summary-cell summary-accent">
-                <span class="kpi-label">Recaudación bruta</span>
-                <strong class="kpi-value" id="cedh-kpi-rev">0,00 €</strong>
-                <span class="kpi-meta" id="cedh-kpi-rev-meta">0 mesas totales</span>
-              </div>
-              <div class="summary-cell">
-                <span class="kpi-label" id="cedh-kpi-bounty-label">Por mesas ganadas</span>
-                <strong class="kpi-value" id="cedh-kpi-bounty">0,00 €</strong>
-                <span class="kpi-meta" id="cedh-kpi-bounty-meta">0 mesas decididas</span>
-              </div>
-              <div class="summary-cell">
-                <span class="kpi-label">Bote por posición</span>
-                <strong class="kpi-value" id="cedh-kpi-pos">0,00 €</strong>
-                <span class="kpi-meta" id="cedh-kpi-pos-meta">Sobrante: 0,00 €</span>
-              </div>
-              <div class="summary-cell">
-                <span class="kpi-label">Beneficio neto tienda</span>
-                <strong class="kpi-value" id="cedh-kpi-profit">0,00 €</strong>
-                <span class="kpi-meta" id="cedh-kpi-profit-meta">Coste real: 0,00 €</span>
-              </div>
-            </section>
-          </div>
-
-          <div class="surface-card">
+        <!-- View 2: Torneos activos (List, KPIs, Quick Edit, QR, Rules & Registrations) -->
+        <section id="view-manager" class="page-view hidden" aria-label="Torneos activos">
+          <div class="surface-card mgr-active-list-card">
             <div class="card-head">
               <div>
-                <h2 id="sim-title">Simulador cEDH</h2>
-                <span id="sim-subtitle" class="field-hint">Premio fijo por mesa ganada y el resto repartido según clasificación final</span>
+                <h2>Torneos activos</h2>
+                <span class="field-hint">Eventos creados que aún no están cerrados. Haz clic en uno para ver apuntados, recaudación y editar premios o entrada.</span>
               </div>
-              <div class="sim-head-actions">
-                <div class="segmented" id="sim-mode-seg" role="group" aria-label="Modalidad del simulador">
-                  <button type="button" class="seg-btn active" data-sim-mode="pod4">cEDH (Mesas de 4)</button>
-                  <button type="button" class="seg-btn" data-sim-mode="1v1">Suizo 1v1</button>
-                </div>
-                <button type="button" id="btn-cedh-import" class="mac-btn mac-btn-secondary mac-btn-sm">Importar de la calculadora</button>
-              </div>
-            </div>
-
-            <div class="cedh-controls">
-              <div class="field-stack">
-                <label for="cedh-players">Jugadores</label>
-                <input id="cedh-players" class="mac-input" type="number" min="2" max="256" step="1" value="16" />
-              </div>
-              <div class="field-stack">
-                <label for="cedh-entry">Entrada (<span class="cur-symbol">€</span>)</label>
-                <input id="cedh-entry" class="mac-input" type="number" min="0" step="0.5" value="15" />
-              </div>
-              <div class="field-stack">
-                <label for="cedh-rounds">Rondas</label>
-                <input id="cedh-rounds" class="mac-input" type="number" min="1" max="12" step="1" value="3" />
-              </div>
-              <div class="field-stack">
-                <label id="lbl-cedh-pod-prize" for="cedh-pod-prize">Premio / mesa (<span class="cur-symbol">€</span>)</label>
-                <div class="cedh-pod-wrap">
-                  <input id="cedh-pod-prize" class="mac-input" type="number" min="0" step="0.5" value="15" />
-                  <button type="button" id="btn-cedh-match-entry" class="mac-btn mac-btn-secondary mac-btn-sm">= Entrada</button>
-                </div>
-              </div>
-              <div class="field-stack">
-                <label for="cedh-draw-pct">Empates (%)</label>
-                <input id="cedh-draw-pct" class="mac-input" type="number" min="0" max="100" step="5" value="0" />
-              </div>
-              <div class="field-stack">
-                <label for="cedh-dist-pct">% a repartir</label>
-                <input id="cedh-dist-pct" class="mac-input" type="number" min="0" max="200" step="5" value="100" />
-              </div>
-              <div class="field-stack">
-                <label for="cedh-margin-pct">Margen tienda (%)</label>
-                <input id="cedh-margin-pct" class="mac-input" type="number" min="0" max="95" step="1" value="0" />
-              </div>
-              <div class="field-stack">
-                <label for="cedh-extra">Costes extra (<span class="cur-symbol">€</span>)</label>
-                <input id="cedh-extra" class="mac-input" type="number" min="0" step="0.5" value="0" />
-              </div>
-              <div class="field-stack hidden" id="sim-material-group">
-                <label for="sim-material-per-player">Material / jug. (<span class="cur-symbol">€</span>)</label>
-                <input id="sim-material-per-player" class="mac-input" type="number" min="0" step="0.1" value="0" />
-              </div>
-              <div class="field-stack">
-                <label for="cedh-preset">Reparto resto</label>
-                <select id="cedh-preset" class="mac-select">
-                  <option value="cedh_top4_55" selected>Top 4 cEDH (55/15/15/15)</option>
-                  <option value="cedh_top4_40">Top 4 cEDH (40/20/20/20)</option>
-                  <option value="top4_classic">Top 4 clásico (45/25/15/15)</option>
-                  <option value="winner_all">Solo 1º (100%)</option>
-                </select>
-              </div>
-              <div class="field-stack">
-                <label for="cedh-rounding">Redondeo</label>
-                <select id="cedh-rounding" class="mac-select">
-                  <option value="1" selected>1 €</option>
-                  <option value="5">5 €</option>
-                  <option value="0.5">0,50 €</option>
-                  <option value="0">Exacto</option>
-                </select>
-              </div>
-            </div>
-
-            <div id="cedh-overflow-alert" class="alert hidden" role="alert"></div>
-          </div>
-
-          <section class="analytics-grid">
-            <article class="surface-card">
-              <div class="card-head">
-                <h2>Reparto por Posición</h2>
-                <span id="sim-standings-sub" class="field-hint">Adicional a lo ganado por mesa</span>
-              </div>
-              <div class="table-wrap">
-                <table class="data-table">
-                  <thead>
-                    <tr>
-                      <th>Puesto</th>
-                      <th class="num">Jug.</th>
-                      <th class="num">%</th>
-                      <th class="num">Bono / jug.</th>
-                      <th class="num">Total</th>
-                    </tr>
-                  </thead>
-                  <tbody id="cedh-standings-tbody"></tbody>
-                </table>
-              </div>
-            </article>
-
-            <article class="surface-card">
-              <div class="card-head">
-                <h2 id="sim-matrix-title">Premio Total por Mesas Ganadas</h2>
-                <span id="sim-matrix-sub" class="field-hint">Mesa + bono final (neto vs entrada)</span>
-              </div>
-              <div class="table-wrap">
-                <table class="data-table">
-                  <thead>
-                    <tr>
-                      <th id="sim-matrix-col0">Mesas ganadas</th>
-                      <th class="num">Sin Top</th>
-                      <th class="num" id="sim-matrix-col2">Finalista (2º-4º)</th>
-                      <th class="num">Campeón (1º)</th>
-                    </tr>
-                  </thead>
-                  <tbody id="cedh-matrix-tbody"></tbody>
-                </table>
-              </div>
-            </article>
-          </section>
-        </section>
-
-        <!-- View 2b: Live Tournament Manager (QR, Join Code, Rules & Registrations) -->
-        <section id="view-manager" class="page-view hidden" aria-label="Gestor de torneo">
-          <div class="surface-card mgr-toolbar-card">
-            <div class="mgr-toolbar">
-              <div class="mgr-selector-wrap">
-                <label class="sr-only" for="mgr-tournament-select">Torneo seleccionado</label>
-                <select id="mgr-tournament-select" class="mac-select mgr-select"></select>
-                <span id="mgr-status-badge" class="badge badge-neutral">Borrador</span>
-              </div>
-              <div class="mgr-lifecycle-actions">
-                <button type="button" id="btn-mgr-publish" class="mac-btn mac-btn-primary mac-btn-sm hidden">Publicar</button>
-                <button type="button" id="btn-mgr-draft" class="mac-btn mac-btn-secondary mac-btn-sm hidden">Volver a borrador</button>
-                <button type="button" id="btn-mgr-start" class="mac-btn mac-btn-primary mac-btn-sm hidden">Iniciar torneo</button>
-                <button type="button" id="btn-mgr-close" class="mac-btn mac-btn-secondary mac-btn-sm hidden">Cerrar torneo</button>
-                <button type="button" id="btn-mgr-refresh" class="mac-btn mac-btn-secondary mac-btn-sm">Refrescar</button>
-              </div>
+              <button type="button" id="btn-mgr-refresh" class="mac-btn mac-btn-secondary mac-btn-sm">Refrescar</button>
             </div>
             <div id="mgr-unlist-banner" class="mgr-unlist-banner hidden" role="status">
               <span>Tu tienda no aparece en el buscador público de jugadores. Configura tu nombre comercial y slug para que te encuentren desde «Tiendas».</span>
               <button type="button" id="btn-mgr-open-org" class="mac-btn mac-btn-secondary mac-btn-sm">Configurar perfil público</button>
             </div>
+            <div id="mgr-active-list" class="mgr-active-list"></div>
           </div>
 
           <div id="mgr-empty" class="surface-card empty-state hidden">
-            <p>Todavía no tienes torneos creados</p>
-            <span>Diseña un evento en la Calculadora y pulsa «Crear torneo» (como borrador o publicado) para obtener su QR, código único y gestionar inscritos.</span>
+            <p>No tienes torneos activos ahora mismo</p>
+            <span>Diseña un evento en el Creador de torneos y pulsa «Crear torneo» para verlo aquí, consultar inscritos, recaudación estimada y editar premios o entrada.</span>
           </div>
 
-          <div id="mgr-body" class="mgr-grid hidden">
+          <div id="mgr-body" class="mgr-detail-wrap hidden">
+            <div class="surface-card mgr-toolbar-card">
+              <div class="mgr-toolbar">
+                <div class="mgr-selector-wrap">
+                  <label class="sr-only" for="mgr-tournament-select">Torneo seleccionado</label>
+                  <select id="mgr-tournament-select" class="mac-select mgr-select"></select>
+                  <span id="mgr-status-badge" class="badge badge-neutral">Borrador</span>
+                </div>
+                <div class="mgr-lifecycle-actions">
+                  <button type="button" id="btn-mgr-publish" class="mac-btn mac-btn-primary mac-btn-sm hidden">Publicar</button>
+                  <button type="button" id="btn-mgr-draft" class="mac-btn mac-btn-secondary mac-btn-sm hidden">Volver a borrador</button>
+                  <button type="button" id="btn-mgr-start" class="mac-btn mac-btn-primary mac-btn-sm hidden">Iniciar torneo</button>
+                  <button type="button" id="btn-mgr-close" class="mac-btn mac-btn-secondary mac-btn-sm hidden">Cerrar torneo</button>
+                </div>
+              </div>
+            </div>
+
+            <section id="mgr-kpi-strip" class="summary-strip mgr-kpi-strip" aria-label="Resumen económico del torneo activo">
+              <div class="summary-cell summary-accent">
+                <span class="kpi-label">Apuntados</span>
+                <strong class="kpi-value" id="mgr-kpi-registered">0</strong>
+                <span class="kpi-meta" id="mgr-kpi-registered-meta">0 check-in</span>
+              </div>
+              <div class="summary-cell">
+                <span class="kpi-label">Recaudación estimada</span>
+                <strong class="kpi-value" id="mgr-kpi-revenue">0,00 €</strong>
+                <span class="kpi-meta" id="mgr-kpi-revenue-meta">Según apuntados actuales</span>
+              </div>
+              <div class="summary-cell">
+                <span class="kpi-label">Coste premios</span>
+                <strong class="kpi-value" id="mgr-kpi-cost">0,00 €</strong>
+                <span class="kpi-meta" id="mgr-kpi-cost-meta">PVP: 0,00 €</span>
+              </div>
+              <div class="summary-cell">
+                <span class="kpi-label">Beneficio estimado</span>
+                <strong class="kpi-value" id="mgr-kpi-profit">0,00 €</strong>
+                <span class="kpi-meta" id="mgr-kpi-profit-meta">Entrada: 0,00 €</span>
+              </div>
+            </section>
+
+            <div class="mgr-grid">
             <div class="mgr-col-side">
               <article class="surface-card mgr-qr-card">
                 <div class="card-head">
@@ -1193,6 +1088,49 @@
               <article class="surface-card">
                 <div class="card-head">
                   <div>
+                    <h3>Premios y edición rápida</h3>
+                    <span class="field-hint">Ajusta el coste de entrada, el aforo y los premios que se entregarán.</span>
+                  </div>
+                  <button type="button" id="btn-mgr-edit-in-creator" class="mac-btn mac-btn-secondary mac-btn-sm">Editar en Creador de torneos</button>
+                </div>
+                <form id="mgr-edit-form" class="mgr-edit-form">
+                  <div class="mgr-edit-head-grid">
+                    <div class="field-stack">
+                      <label for="mgr-edit-entry">Entrada (<span class="cur-symbol">€</span>)</label>
+                      <input id="mgr-edit-entry" class="mac-input" type="number" min="0" step="0.5" value="0" />
+                    </div>
+                    <div class="field-stack">
+                      <label for="mgr-edit-capacity">Aforo previsto</label>
+                      <input id="mgr-edit-capacity" class="mac-input" type="number" min="0" max="2000" step="1" value="0" />
+                    </div>
+                  </div>
+                  <div id="mgr-edit-prizes-empty" class="field-hint hidden">No hay premios definidos todavía. Pulsa «Añadir premio» o edítalo en el Creador de torneos.</div>
+                  <div class="table-wrap mgr-edit-table-wrap">
+                    <table class="data-table mgr-edit-prizes-table">
+                      <thead>
+                        <tr>
+                          <th>Puesto</th>
+                          <th>Premio</th>
+                          <th>Tipo</th>
+                          <th class="num">Cant.</th>
+                          <th class="num">PVP</th>
+                          <th class="num">Coste</th>
+                          <th></th>
+                        </tr>
+                      </thead>
+                      <tbody id="mgr-edit-prizes-body"></tbody>
+                    </table>
+                  </div>
+                  <div class="mgr-edit-actions">
+                    <button type="button" id="btn-mgr-add-prize" class="mac-btn mac-btn-secondary mac-btn-sm">+ Añadir premio</button>
+                    <button type="submit" id="btn-mgr-save-edits" class="mac-btn mac-btn-primary mac-btn-sm">Guardar cambios</button>
+                  </div>
+                </form>
+              </article>
+
+              <article class="surface-card">
+                <div class="card-head">
+                  <div>
                     <h2 id="mgr-event-title">Jugadores inscritos</h2>
                     <span id="mgr-event-meta" class="field-hint"></span>
                   </div>
@@ -1245,6 +1183,7 @@
                 </div>
               </article>
             </div>
+            </div>
           </div>
         </section>
 
@@ -1290,7 +1229,7 @@
 
             <div id="history-empty" class="empty-state hidden">
               <p>Todavía no has guardado ningún torneo</p>
-              <span>Configura un evento en la Calculadora y pulsa «Crear torneo» para consultar aquí tu historial.</span>
+              <span>Configura un evento en el Creador de torneos y pulsa «Crear torneo» para consultar aquí tu historial.</span>
             </div>
 
             <div id="history-table-wrap" class="table-wrap hidden">
@@ -1537,7 +1476,7 @@
               <div>
                 <span class="badge badge-scryfall">Guía completa al registrarte</span>
                 <h3>Desbloquea todas las herramientas y el tutorial completo</h3>
-                <p class="field-hint">Crea una cuenta gratuita para ver y usar el modo Entrada fija, selección de cartas, propuestas automáticas Commander/cEDH, premios por tramos, Simulador cEDH, Historial privado y Analítica.</p>
+                <p class="field-hint">Crea una cuenta gratuita para ver y usar el modo Entrada fija, selección de cartas, propuestas automáticas Commander/cEDH, premios por tramos, Torneos activos, Historial privado y Analítica.</p>
               </div>
               <div class="upgrade-cta-actions">
                 <button type="button" class="mac-btn mac-btn-primary" data-landing-auth="register">Crear cuenta gratis</button>
@@ -1822,7 +1761,7 @@
         <p id="save-error" class="auth-error hidden" role="alert"></p>
 
         <div class="dialog-foot">
-          <button type="submit" id="btn-confirm-save" class="mac-btn mac-btn-primary">Crear torneo</button>
+          <button type="submit" id="btn-confirm-save" class="mac-btn mac-btn-primary">Guardar torneo</button>
         </div>
       </form>
     </dialog>

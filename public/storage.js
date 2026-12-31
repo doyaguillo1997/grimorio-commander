@@ -315,6 +315,30 @@ export async function saveTournament(payload) {
   );
 }
 
+export async function updateTournament(id, patch = {}) {
+  const targetId = String(id || '').trim();
+  if (API_BASE === null || !targetId) {
+    return { ok: false, error: 'Inicia sesión para actualizar el torneo.' };
+  }
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(
+      `${API_BASE}/api/tournaments/${encodeURIComponent(targetId)}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      },
+      15000
+    );
+    if (ok && data?.ok && data.item) {
+      return { ok: true, item: data.item };
+    }
+    return { ok: false, error: data?.error || 'No se pudo actualizar el torneo.' };
+  } catch {
+    return { ok: false, error: 'Error de conexión al actualizar el torneo.' };
+  }
+}
+
 export async function updateTournamentStatus(id, status, extra = {}) {
   const targetId = String(id || '').trim();
   if (API_BASE === null || !targetId) {

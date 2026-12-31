@@ -7,7 +7,9 @@ import {
   TOURNAMENT_VISIBILITY_KEYS,
   normalizeTournamentPublicVisibility,
   normalizeTournamentRules,
+  sanitizeAwardedPrizes,
   sanitizePublicOrganizerName,
+  sanitizePublicPrize,
 } from '../lib/tournament-privacy.mjs';
 import { buildJoinQrPayload, buildJoinQrSvg } from '../lib/join-codes.mjs';
 import { defaultOrgIdForUser } from '../db/firestore/collections.mjs';
@@ -1217,6 +1219,225 @@ export function createStoreModule({
         return true;
       }
       sendJson(req, res, 200, { ok: true, item }, { corsHeaders });
+      return true;
+    }
+
+    const patchOneMatch = pathname.match(/^\/api\/tournaments\/([^/]+)$/);
+    if (req.method === 'PATCH' && patchOneMatch) {
+      if (!store.isConnected()) {
+        sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
+        return true;
+      }
+      const user = await requireUser(req, res, corsHeaders);
+      if (!user) return true;
+      const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'write' });
+      if (!ws) return true;
+      const allowed = await ensureAccountNotSuspended(req, res, ws.ownerUid || user.uid, corsHeaders);
+      if (!allowed) return true;
+      if (typeof store.updateTournament !== 'function') {
+        sendJson(req, res, 404, { ok: false, error: 'Actualización de torneos no disponible' }, { corsHeaders });
+        return true;
+      }
+      if (!isJsonContentType(req)) {
+        sendJson(req, res, 415, { ok: false, error: 'Content-Type debe ser application/json' }, { corsHeaders });
+        return true;
+      }
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch (err) {
+        sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, {
+          corsHeaders,
+          extraHeaders: err.statusCode === 413 ? { Connection: 'close' } : {},
+        });
+        return true;
+      }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        sendJson(req, res, 400, { ok: false, error: 'Payload inválido' }, { corsHeaders });
+        return true;
+      }
+
+      const existing = await store.getTournamentById(patchOneMatch[1], {
+        organizationId: ws.organizationId,
+      });
+      if (!existing) {
+        sendJson(req, res, 404, { ok: false, error: 'Torneo no encontrado' }, { corsHeaders });
+        return true;
+      }
+
+      const hasAwardedPrizes = 'awardedPrizes' in body;
+      const CORE_KEYS = [
+        'name',
+        'playedAt',
+        'format',
+        'eventType',
+        'entryFee',
+        'capacity',
+        'plannedPlayers',
+        'actualPlayers',
+        'currency',
+        'prizes',
+        'config',
+        'notes',
+        'tags',
+      ];
+      const hasCoreEdit = CORE_KEYS.some((k) => k in body);
+      if (!hasAwardedPrizes && !hasCoreEdit) {
+        sendJson(req, res, 400, { ok: false, error: 'No hay cambios válidos para aplicar.' }, { corsHeaders });
+        return true;
+      }
+
+      if (hasCoreEdit && existing.status === 'closed') {
+        sendJson(
+          req,
+          res,
+          400,
+          { ok: false, error: 'No se puede editar la entrada ni los premios de un torneo cerrado.' },
+          { corsHeaders }
+        );
+        return true;
+      }
+
+      const eventPatch = {};
+      let financialPatch = null;
+
+      if (hasAwardedPrizes) {
+        if (!Array.isArray(body.awardedPrizes)) {
+          sendJson(req, res, 400, { ok: false, error: 'awardedPrizes debe ser una lista.' }, { corsHeaders });
+          return true;
+        }
+        eventPatch.awardedPrizes = sanitizeAwardedPrizes(body.awardedPrizes);
+      }
+
+      if (hasCoreEdit) {
+        let nextEntryFee;
+        if ('entryFee' in body) {
+          const parsedEntry = Number(body.entryFee);
+          if (!Number.isFinite(parsedEntry) || parsedEntry < 0) {
+            sendJson(req, res, 400, { ok: false, error: 'entryFee debe ser un número mayor o igual a 0.' }, { corsHeaders });
+            return true;
+          }
+          nextEntryFee = Math.round(parsedEntry * 100) / 100;
+        }
+
+        const baseConfig =
+          existing.config && typeof existing.config === 'object' ? { ...existing.config } : {};
+        const incomingConfig =
+          body.config && typeof body.config === 'object' && !Array.isArray(body.config)
+            ? body.config
+            : null;
+        const mergedConfig = incomingConfig ? { ...baseConfig, ...incomingConfig } : baseConfig;
+
+        let nextPlanned = existing.plannedPlayers ?? existing.capacity ?? mergedConfig.players ?? 0;
+        if ('capacity' in body || 'plannedPlayers' in body) {
+          const rawCap = 'capacity' in body ? body.capacity : body.plannedPlayers;
+          const parsedCap = Math.trunc(Number(rawCap));
+          if (!Number.isFinite(parsedCap) || parsedCap < 0 || parsedCap > 2000) {
+            sendJson(req, res, 400, { ok: false, error: 'capacity debe ser un entero entre 0 y 2000.' }, { corsHeaders });
+            return true;
+          }
+          nextPlanned = parsedCap;
+        } else if (incomingConfig && incomingConfig.players !== undefined) {
+          nextPlanned = Math.max(0, Math.trunc(Number(incomingConfig.players) || 0));
+        }
+
+        let nextActual = existing.actualPlayers ?? nextPlanned;
+        if ('actualPlayers' in body) {
+          const parsedAct = Math.trunc(Number(body.actualPlayers));
+          if (!Number.isFinite(parsedAct) || parsedAct < 0 || parsedAct > 2000) {
+            sendJson(req, res, 400, { ok: false, error: 'actualPlayers debe ser un entero entre 0 y 2000.' }, { corsHeaders });
+            return true;
+          }
+          nextActual = parsedAct;
+        } else if ('capacity' in body || 'plannedPlayers' in body) {
+          nextActual = nextPlanned;
+        } else if (incomingConfig && incomingConfig.players !== undefined) {
+          nextActual = Math.max(0, Math.trunc(Number(incomingConfig.players) || 0));
+        }
+
+        if (nextEntryFee !== undefined) {
+          mergedConfig.profitMode = 'entry';
+          mergedConfig.fixedEntryFee = nextEntryFee;
+        }
+
+        const hasPrizesEdit =
+          Array.isArray(incomingConfig?.prizes) || Array.isArray(body.prizes);
+        if (Array.isArray(incomingConfig?.prizes)) {
+          mergedConfig.prizes = incomingConfig.prizes;
+        } else if (Array.isArray(body.prizes)) {
+          mergedConfig.prizes = body.prizes;
+        }
+
+        const mergedPayload = sanitizeTournamentPayload(
+          {
+            name: 'name' in body ? body.name : existing.name,
+            playedAt: 'playedAt' in body ? body.playedAt : existing.playedAt,
+            format: 'format' in body ? body.format : existing.format,
+            eventType: 'eventType' in body ? body.eventType : existing.eventType,
+            currency: 'currency' in body ? body.currency : mergedConfig.currency || existing.currency,
+            plannedPlayers: nextPlanned,
+            actualPlayers: nextActual,
+            tags: 'tags' in body ? body.tags : existing.tags,
+            notes: 'notes' in body ? body.notes : existing.notes,
+            config: {
+              ...mergedConfig,
+              currency: 'currency' in body ? body.currency : mergedConfig.currency || existing.currency,
+              format: 'format' in body ? body.format : mergedConfig.format || existing.format,
+              players: nextActual,
+            },
+          },
+          sanitizeHttpsUrl
+        );
+
+        const record =
+          typeof calc.buildTournamentRecord === 'function'
+            ? calc.buildTournamentRecord(mergedPayload)
+            : fallbackNormalizeTournament(mergedPayload);
+
+        eventPatch.name = record.name;
+        eventPatch.playedAt = record.playedAt;
+        eventPatch.format = record.format;
+        eventPatch.eventType = record.eventType;
+        eventPatch.currency = record.currency;
+        eventPatch.entryFee = record.metrics?.entryFee ?? nextEntryFee ?? 0;
+        eventPatch.capacity = record.plannedPlayers;
+        eventPatch.actualPlayers = record.actualPlayers;
+        eventPatch.tags = record.tags;
+        if (hasPrizesEdit) {
+          eventPatch.publicPrizes = (record.config?.prizes || [])
+            .map(sanitizePublicPrize)
+            .filter(Boolean);
+        }
+
+        financialPatch = {
+          currency: record.currency,
+          plannedPlayers: record.plannedPlayers,
+          actualPlayers: record.actualPlayers,
+          notes: record.notes,
+          config: record.config,
+          metrics: record.metrics,
+          totalRevenue: record.metrics?.actualRevenue ?? 0,
+          totalCost: record.metrics?.totalCost ?? 0,
+          netProfit: record.metrics?.netProfit ?? 0,
+          savings: record.metrics?.acquisitionSavings ?? 0,
+          deadStockCost: record.metrics?.deadStockLiquidatedCost ?? 0,
+        };
+      }
+
+      try {
+        const item = await store.updateTournament(
+          patchOneMatch[1],
+          { eventPatch, financialPatch },
+          { organizationId: ws.organizationId }
+        );
+        if (!item) {
+          sendJson(req, res, 404, { ok: false, error: 'Torneo no encontrado' }, { corsHeaders });
+          return true;
+        }
+        sendJson(req, res, 200, { ok: true, item }, { corsHeaders });
+      } catch (err) {
+        sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, { corsHeaders });
+      }
       return true;
     }
 

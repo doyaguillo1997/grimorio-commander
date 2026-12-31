@@ -52,18 +52,6 @@
   min-width: 0;
 }
 
-#view-cedh {
-  max-width: none;
-  padding: 0 0 48px;
-}
-
-#view-cedh > .surface-card,
-#view-cedh > .analytics-grid {
-  width: min(1240px, calc(100% - 48px));
-  margin-left: auto;
-  margin-right: auto;
-}
-
 /* --- Sidebar Sections --- */
 .section-heading {
   margin: 0 0 6px 2px;

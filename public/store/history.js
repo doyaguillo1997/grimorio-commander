@@ -8,6 +8,8 @@ export function createHistoryController({
   getActiveView,
   listHistory,
   saveTournament,
+  fetchTournamentRegistrations,
+  updateTournament,
   exportHistoryJson,
   showToast,
   refreshHistoryCount,
@@ -17,6 +19,249 @@ export function createHistoryController({
   onManageTournament,
 }) {
   let cachedHistoryItems = [];
+  const expandedHistoryIds = new Set();
+  const regsByTournament = new Map();
+  const awardsDraftById = new Map();
+
+  function seedAwardsDraft(item) {
+    const id = item.id || item._id;
+    if (awardsDraftById.has(id)) return awardsDraftById.get(id);
+    let rows = [];
+    if (Array.isArray(item.awardedPrizes) && item.awardedPrizes.length > 0) {
+      rows = item.awardedPrizes.map((a) => ({
+        place: String(a.place || ''),
+        prizeName: String(a.prizeName || ''),
+        kind: String(a.kind || 'custom'),
+        qty: Math.max(1, Math.floor(Number(a.qty) || 1)),
+        faceValue: Math.max(0, Number(a.faceValue) || 0),
+        recipientName: String(a.recipientName || ''),
+        recipientUid: a.recipientUid || null,
+      }));
+    } else if (Array.isArray(item.config?.prizes) && item.config.prizes.length > 0) {
+      rows = item.config.prizes.map((p) => ({
+        place: String(p.place || ''),
+        prizeName: String(p.name || ''),
+        kind: String(p.kind || 'custom'),
+        qty: Math.max(1, Math.floor(Number(p.qty) || 1)),
+        faceValue: Math.max(0, Number(p.faceValue ?? p.marketValue ?? p.manualPrice ?? 0) || 0),
+        recipientName: '',
+        recipientUid: null,
+      }));
+    } else if (Array.isArray(item.publicPrizes) && item.publicPrizes.length > 0) {
+      rows = item.publicPrizes.map((p) => ({
+        place: String(p.place || ''),
+        prizeName: String(p.name || ''),
+        kind: String(p.kind || 'custom'),
+        qty: Math.max(1, Math.floor(Number(p.qty) || 1)),
+        faceValue: Math.max(0, Number(p.faceValue) || 0),
+        recipientName: '',
+        recipientUid: null,
+      }));
+    }
+    awardsDraftById.set(id, rows);
+    return rows;
+  }
+
+  function renderHistoryDetailRow(item) {
+    const id = item.id || item._id;
+    const cur = item.currency || item.config?.currency || 'eur';
+    const detailTr = document.createElement('tr');
+    detailTr.className = 'hist-detail-row';
+
+    const td = document.createElement('td');
+    td.colSpan = 7;
+
+    const panel = document.createElement('div');
+    panel.className = 'hist-detail-panel';
+
+    const head = document.createElement('div');
+    head.className = 'hist-detail-head';
+    const titleWrap = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = 'Premios entregados y destinatarios';
+    const sub = document.createElement('span');
+    sub.className = 'field-hint';
+    sub.textContent = item.notes ? `Nota: ${item.notes}` : 'Registra quién recibió cada premio del torneo.';
+    titleWrap.append(title, document.createElement('br'), sub);
+    head.appendChild(titleWrap);
+
+    const datalistId = `hist-players-${id}`;
+    const datalist = document.createElement('datalist');
+    datalist.id = datalistId;
+    const cachedRegs = regsByTournament.get(id) || [];
+    for (const r of cachedRegs) {
+      if (!r?.displayName) continue;
+      const opt = document.createElement('option');
+      opt.value = r.displayName;
+      datalist.appendChild(opt);
+    }
+
+    const awards = seedAwardsDraft(item);
+    const tableWrap = document.createElement('div');
+    tableWrap.className = 'hist-awards-wrap';
+
+    const updateSummarySpan = () => {
+      const totalFace = awards.reduce((s, a) => s + (Number(a.faceValue) || 0) * (Number(a.qty) || 1), 0);
+      summarySpan.textContent = `${awards.length} ${awards.length === 1 ? 'premio' : 'premios'} · Valor facial total: ${formatMoney(totalFace, cur)}`;
+    };
+
+    const renderAwardsBody = () => {
+      tableWrap.textContent = '';
+      if (awards.length === 0) {
+        const empty = document.createElement('p');
+        empty.className = 'field-hint';
+        empty.textContent = 'Sin premios registrados. Pulsa «+ Añadir entrega» para indicar el premio y el ganador.';
+        tableWrap.appendChild(empty);
+        updateSummarySpan();
+        return;
+      }
+      const tbl = document.createElement('table');
+      tbl.className = 'data-table hist-awards-table';
+      const thead = document.createElement('thead');
+      thead.innerHTML = '<tr><th>Puesto</th><th>Premio</th><th class="num">Cant.</th><th class="num">Valor</th><th>Entregado a</th><th></th></tr>';
+      const tbody = document.createElement('tbody');
+
+      awards.forEach((a, idx) => {
+        const rTr = document.createElement('tr');
+
+        const mkCellInput = (val, opts = {}) => {
+          const tdCell = document.createElement('td');
+          if (opts.num) tdCell.className = 'num';
+          const inp = document.createElement('input');
+          inp.type = opts.type || 'text';
+          inp.className = `mac-input mgr-edit-inp${opts.cls ? ` ${opts.cls}` : ''}`;
+          inp.value = String(val ?? '');
+          if (opts.placeholder) inp.placeholder = opts.placeholder;
+          if (opts.list) inp.setAttribute('list', opts.list);
+          if (opts.min !== undefined) inp.min = String(opts.min);
+          if (opts.step !== undefined) inp.step = String(opts.step);
+          if (opts.maxLength) inp.maxLength = opts.maxLength;
+          inp.addEventListener('input', opts.onInput);
+          tdCell.appendChild(inp);
+          return tdCell;
+        };
+
+        const tdPlace = mkCellInput(a.place, {
+          cls: 'w-place',
+          placeholder: '1º',
+          maxLength: 40,
+          onInput: (e) => { a.place = e.target.value; },
+        });
+        const tdPrize = mkCellInput(a.prizeName, {
+          placeholder: 'Nombre del premio',
+          maxLength: 120,
+          onInput: (e) => { a.prizeName = e.target.value; },
+        });
+        const tdQty = mkCellInput(a.qty, {
+          type: 'number',
+          num: true,
+          cls: 'w-num',
+          min: 1,
+          step: 1,
+          onInput: (e) => {
+            a.qty = Math.max(1, Math.floor(Number(e.target.value) || 1));
+            updateSummarySpan();
+          },
+        });
+        const tdVal = mkCellInput(a.faceValue, {
+          type: 'number',
+          num: true,
+          cls: 'w-money',
+          min: 0,
+          step: 0.5,
+          onInput: (e) => {
+            a.faceValue = Math.max(0, Number(e.target.value) || 0);
+            updateSummarySpan();
+          },
+        });
+        const tdRec = mkCellInput(a.recipientName, {
+          placeholder: 'Nombre del jugador',
+          maxLength: 80,
+          list: datalistId,
+          onInput: (e) => {
+            a.recipientName = e.target.value;
+            const matched = (regsByTournament.get(id) || []).find(
+              (r) => String(r.displayName || '').toLowerCase() === e.target.value.trim().toLowerCase()
+            );
+            a.recipientUid = matched?.playerUid || null;
+          },
+        });
+        const tdDel = document.createElement('td');
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn-icon';
+        delBtn.textContent = '×';
+        delBtn.title = 'Quitar entrega';
+        delBtn.addEventListener('click', () => {
+          awards.splice(idx, 1);
+          renderAwardsBody();
+        });
+        tdDel.appendChild(delBtn);
+
+        rTr.append(tdPlace, tdPrize, tdQty, tdVal, tdRec, tdDel);
+        tbody.appendChild(rTr);
+      });
+
+      tbl.append(thead, tbody);
+      tableWrap.appendChild(tbl);
+      updateSummarySpan();
+    };
+
+    const foot = document.createElement('div');
+    foot.className = 'hist-detail-foot';
+    const summarySpan = document.createElement('span');
+    summarySpan.className = 'field-hint';
+    renderAwardsBody();
+
+    const footBtns = document.createElement('div');
+    footBtns.className = 'hist-actions';
+
+    const btnAdd = document.createElement('button');
+    btnAdd.type = 'button';
+    btnAdd.className = 'mac-btn mac-btn-secondary mac-btn-sm';
+    btnAdd.textContent = '+ Añadir entrega';
+    btnAdd.addEventListener('click', () => {
+      awards.push({ place: '', prizeName: '', kind: 'custom', qty: 1, faceValue: 0, recipientName: '', recipientUid: null });
+      renderAwardsBody();
+    });
+
+    const btnSave = document.createElement('button');
+    btnSave.type = 'button';
+    btnSave.className = 'mac-btn mac-btn-primary mac-btn-sm';
+    btnSave.textContent = 'Guardar premios entregados';
+    btnSave.addEventListener('click', async () => {
+      btnSave.disabled = true;
+      btnSave.textContent = 'Guardando…';
+      try {
+        const res = await updateTournament(id, { awardedPrizes: awards });
+        if (!res.ok) {
+          showToast(res.error || 'No se pudieron guardar los premios entregados.');
+          return;
+        }
+        item.awardedPrizes = res.item.awardedPrizes;
+        awardsDraftById.delete(id);
+        showToast('Premios entregados guardados.');
+        renderHistoryRows();
+      } finally {
+        btnSave.disabled = false;
+        btnSave.textContent = 'Guardar premios entregados';
+      }
+    });
+
+    footBtns.append(btnAdd, btnSave);
+    foot.append(summarySpan, footBtns);
+    panel.append(head, datalist, tableWrap, foot);
+    td.appendChild(panel);
+    detailTr.appendChild(td);
+    return detailTr;
+  }
+
+  function clearHistoryCache() {
+    cachedHistoryItems = [];
+    expandedHistoryIds.clear();
+    regsByTournament.clear();
+    awardsDraftById.clear();
+  }
 
   const STATUS_LABEL = {
     draft: ['Borrador', 'badge-neutral'],
@@ -73,10 +318,6 @@ export function createHistoryController({
     };
   }
 
-  function clearHistoryCache() {
-    cachedHistoryItems = [];
-  }
-
   function updateSavePreview() {
     const state = getState();
     const actual = Math.max(0, Math.floor(Number(els.saveActual.value) || 0));
@@ -102,44 +343,50 @@ export function createHistoryController({
     `;
   }
 
-  async function refreshHistoryView() {
-    const fmtVal = els.histFormat?.value || 'all';
-    const filters = {
-      format: fmtVal !== 'all' ? fmtVal : undefined,
-      eventType: els.histEventType.value,
-      from: els.histFrom.value,
-      to: els.histTo.value,
-      q: els.histQ.value.trim(),
-    };
-    const { items } = await listHistory(filters);
-    cachedHistoryItems = items;
-    if (
-      fmtVal === 'all' &&
-      filters.eventType === 'all' &&
-      !filters.from &&
-      !filters.to &&
-      !filters.q
-    ) {
-      els.historyCount.textContent = String(items.length);
-    }
-
+  function renderHistoryRows() {
+    const items = cachedHistoryItems;
     const hasItems = items.length > 0;
     els.historyEmpty.classList.toggle('hidden', hasItems);
     els.historyTableWrap.classList.toggle('hidden', !hasItems);
     els.historyTbody.textContent = '';
 
     for (const item of items) {
+      const id = item.id || item._id;
+      const isExpanded = expandedHistoryIds.has(id);
       const tr = document.createElement('tr');
+      tr.className = `hist-row is-clickable${isExpanded ? ' is-expanded' : ''}`;
+      tr.addEventListener('click', async () => {
+        if (expandedHistoryIds.has(id)) {
+          expandedHistoryIds.delete(id);
+          renderHistoryRows();
+          return;
+        }
+        expandedHistoryIds.add(id);
+        renderHistoryRows();
+        if (!regsByTournament.has(id) && typeof fetchTournamentRegistrations === 'function') {
+          regsByTournament.set(id, []);
+          const res = await fetchTournamentRegistrations(id);
+          if (res?.ok) {
+            regsByTournament.set(id, res.registrations || []);
+            if (expandedHistoryIds.has(id)) renderHistoryRows();
+          }
+        }
+      });
+
       const cur = item.currency || item.config?.currency || 'eur';
       const m = item.metrics || calcTournament(item.config || item);
       const actual = item.actualPlayers ?? item.config?.players ?? 0;
       const planned = item.plannedPlayers ?? actual;
       const delta = actual - planned;
 
-      // Date
+      // Date + chevron
       const tdDate = document.createElement('td');
       tdDate.className = 'hist-date';
-      tdDate.textContent = item.playedAt || '—';
+      const chev = document.createElement('span');
+      chev.className = 'hist-chevron';
+      chev.setAttribute('aria-hidden', 'true');
+      chev.textContent = isExpanded ? '▾' : '▸';
+      tdDate.append(chev, ` ${item.playedAt || '—'}`);
       tr.appendChild(tdDate);
 
       // Name + badges
@@ -167,6 +414,13 @@ export function createHistoryController({
         regBadge.className = 'badge badge-pos';
         regBadge.textContent = `${item.registeredCount} inscr.`;
         sub.appendChild(regBadge);
+      }
+
+      if (Array.isArray(item.awardedPrizes) && item.awardedPrizes.length > 0) {
+        const awBadge = document.createElement('span');
+        awBadge.className = 'badge badge-voucher';
+        awBadge.textContent = `${item.awardedPrizes.length} entr.`;
+        sub.appendChild(awBadge);
       }
 
       if (Array.isArray(item.tags)) {
@@ -228,12 +482,16 @@ export function createHistoryController({
       const tdAct = document.createElement('td');
       const actWrap = document.createElement('div');
       actWrap.className = 'hist-actions';
+      actWrap.addEventListener('click', (e) => e.stopPropagation());
 
-      const btnManage = document.createElement('button');
-      btnManage.type = 'button';
-      btnManage.className = 'mac-btn mac-btn-primary mac-btn-sm';
-      btnManage.textContent = 'Gestionar';
-      btnManage.addEventListener('click', () => onManageTournament?.(item.id || item._id));
+      if (item.status !== 'closed') {
+        const btnManage = document.createElement('button');
+        btnManage.type = 'button';
+        btnManage.className = 'mac-btn mac-btn-primary mac-btn-sm';
+        btnManage.textContent = 'Gestionar';
+        btnManage.addEventListener('click', () => onManageTournament?.(id));
+        actWrap.appendChild(btnManage);
+      }
 
       const btnLoad = document.createElement('button');
       btnLoad.type = 'button';
@@ -248,15 +506,41 @@ export function createHistoryController({
       btnDel.title = `Eliminar ${item.name}`;
       btnDel.setAttribute('aria-label', `Eliminar ${item.name}`);
       btnDel.addEventListener('click', async () => {
-        await onDeleteHistoryItem(item.id || item._id);
+        await onDeleteHistoryItem(id);
       });
 
-      actWrap.append(btnManage, btnLoad, btnDel);
+      actWrap.append(btnLoad, btnDel);
       tdAct.appendChild(actWrap);
       tr.appendChild(tdAct);
 
       els.historyTbody.appendChild(tr);
+      if (isExpanded) {
+        els.historyTbody.appendChild(renderHistoryDetailRow(item));
+      }
     }
+  }
+
+  async function refreshHistoryView() {
+    const fmtVal = els.histFormat?.value || 'all';
+    const filters = {
+      format: fmtVal !== 'all' ? fmtVal : undefined,
+      eventType: els.histEventType.value,
+      from: els.histFrom.value,
+      to: els.histTo.value,
+      q: els.histQ.value.trim(),
+    };
+    const { items } = await listHistory(filters);
+    cachedHistoryItems = items;
+    if (
+      fmtVal === 'all' &&
+      filters.eventType === 'all' &&
+      !filters.from &&
+      !filters.to &&
+      !filters.q
+    ) {
+      els.historyCount.textContent = String(items.length);
+    }
+    renderHistoryRows();
   }
 
   // Wire Save Dialog & History Filter events
@@ -327,7 +611,7 @@ export function createHistoryController({
     const submitBtn = els.btnConfirmSave;
     if (submitBtn) {
       submitBtn.disabled = true;
-      submitBtn.textContent = 'Creando…';
+      submitBtn.textContent = 'Guardando…';
     }
     try {
       const saved = await saveTournament(payload);
@@ -353,7 +637,7 @@ export function createHistoryController({
     } finally {
       if (submitBtn) {
         submitBtn.disabled = false;
-        submitBtn.textContent = 'Crear torneo';
+        submitBtn.textContent = 'Guardar torneo';
       }
     }
   });
