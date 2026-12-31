@@ -2118,6 +2118,38 @@ async function refreshAccountStoreState() {
   }
 }
 
+let selectedActivateMethod = 'level0';
+
+function showActivateStep(step) {
+  const isChoose = step !== 'form';
+  els.actStepChoose?.classList.toggle('hidden', !isChoose);
+  els.actStepForm?.classList.toggle('hidden', isChoose);
+}
+
+function selectActivateMethod(method) {
+  selectedActivateMethod = ['level0', 'google_phone', 'domain_email', 'social_dm'].includes(method)
+    ? method
+    : 'level0';
+  document.querySelectorAll('[data-act-method]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.actMethod === selectedActivateMethod);
+  });
+  const isPhone = selectedActivateMethod === 'google_phone';
+  const isDomain = selectedActivateMethod === 'domain_email';
+  const isSocial = selectedActivateMethod === 'social_dm';
+  els.actExtraPhone?.classList.toggle('hidden', !isPhone);
+  els.actExtraDomain?.classList.toggle('hidden', !isDomain);
+  els.actExtraSocial?.classList.toggle('hidden', !isSocial);
+  if (els.actPhoneInput) els.actPhoneInput.required = isPhone;
+  if (els.actDomainWebsite) els.actDomainWebsite.required = isDomain;
+  if (els.actDomainEmail) els.actDomainEmail.required = isDomain;
+  if (els.btnConfirmActivateStore) {
+    els.btnConfirmActivateStore.textContent =
+      selectedActivateMethod === 'level0'
+        ? 'Activar tienda (Plan Pro Beta gratis)'
+        : 'Activar tienda e iniciar verificación';
+  }
+}
+
 function openActivateStoreDialog() {
   if (els.actStoreError) {
     els.actStoreError.textContent = '';
@@ -2126,6 +2158,8 @@ function openActivateStoreDialog() {
   if (els.actStoreCountry && !els.actStoreCountry.value.trim()) {
     els.actStoreCountry.value = 'España';
   }
+  selectActivateMethod('level0');
+  showActivateStep('choose');
   if (typeof els.activateStoreDialog?.showModal === 'function') {
     els.activateStoreDialog.showModal();
   }
@@ -2383,6 +2417,16 @@ els.activateStoreClose?.addEventListener('click', () => els.activateStoreDialog?
 els.activateStoreDialog?.addEventListener('click', (e) => {
   if (e.target === els.activateStoreDialog) els.activateStoreDialog.close();
 });
+document.querySelectorAll('[data-act-choose]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    selectActivateMethod(btn.dataset.actChoose);
+    showActivateStep('form');
+  });
+});
+document.querySelectorAll('[data-act-method]').forEach((btn) => {
+  btn.addEventListener('click', () => selectActivateMethod(btn.dataset.actMethod));
+});
+els.btnActBack?.addEventListener('click', () => showActivateStep('choose'));
 els.activateStoreForm?.addEventListener('submit', async (e) => {
   e.preventDefault();
   if (els.actStoreError) {
@@ -2400,6 +2444,7 @@ els.activateStoreForm?.addEventListener('submit', async (e) => {
     },
   };
   const btn = els.btnConfirmActivateStore;
+  const method = selectedActivateMethod;
   if (btn) {
     btn.disabled = true;
     btn.textContent = 'Activando…';
@@ -2419,13 +2464,47 @@ els.activateStoreForm?.addEventListener('submit', async (e) => {
       organization: res.organization,
     };
     syncStoreAccessUI();
+
+    let toastMsg = 'Perfil de tienda activado con Plan Pro (beta gratuita).';
+    if (method === 'google_phone') {
+      const vRes = await requestGooglePhoneVerification({
+        phone: els.actPhoneInput?.value.trim() || '',
+        googleMapsUrl: els.actMapsUrl?.value.trim() || '',
+      });
+      toastMsg = vRes.ok
+        ? 'Tienda activada y solicitud por teléfono iniciada.'
+        : `Tienda activada. No se pudo iniciar verificación: ${vRes.error}`;
+    } else if (method === 'domain_email') {
+      const vRes = await requestDomainEmailVerification({
+        websiteUrl: els.actDomainWebsite?.value.trim() || '',
+        email: els.actDomainEmail?.value.trim() || '',
+      });
+      toastMsg = vRes.ok
+        ? 'Tienda activada y código de dominio generado.'
+        : `Tienda activada. Revisa el correo de dominio: ${vRes.error}`;
+    } else if (method === 'social_dm') {
+      const vRes = await startSocialDmVerification({
+        platform: els.actSocialPlatform?.value || 'instagram',
+        handle: els.actSocialHandle?.value.trim() || '',
+      });
+      toastMsg = vRes.ok
+        ? 'Tienda activada. Tu código temporal para DM ya está listo.'
+        : `Tienda activada. No se pudo generar el código: ${vRes.error}`;
+    }
+
     els.activateStoreDialog?.close();
-    showToast('Perfil de tienda activado con Plan Pro (beta gratuita).');
+    showToast(toastMsg);
+    if (method !== 'level0') {
+      storeProfileCtrl.setVerifyTab(method);
+    }
     switchView('store-profile');
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = 'Activar tienda (Plan Pro Beta gratis)';
+      btn.textContent =
+        selectedActivateMethod === 'level0'
+          ? 'Activar tienda (Plan Pro Beta gratis)'
+          : 'Activar tienda e iniciar verificación';
     }
   }
 });
@@ -2706,7 +2785,8 @@ function updateAuthUI(user) {
     const photoUrl = typeof user.photoURL === 'string' ? user.photoURL.trim() : '';
     authEls.openBtn.title = `Sesión iniciada: ${user.email || label}`;
     if (authEls.railUserName) authEls.railUserName.textContent = label;
-    if (authEls.settingsProfileLabel) authEls.settingsProfileLabel.textContent = 'Perfil y cuenta';
+    els.btnSettingsProfile?.classList.remove('hidden');
+    els.btnSettingsLogout?.classList.remove('hidden');
     if (authEls.railUserPhoto && authEls.railUserIcon) {
       if (photoUrl) {
         authEls.railUserPhoto.src = photoUrl;
@@ -2725,7 +2805,8 @@ function updateAuthUI(user) {
   } else {
     authEls.openBtn.title = 'Inicia sesión con Google para guardar tus torneos';
     if (authEls.railUserName) authEls.railUserName.textContent = 'Iniciar sesión';
-    if (authEls.settingsProfileLabel) authEls.settingsProfileLabel.textContent = 'Iniciar sesión';
+    els.btnSettingsProfile?.classList.add('hidden');
+    els.btnSettingsLogout?.classList.add('hidden');
     if (authEls.railUserPhoto && authEls.railUserIcon) {
       authEls.railUserPhoto.removeAttribute('src');
       authEls.railUserPhoto.classList.add('hidden');
@@ -2752,6 +2833,13 @@ els.btnRailSettings?.addEventListener('click', (e) => {
 els.btnSettingsProfile?.addEventListener('click', () => {
   setSettingsMenuOpen(false);
   openAuthDialog(false);
+});
+
+els.btnSettingsLogout?.addEventListener('click', async () => {
+  setSettingsMenuOpen(false);
+  setActiveWorkspaceUid('');
+  await signOutUser();
+  showToast('Sesión cerrada.');
 });
 
 document.addEventListener('click', (e) => {

@@ -322,3 +322,31 @@
   .sp-address-grid { grid-template-columns: 1fr; }
   .sp-address-grid .span-2 { grid-column: auto; }
 }
+
+/* --- Store Activation Method Chooser Modal --- */
+.act-store-dialog { max-width: 620px; width: min(94vw, 620px); }
+.act-step { display: flex; flex-direction: column; gap: 12px; }
+.act-choose-title { margin: 0; font-size: 16px; font-weight: 700; color: var(--text); }
+.act-choose-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.act-choose-card {
+  appearance: none; display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
+  text-align: left; padding: 13px 14px; background: var(--surface-alt);
+  border: 1px solid var(--border); clip-path: var(--chamfer-sm);
+  color: var(--text); font: inherit; cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s ease;
+}
+.act-choose-card:hover {
+  border-color: var(--accent); background: var(--accent-soft); transform: translateY(-1px);
+}
+.act-choose-card strong { font-size: 13.5px; color: var(--text); line-height: 1.25; }
+.act-choose-card span:last-child { font-size: 12px; color: var(--text-secondary); line-height: 1.38; }
+.act-method-switcher { display: flex; flex-wrap: wrap; gap: 6px; }
+.act-extra-panel {
+  display: flex; flex-direction: column; gap: 8px; padding: 12px;
+  background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 6px;
+}
+.act-extra-panel strong { font-size: 13px; color: var(--text); }
+.act-dialog-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 640px) {
+  .act-choose-grid { grid-template-columns: 1fr; }
+}

@@ -58,30 +58,6 @@
           </nav>
 
           <div class="rail-footer rail-account-footer">
-            <div id="rail-settings-popover" class="rail-settings-popover hidden" role="menu" aria-label="Ajustes rápidos">
-              <div class="rail-pop-row">
-                <span class="rail-pop-label">Tema</span>
-                <button type="button" id="btn-theme-toggle" class="mac-btn mac-btn-toolbar mac-btn-sm theme-toggle-btn" aria-pressed="true" title="Cambiar entre modo oscuro y claro">
-                  <span class="theme-toggle-dot" aria-hidden="true"></span>
-                  <span id="theme-toggle-label">Oscuro</span>
-                </button>
-              </div>
-              <div class="rail-pop-row">
-                <span class="rail-pop-label">Divisa</span>
-                <div class="segmented" role="group" aria-label="Moneda">
-                  <button type="button" class="seg-btn active" data-currency="eur">€</button>
-                  <button type="button" class="seg-btn" data-currency="usd">$</button>
-                </div>
-              </div>
-              <button type="button" id="btn-settings-profile" class="rail-pop-action" role="menuitem">
-                <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                  <circle cx="10" cy="6.8" r="3.1" />
-                  <path d="M3.8 16.5c.7-3 3.2-4.6 6.2-4.6s5.5 1.6 6.2 4.6" stroke-linecap="round" />
-                </svg>
-                <span id="settings-profile-label">Iniciar sesión</span>
-              </button>
-            </div>
-
             <div class="rail-account-bar">
               <button type="button" id="btn-auth-open" class="rail-profile-btn" title="Inicia sesión con Google">
                 <span class="rail-avatar" aria-hidden="true">
@@ -97,12 +73,48 @@
                 </span>
               </button>
 
-              <button type="button" id="btn-rail-settings" class="rail-settings-btn" aria-label="Ajustes rápidos" aria-haspopup="menu" aria-expanded="false" aria-controls="rail-settings-popover" title="Ajustes: tema, divisa y perfil">
-                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <circle cx="12" cy="12" r="3.2" />
-                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
-                </svg>
-              </button>
+              <div class="rail-settings-anchor">
+                <button type="button" id="btn-rail-settings" class="rail-settings-btn" aria-label="Ajustes rápidos" aria-haspopup="menu" aria-expanded="false" aria-controls="rail-settings-popover" title="Ajustes: tema, divisa y sesión">
+                  <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3.2" />
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+                  </svg>
+                </button>
+
+                <div id="rail-settings-popover" class="rail-settings-popover hidden" role="menu" aria-label="Ajustes rápidos">
+                  <div class="rail-pop-body">
+                    <div class="rail-pop-row">
+                      <span class="rail-pop-label">Tema</span>
+                      <button type="button" id="btn-theme-toggle" class="mac-btn mac-btn-toolbar mac-btn-sm theme-toggle-btn" aria-pressed="true" title="Cambiar entre modo oscuro y claro">
+                        <span class="theme-toggle-dot" aria-hidden="true"></span>
+                        <span id="theme-toggle-label">Oscuro</span>
+                      </button>
+                    </div>
+                    <div class="rail-pop-row">
+                      <span class="rail-pop-label">Divisa</span>
+                      <div class="segmented" role="group" aria-label="Moneda">
+                        <button type="button" class="seg-btn active" data-currency="eur">€</button>
+                        <button type="button" class="seg-btn" data-currency="usd">$</button>
+                      </div>
+                    </div>
+                    <button type="button" id="btn-settings-profile" class="rail-pop-action hidden" role="menuitem">
+                      <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                        <circle cx="10" cy="6.8" r="3.1" />
+                        <path d="M3.8 16.5c.7-3 3.2-4.6 6.2-4.6s5.5 1.6 6.2 4.6" stroke-linecap="round" />
+                      </svg>
+                      <span>Perfil</span>
+                    </button>
+                    <button type="button" id="btn-settings-logout" class="rail-pop-action rail-pop-logout hidden" role="menuitem">
+                      <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M7.5 17H4.2A1.2 1.2 0 0 1 3 15.8V4.2A1.2 1.2 0 0 1 4.2 3h3.3" />
+                        <path d="M12.5 13.5 16 10l-3.5-3.5" />
+                        <path d="M16 10H7.5" />
+                      </svg>
+                      <span>Cerrar sesión</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </aside>
@@ -2122,45 +2134,130 @@
       </div>
     </dialog>
 
-    <!-- Activate Store Profile Dialog (Level 0) -->
-    <dialog id="activate-store-dialog" class="save-dialog">
-      <form id="activate-store-form" class="dialog-inner" method="dialog">
+    <!-- Activate Store Profile Dialog (Method Chooser + Level 0 / Level 1 Form) -->
+    <dialog id="activate-store-dialog" class="save-dialog act-store-dialog">
+      <div class="dialog-inner">
         <div class="dialog-head">
-          <strong>Activar perfil de tienda (Nivel 0)</strong>
+          <strong>Activar perfil de tienda</strong>
           <button type="button" id="activate-store-close" class="mac-btn mac-btn-secondary mac-btn-sm">Cancelar</button>
         </div>
-        <p class="field-hint">Desbloquea al instante las funciones de tienda con el <strong>Plan Pro (gratis durante la beta)</strong> sin esperas. Podrás completar la verificación de titularidad después.</p>
-        <div class="sp-address-grid">
-          <div class="field-stack span-2">
-            <label for="act-store-name">Nombre de la tienda</label>
-            <input id="act-store-name" class="mac-input" type="text" required maxlength="120" placeholder="Ej. La Forja del Dado" />
-          </div>
-          <div class="field-stack span-2">
-            <label for="act-store-street">Calle y número</label>
-            <input id="act-store-street" class="mac-input" type="text" required maxlength="160" placeholder="Ej. Calle Mayor 14" />
-          </div>
-          <div class="field-stack">
-            <label for="act-store-postal">Código postal</label>
-            <input id="act-store-postal" class="mac-input" type="text" required maxlength="24" placeholder="28013" />
-          </div>
-          <div class="field-stack">
-            <label for="act-store-city">Ciudad</label>
-            <input id="act-store-city" class="mac-input" type="text" required maxlength="80" placeholder="Madrid" />
-          </div>
-          <div class="field-stack">
-            <label for="act-store-province">Provincia</label>
-            <input id="act-store-province" class="mac-input" type="text" required maxlength="80" placeholder="Madrid" />
-          </div>
-          <div class="field-stack">
-            <label for="act-store-country">País</label>
-            <input id="act-store-country" class="mac-input" type="text" required maxlength="80" value="España" />
+
+        <div id="act-step-choose" class="act-step">
+          <p class="act-choose-title">¿Cómo quieres dar de alta tu tienda?</p>
+          <p class="field-hint">Elige si quieres empezar ahora mismo sin verificar (Nivel 0) o iniciar directamente una de las 3 vías de verificación (Nivel 1). Todas activan <strong>Plan Pro gratis durante la beta</strong>.</p>
+          <div class="act-choose-grid">
+            <button type="button" class="act-choose-card" data-act-choose="level0">
+              <span class="badge badge-pos">Recomendado · 25%</span>
+              <strong>Alta rápida sin verificar (Nivel 0)</strong>
+              <span>Solo nombre y dirección. Activa Plan Pro beta al instante para probar torneos.</span>
+            </button>
+            <button type="button" class="act-choose-card" data-act-choose="google_phone">
+              <span class="badge badge-scryfall">Nivel 1 · 50%</span>
+              <strong>Teléfono oficial (Google Maps)</strong>
+              <span>Nombre, dirección y teléfono público para recibir código de verificación.</span>
+            </button>
+            <button type="button" class="act-choose-card" data-act-choose="domain_email">
+              <span class="badge badge-scryfall">Nivel 1 · 50%</span>
+              <strong>Correo con dominio propio</strong>
+              <span>Nombre, dirección, web oficial y correo @tudominio (validación automática).</span>
+            </button>
+            <button type="button" class="act-choose-card" data-act-choose="social_dm">
+              <span class="badge badge-scryfall">Nivel 1 · 50%</span>
+              <strong>DM desde redes sociales</strong>
+              <span>Nombre, dirección y código temporal VER-XXXX por Instagram o Facebook.</span>
+            </button>
           </div>
         </div>
-        <p id="act-store-error" class="auth-error hidden" role="alert"></p>
-        <div class="dialog-foot">
-          <button type="submit" id="btn-confirm-activate-store" class="mac-btn mac-btn-primary">Activar tienda (Plan Pro Beta gratis)</button>
-        </div>
-      </form>
+
+        <form id="activate-store-form" class="act-step hidden" method="dialog">
+          <div id="act-method-tabs" class="act-method-switcher" role="group" aria-label="Cambiar método de alta">
+            <button type="button" class="chip active" data-act-method="level0">Sin verificar (N0)</button>
+            <button type="button" class="chip" data-act-method="google_phone">Teléfono Maps</button>
+            <button type="button" class="chip" data-act-method="domain_email">Dominio propio</button>
+            <button type="button" class="chip" data-act-method="social_dm">DM redes</button>
+          </div>
+
+          <div class="sp-address-grid">
+            <div class="field-stack span-2">
+              <label for="act-store-name">Nombre de la tienda</label>
+              <input id="act-store-name" class="mac-input" type="text" required maxlength="120" placeholder="Ej. La Forja del Dado" />
+            </div>
+            <div class="field-stack span-2">
+              <label for="act-store-street">Calle y número</label>
+              <input id="act-store-street" class="mac-input" type="text" required maxlength="160" placeholder="Ej. Calle Mayor 14" />
+            </div>
+            <div class="field-stack">
+              <label for="act-store-postal">Código postal</label>
+              <input id="act-store-postal" class="mac-input" type="text" required maxlength="24" placeholder="28013" />
+            </div>
+            <div class="field-stack">
+              <label for="act-store-city">Ciudad</label>
+              <input id="act-store-city" class="mac-input" type="text" required maxlength="80" placeholder="Madrid" />
+            </div>
+            <div class="field-stack">
+              <label for="act-store-province">Provincia</label>
+              <input id="act-store-province" class="mac-input" type="text" required maxlength="80" placeholder="Madrid" />
+            </div>
+            <div class="field-stack">
+              <label for="act-store-country">País</label>
+              <input id="act-store-country" class="mac-input" type="text" required maxlength="80" value="España" />
+            </div>
+          </div>
+
+          <div id="act-extra-phone" class="act-extra-panel hidden">
+            <strong>Verificación por teléfono oficial (Nivel 1)</strong>
+            <div class="sp-address-grid">
+              <div class="field-stack">
+                <label for="act-phone-input">Teléfono público de la tienda</label>
+                <input id="act-phone-input" class="mac-input" type="tel" maxlength="30" placeholder="+34 600 123 456" />
+              </div>
+              <div class="field-stack">
+                <label for="act-maps-url">Enlace Google Maps (opcional)</label>
+                <input id="act-maps-url" class="mac-input" type="url" maxlength="400" placeholder="https://maps.google.com/..." />
+              </div>
+            </div>
+          </div>
+
+          <div id="act-extra-domain" class="act-extra-panel hidden">
+            <strong>Verificación por correo de dominio propio (Nivel 1)</strong>
+            <span class="field-hint">No válido para Gmail/Outlook. Si usas correo genérico, elige Teléfono Maps o DM redes arriba.</span>
+            <div class="sp-address-grid">
+              <div class="field-stack">
+                <label for="act-domain-website">Web oficial</label>
+                <input id="act-domain-website" class="mac-input" type="url" maxlength="200" placeholder="https://mitienda.es" />
+              </div>
+              <div class="field-stack">
+                <label for="act-domain-email">Correo @tudominio</label>
+                <input id="act-domain-email" class="mac-input" type="email" maxlength="160" placeholder="hola@mitienda.es" />
+              </div>
+            </div>
+          </div>
+
+          <div id="act-extra-social" class="act-extra-panel hidden">
+            <strong>Verificación por DM en redes sociales (Nivel 1)</strong>
+            <span class="field-hint">Al continuar generaremos tu código temporal VER-XXXX para enviarlo desde la cuenta oficial de tu tienda.</span>
+            <div class="sp-address-grid">
+              <div class="field-stack">
+                <label for="act-social-platform">Red social</label>
+                <select id="act-social-platform" class="mac-select">
+                  <option value="instagram" selected>Instagram</option>
+                  <option value="facebook">Facebook</option>
+                </select>
+              </div>
+              <div class="field-stack">
+                <label for="act-social-handle">Usuario @perfil (opcional ahora)</label>
+                <input id="act-social-handle" class="mac-input" type="text" maxlength="65" placeholder="@latiendamagic" />
+              </div>
+            </div>
+          </div>
+
+          <p id="act-store-error" class="auth-error hidden" role="alert"></p>
+          <div class="dialog-foot act-dialog-foot">
+            <button type="button" id="btn-act-back" class="mac-btn mac-btn-secondary mac-btn-sm">← Cambiar método</button>
+            <button type="submit" id="btn-confirm-activate-store" class="mac-btn mac-btn-primary">Activar tienda (Plan Pro Beta gratis)</button>
+          </div>
+        </form>
+      </div>
     </dialog>
 
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>

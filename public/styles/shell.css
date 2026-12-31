@@ -234,6 +234,11 @@
   text-overflow: ellipsis;
 }
 
+.rail-settings-anchor {
+  position: relative;
+  flex-shrink: 0;
+}
+
 .rail-settings-btn {
   appearance: none;
   width: 36px;
@@ -258,18 +263,46 @@
 
 .rail-settings-popover {
   position: absolute;
-  bottom: calc(100% + 8px);
-  left: 0;
-  right: 0;
-  z-index: 60;
+  left: calc(100% + 14px);
+  bottom: -4px;
+  width: 228px;
+  z-index: 80;
+  overflow: visible;
+  filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.45));
+}
+
+.rail-settings-popover::before {
+  content: "";
+  position: absolute;
+  left: -9px;
+  bottom: 16px;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 9px 9px 9px 0;
+  border-color: transparent var(--accent) transparent transparent;
+}
+
+.rail-settings-popover::after {
+  content: "";
+  position: absolute;
+  left: -7px;
+  bottom: 18px;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 7px 7px 7px 0;
+  border-color: transparent var(--surface) transparent transparent;
+}
+
+.rail-pop-body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px;
+  padding: 11px;
   background: var(--surface);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--accent);
   clip-path: var(--chamfer);
-  box-shadow: var(--shadow-popover);
 }
 
 .rail-pop-row {
@@ -308,6 +341,15 @@
 .rail-pop-action:hover {
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+.rail-pop-logout {
+  color: var(--danger);
+}
+
+.rail-pop-logout:hover {
+  background: rgba(239, 68, 68, 0.14);
+  color: var(--danger);
 }
 
 /* --- Right Main Column & Minimal Sticky Header --- */
