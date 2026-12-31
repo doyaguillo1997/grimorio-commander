@@ -64,9 +64,17 @@ export function createStoreProfileController({
         (tier >= 1 ? `Tienda verificada · Tier ${tier}` : 'Tienda sin verificar · Tier 0');
       els.spVerifyBadge.className = `badge ${tier >= 1 ? 'badge-pos' : 'badge-neutral'}`;
     }
-    if (els.spProgressPct) els.spProgressPct.textContent = `${progressPct}%`;
+    if (els.spProgressPct) {
+      els.spProgressPct.textContent =
+        tier >= 1
+          ? `Nivel ${tier} · Verificada (${progressPct}%)`
+          : `Nivel 0 · Sin verificar (${progressPct}%)`;
+    }
     if (els.spProgressBar) els.spProgressBar.style.width = `${progressPct}%`;
-    if (els.storeProgressPill) els.storeProgressPill.textContent = `${progressPct}%`;
+    if (els.storeProgressPill) {
+      els.storeProgressPill.textContent = tier >= 1 ? `Nivel ${tier} ✓` : 'Sin verif.';
+      els.storeProgressPill.className = `count-pill ${tier >= 1 ? 'is-verified' : 'is-unverified'}`;
+    }
     renderMilestoneState(level);
 
     // Status banner for Level 1
@@ -79,7 +87,7 @@ export function createStoreProfileController({
           domain_email: 'Correo con dominio propio',
           social_dm: 'Mensaje directo en redes sociales',
         };
-        bannerText = `Titularidad verificada (Nivel 1 · ${methodLabels[currentStore.verificationMethod] || 'aprobada'}). Tu tienda muestra el distintivo de verificación al 50%.`;
+        bannerText = `Titularidad verificada (Nivel 1 · ${methodLabels[currentStore.verificationMethod] || 'aprobada'}).`;
         bannerKind = 'is-ok';
       } else if (status === 'pending_review') {
         bannerText = 'Tu solicitud de verificación Nivel 1 está en revisión o esperando confirmación de código.';
@@ -87,9 +95,12 @@ export function createStoreProfileController({
       } else if (status === 'rejected') {
         bannerText = `Solicitud rechazada${currentStore.verificationRejectionReason ? `: ${currentStore.verificationRejectionReason}` : ''}. Puedes volver a intentarlo con cualquiera de las 3 vías.`;
         bannerKind = 'is-error';
+      } else {
+        bannerText = 'Tu perfil de tienda todavía no está verificado (Nivel 0). Elige cualquiera de las 3 vías abajo para verificar tu titularidad.';
+        bannerKind = 'is-pending';
       }
       els.spVerifyStatusBanner.textContent = bannerText;
-      els.spVerifyStatusBanner.className = `sp-status-banner ${bannerKind}${bannerText ? '' : ' hidden'}`;
+      els.spVerifyStatusBanner.className = `sp-status-banner ${bannerKind}`;
     }
 
     // Hydrate active request IDs if still open

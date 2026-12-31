@@ -48,7 +48,7 @@
                 <button type="button" class="subnav-tab" data-view="insights" role="tab" aria-selected="false">Analítica</button>
               </div>
             </div>
-            <button type="button" class="rail-nav-btn hidden" data-store-only="true" data-view="store-profile" role="tab" aria-selected="false">Perfil de tienda <span class="count-pill" id="store-progress-pill">25%</span></button>
+            <button type="button" class="rail-nav-btn hidden" data-store-only="true" data-view="store-profile" role="tab" aria-selected="false">Perfil de tienda <span class="count-pill is-unverified" id="store-progress-pill">Sin verif.</span></button>
             <button type="button" class="rail-nav-btn hidden" data-store-only="true" data-view="leagues-beta" role="tab" aria-selected="false">Ligas <span class="beta-pill">Beta</span></button>
             <button type="button" class="rail-nav-btn hidden" data-store-only="true" data-view="stock-beta" role="tab" aria-selected="false">Inventario <span class="beta-pill">Beta</span></button>
             <button type="button" class="rail-nav-btn hidden" data-store-only="true" data-view="zone-beta" role="tab" aria-selected="false">Torneos en tu zona <span class="beta-pill">Beta</span></button>
@@ -133,6 +133,17 @@
               </div>
             </div>
           </header>
+
+          <div id="unverified-store-banner" class="unverified-store-banner hidden" role="status" aria-live="polite">
+            <div class="unverified-banner-left">
+              <span class="badge badge-missing">Sin verificar</span>
+              <span id="unverified-banner-text">Tu cuenta de tienda todavía no está verificada. Completa una de las 3 vías de Nivel 1 cuando quieras.</span>
+            </div>
+            <div class="unverified-banner-actions">
+              <button type="button" id="btn-banner-verify-store" class="mac-btn mac-btn-primary mac-btn-sm">Verificar cuenta</button>
+              <button type="button" id="btn-banner-dismiss" class="btn-icon" title="Ocultar hasta el próximo inicio de sesión" aria-label="Ocultar aviso">×</button>
+            </div>
+          </div>
 
         <section id="auth-boot-loader" class="page-view auth-boot-loader hidden" aria-live="polite" aria-label="Restaurando sesión">
           <div class="surface-card auth-boot-card">
@@ -2156,37 +2167,26 @@
 
         <div id="act-step-choose" class="act-step">
           <p class="act-choose-title">¿Cómo quieres dar de alta tu tienda?</p>
-          <p class="field-hint">Elige si quieres empezar ahora mismo sin verificar (Nivel 0) o iniciar directamente una de las 3 vías de verificación (Nivel 1). Todas activan <strong>Plan Pro gratis durante la beta</strong>.</p>
-          <div class="act-choose-grid">
-            <button type="button" class="act-choose-card" data-act-choose="level0">
-              <span class="badge badge-pos">Recomendado · 25%</span>
-              <strong>Alta rápida sin verificar (Nivel 0)</strong>
-              <span>Solo nombre y dirección. Activa Plan Pro beta al instante para probar torneos.</span>
+          <p class="field-hint">Ambas opciones activan <strong>Plan Pro gratis durante la beta</strong> desde el primer minuto.</p>
+          <div class="act-choose-grid act-choose-grid-2">
+            <button type="button" class="act-choose-card" data-act-mode="level0">
+              <span class="badge badge-neutral">Nivel 0 · Sin verificación</span>
+              <strong>Alta rápida sin verificación</strong>
+              <span>Solo nombre y dirección. Empieza a probar torneos al instante; podrás verificar tu titularidad más adelante.</span>
             </button>
-            <button type="button" class="act-choose-card" data-act-choose="google_phone">
-              <span class="badge badge-scryfall">Nivel 1 · 50%</span>
-              <strong>Teléfono oficial (Google Maps)</strong>
-              <span>Nombre, dirección y teléfono público para recibir código de verificación.</span>
-            </button>
-            <button type="button" class="act-choose-card" data-act-choose="domain_email">
-              <span class="badge badge-scryfall">Nivel 1 · 50%</span>
-              <strong>Correo con dominio propio</strong>
-              <span>Nombre, dirección, web oficial y correo @tudominio (validación automática).</span>
-            </button>
-            <button type="button" class="act-choose-card" data-act-choose="social_dm">
-              <span class="badge badge-scryfall">Nivel 1 · 50%</span>
-              <strong>DM desde redes sociales</strong>
-              <span>Nombre, dirección y código temporal VER-XXXX por Instagram o Facebook.</span>
+            <button type="button" class="act-choose-card" data-act-mode="verified">
+              <span class="badge badge-pos">Nivel 1 · Recomendado</span>
+              <strong>Alta con verificación</strong>
+              <span>Elige una de las 3 vías de verificación: Teléfono oficial (Google Maps), Correo de dominio propio o DM en redes.</span>
             </button>
           </div>
         </div>
 
         <form id="activate-store-form" class="act-step hidden" method="dialog">
-          <div id="act-method-tabs" class="act-method-switcher" role="group" aria-label="Cambiar método de alta">
-            <button type="button" class="chip active" data-act-method="level0">Sin verificar (N0)</button>
-            <button type="button" class="chip" data-act-method="google_phone">Teléfono Maps</button>
-            <button type="button" class="chip" data-act-method="domain_email">Dominio propio</button>
-            <button type="button" class="chip" data-act-method="social_dm">DM redes</button>
+          <div id="act-l1-tabs" class="act-l1-tabs hidden" role="tablist" aria-label="Vías de verificación Nivel 1">
+            <button type="button" class="chip active" data-act-method="google_phone" role="tab" aria-selected="true">Teléfono oficial (Google Maps)</button>
+            <button type="button" class="chip" data-act-method="domain_email" role="tab" aria-selected="false">Correo dominio propio</button>
+            <button type="button" class="chip" data-act-method="social_dm" role="tab" aria-selected="false">DM Instagram / Facebook</button>
           </div>
 
           <div class="sp-address-grid">
@@ -2214,6 +2214,10 @@
               <label for="act-store-country">País</label>
               <input id="act-store-country" class="mac-input" type="text" required maxlength="80" value="España" />
             </div>
+          </div>
+
+          <div id="act-mode-switch-hint" class="act-switch-inline hidden">
+            <button type="button" id="btn-act-switch-verified" class="mac-btn mac-btn-secondary mac-btn-sm">¿Prefieres verificar ahora? Elegir una de las 3 vías de Nivel 1 →</button>
           </div>
 
           <div id="act-extra-phone" class="act-extra-panel hidden">

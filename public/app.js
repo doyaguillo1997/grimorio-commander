@@ -2196,6 +2196,39 @@ function syncRailAccountSubtitle() {
     : 'Organizador';
 }
 
+let unverifiedBannerDismissed = false;
+
+function syncUnverifiedBanner() {
+  const authed = isUserAuthenticated();
+  const isStore = Boolean(authed && accountStoreState.storeActivated && accountStoreState.store);
+  const storeDoc = accountStoreState.store;
+  const level = storeDoc?.verificationLevel || 'unverified';
+  const isUnverified = isStore && level === 'unverified';
+
+  if (els.storeProgressPill && isStore) {
+    const tier =
+      level === 'payouts_enabled' ? 3 : level === 'business_verified' ? 2 : level === 'owner_verified' ? 1 : 0;
+    els.storeProgressPill.textContent = tier >= 1 ? `Nivel ${tier} ✓` : 'Sin verif.';
+    els.storeProgressPill.className = `count-pill ${tier >= 1 ? 'is-verified' : 'is-unverified'}`;
+  }
+
+  const showBanner = Boolean(isUnverified && !unverifiedBannerDismissed);
+  els.unverifiedStoreBanner?.classList.toggle('hidden', !showBanner);
+  if (showBanner && els.unverifiedBannerText) {
+    const st = storeDoc?.verificationStatus || 'none';
+    if (st === 'pending_review') {
+      els.unverifiedBannerText.textContent =
+        'Tu cuenta de tienda aún no está verificada (solicitud de Nivel 1 pendiente de revisión).';
+    } else if (st === 'rejected') {
+      els.unverifiedBannerText.textContent =
+        'Tu cuenta de tienda no ha sido verificada (solicitud rechazada). Revisa el motivo y vuelve a intentarlo.';
+    } else {
+      els.unverifiedBannerText.textContent =
+        'Tu cuenta de tienda todavía no está verificada. Verifica tu titularidad (Nivel 1) por teléfono, dominio o DM cuando quieras.';
+    }
+  }
+}
+
 function syncStoreAccessUI() {
   const authed = isUserAuthenticated();
   const isStore = Boolean(authed && accountStoreState.storeActivated);
@@ -2205,14 +2238,10 @@ function syncStoreAccessUI() {
   els.railStoreCta?.classList.toggle('hidden', !authed || isStore);
   els.accountStoreCta?.classList.toggle('hidden', !authed || isStore);
   els.accountStoreActiveBox?.classList.toggle('hidden', !isStore);
-  if (isStore && accountStoreState.store) {
-    if (els.accountStoreLabel) {
-      els.accountStoreLabel.textContent = ` · ${accountStoreState.store.name || ''}`;
-    }
-    if (els.storeProgressPill) {
-      els.storeProgressPill.textContent = `${accountStoreState.store.progressPct ?? 25}%`;
-    }
+  if (isStore && accountStoreState.store && els.accountStoreLabel) {
+    els.accountStoreLabel.textContent = ` · ${accountStoreState.store.name || ''}`;
   }
+  syncUnverifiedBanner();
   syncRailAccountSubtitle();
   syncVoucherPrizeUI();
 }
@@ -2251,8 +2280,13 @@ function selectActivateMethod(method) {
   selectedActivateMethod = ['level0', 'google_phone', 'domain_email', 'social_dm'].includes(method)
     ? method
     : 'level0';
+  const isLevel0 = selectedActivateMethod === 'level0';
+  els.actL1Tabs?.classList.toggle('hidden', isLevel0);
+  els.actModeSwitchHint?.classList.toggle('hidden', !isLevel0);
   document.querySelectorAll('[data-act-method]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.actMethod === selectedActivateMethod);
+    const isAct = btn.dataset.actMethod === selectedActivateMethod;
+    btn.classList.toggle('active', isAct);
+    btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
   });
   const isPhone = selectedActivateMethod === 'google_phone';
   const isDomain = selectedActivateMethod === 'domain_email';
@@ -2528,6 +2562,15 @@ const storeProfileCtrl = createStoreProfileController({
   showToast,
 });
 
+els.btnBannerVerifyStore?.addEventListener('click', () => {
+  switchView('store-profile');
+  document.getElementById('sp-verify-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+els.btnBannerDismiss?.addEventListener('click', () => {
+  unverifiedBannerDismissed = true;
+  els.unverifiedStoreBanner?.classList.add('hidden');
+});
+
 els.btnRailActivateStore?.addEventListener('click', openActivateStoreDialog);
 els.btnAccountActivateStore?.addEventListener('click', () => {
   authEls.dialog?.close();
@@ -2541,11 +2584,15 @@ els.activateStoreClose?.addEventListener('click', () => els.activateStoreDialog?
 els.activateStoreDialog?.addEventListener('click', (e) => {
   if (e.target === els.activateStoreDialog) els.activateStoreDialog.close();
 });
-document.querySelectorAll('[data-act-choose]').forEach((btn) => {
+document.querySelectorAll('[data-act-mode]').forEach((btn) => {
   btn.addEventListener('click', () => {
-    selectActivateMethod(btn.dataset.actChoose);
+    const mode = btn.dataset.actMode === 'verified' ? 'google_phone' : 'level0';
+    selectActivateMethod(mode);
     showActivateStep('form');
   });
+});
+els.btnActSwitchVerified?.addEventListener('click', () => {
+  selectActivateMethod('google_phone');
 });
 document.querySelectorAll('[data-act-method]').forEach((btn) => {
   btn.addEventListener('click', () => selectActivateMethod(btn.dataset.actMethod));
@@ -3047,6 +3094,7 @@ async function setupCloudAuth() {
       setSessionHint(false);
       setStoreHint(false);
       clearLastView();
+      unverifiedBannerDismissed = false;
       accountStoreState = { storeActivated: false, store: null, organization: null };
       clearLocalSessionCache();
       clearHistoryCache();
@@ -3064,6 +3112,7 @@ async function setupCloudAuth() {
       setStoreHint(false);
       clearLastView();
     } else if (!prevUid && nextUid) {
+      unverifiedBannerDismissed = false;
       setSessionHint(true);
       if (readStoreHint()) {
         accountStoreState.storeActivated = true;
