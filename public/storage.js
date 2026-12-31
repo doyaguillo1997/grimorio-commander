@@ -80,15 +80,44 @@ async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 4000) {
   }
 }
 
+const PUBLIC_CONFIG_CACHE_KEY = 'topcut:public-config:v1';
+
+export function getCachedPublicConfig() {
+  try {
+    const raw = localStorage.getItem(PUBLIC_CONFIG_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed?.firebase?.apiKey && parsed?.firebase?.projectId) {
+      cloudAuthRequired = parsed.authRequired !== false;
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchPublicConfig() {
   if (API_BASE === null) {
     cloudAuthRequired = true;
     return null;
   }
   try {
-    const { ok, data } = await fetchJsonWithTimeout(`${API_BASE}/api/config`, {}, 2500);
+    const { ok, data } = await fetchJsonWithTimeout(`${API_BASE}/api/config`, {}, 4000);
     if (ok && data) {
       cloudAuthRequired = data.authRequired !== false;
+      try {
+        localStorage.setItem(
+          PUBLIC_CONFIG_CACHE_KEY,
+          JSON.stringify({
+            authRequired: cloudAuthRequired,
+            allowEmailPasswordAuth: data.allowEmailPasswordAuth === true,
+            firebase: data.firebase || null,
+          })
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
       return data;
     }
     return null;

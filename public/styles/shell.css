@@ -4,6 +4,49 @@
   to { opacity: 1; transform: translateY(0); }
 }
 
+@keyframes topcutSpin {
+  to { transform: rotate(360deg); }
+}
+
+/* Pre-paint guard: never flash guest landing when returning with a saved session */
+:root[data-auth-boot="pending"] #view-landing,
+:root[data-auth-boot="pending"] #nav-guest {
+  display: none !important;
+}
+
+:root[data-auth-boot="pending"] #auth-boot-loader {
+  display: flex !important;
+}
+
+.auth-boot-loader {
+  align-items: center;
+  justify-content: center;
+  min-height: 55vh;
+}
+
+.auth-boot-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  padding: 20px 24px;
+  border: 1px solid var(--border-strong);
+  clip-path: var(--chamfer);
+}
+
+.auth-boot-card p {
+  margin: 2px 0 0;
+}
+
+.auth-boot-spinner {
+  width: 22px;
+  height: 22px;
+  border: 2.5px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: topcutSpin 0.7s linear infinite;
+  flex-shrink: 0;
+}
+
 .view-animate {
   animation: viewEnter 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }

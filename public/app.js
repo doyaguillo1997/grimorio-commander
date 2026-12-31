@@ -40,6 +40,7 @@ import {
   fetchTournamentRegistrations,
   fetchWorkspaces,
   getActiveWorkspaceUid,
+  getCachedPublicConfig,
   isCloudAuthRequired,
   listHistory,
   regenerateTournamentQr,
@@ -176,6 +177,86 @@ let activeVsKind = 'voucher';
 let activeView = 'landing';
 let firebaseAuthEnabled = false;
 let accountStoreState = { storeActivated: false, store: null, organization: null };
+const SESSION_HINT_KEY = 'topcut:had-session';
+const LAST_VIEW_KEY = 'topcut:last-view';
+const STORE_HINT_KEY = 'topcut:had-store';
+const VALID_RESTORABLE_VIEWS = new Set([
+  'designer',
+  'manager',
+  'history',
+  'insights',
+  'store-profile',
+  'leagues-beta',
+  'stock-beta',
+  'zone-beta',
+  'tutorial',
+]);
+
+function finishAuthBoot() {
+  delete document.documentElement.dataset.authBoot;
+}
+
+function readSessionHint() {
+  try {
+    return localStorage.getItem(SESSION_HINT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function setSessionHint(active) {
+  try {
+    if (active) localStorage.setItem(SESSION_HINT_KEY, '1');
+    else localStorage.removeItem(SESSION_HINT_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function readStoreHint() {
+  try {
+    return localStorage.getItem(STORE_HINT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function setStoreHint(active) {
+  try {
+    if (active) localStorage.setItem(STORE_HINT_KEY, '1');
+    else localStorage.removeItem(STORE_HINT_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function readLastView() {
+  try {
+    const v = localStorage.getItem(LAST_VIEW_KEY) || '';
+    return VALID_RESTORABLE_VIEWS.has(v) ? v : '';
+  } catch {
+    return '';
+  }
+}
+
+function saveLastView(view) {
+  try {
+    if (VALID_RESTORABLE_VIEWS.has(view)) {
+      localStorage.setItem(LAST_VIEW_KEY, view);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function clearLastView() {
+  try {
+    localStorage.removeItem(LAST_VIEW_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 let creditAutoApplied = false;
 let lastCreditEq = null;
 let vsimCollapsed = false;
@@ -2148,6 +2229,7 @@ async function refreshAccountStoreState() {
     store: store || null,
     organization: organization || null,
   };
+  setStoreHint(accountStoreState.storeActivated);
   syncStoreAccessUI();
   if (activeView === 'designer') {
     render();
@@ -2287,6 +2369,9 @@ function switchView(view) {
   }
 
   activeView = view;
+  if (authed && view !== 'landing') {
+    saveLastView(view);
+  }
   syncSectionHero(view);
   setSettingsMenuOpen(false);
   const isTournamentModule = ['designer', 'manager', 'history', 'insights'].includes(view);
@@ -2502,6 +2587,7 @@ els.activateStoreForm?.addEventListener('submit', async (e) => {
       store: res.store,
       organization: res.organization,
     };
+    setStoreHint(true);
     syncStoreAccessUI();
 
     let toastMsg = 'Perfil de tienda activado con Plan Pro (beta gratuita).';
@@ -2878,6 +2964,9 @@ els.btnSettingsProfile?.addEventListener('click', () => {
 els.btnSettingsLogout?.addEventListener('click', async () => {
   setSettingsMenuOpen(false);
   setActiveWorkspaceUid('');
+  setSessionHint(false);
+  setStoreHint(false);
+  clearLastView();
   await signOutUser();
   showToast('Sesión cerrada.');
 });
@@ -2922,10 +3011,14 @@ const { loadLocalTheme, loadUserTheme } = createThemeController({
 });
 
 async function setupCloudAuth() {
-  const config = await fetchPublicConfig();
+  const cachedConfig = getCachedPublicConfig();
+  const freshConfigPromise = fetchPublicConfig();
+  const config = cachedConfig?.firebase ? cachedConfig : await freshConfigPromise;
   if (!config || !config.firebase) {
     firebaseAuthEnabled = false;
     authEls.openBtn?.classList.add('hidden');
+    setSessionHint(false);
+    finishAuthBoot();
     applyAuthModeUI();
     await refreshHealthStatus();
     await refreshHistoryCount();
@@ -2937,14 +3030,23 @@ async function setupCloudAuth() {
   authEls.openBtn?.classList.remove('hidden');
   setAuthTokenProvider(getIdToken);
 
+  freshConfigPromise.then((fresh) => {
+    if (!fresh) return;
+    authEls.emailSection?.classList.toggle('hidden', fresh.allowEmailPasswordAuth !== true);
+  });
+
   let prevUid = null;
   onAuthUserChanged((user) => {
+    finishAuthBoot();
     const nextUid = user ? user.uid : null;
     updateAuthUI(user);
 
     if (prevUid && !nextUid) {
       // Signed out: wipe any cached user records from memory & local storage
       setActiveWorkspaceUid('');
+      setSessionHint(false);
+      setStoreHint(false);
+      clearLastView();
       accountStoreState = { storeActivated: false, store: null, organization: null };
       clearLocalSessionCache();
       clearHistoryCache();
@@ -2957,8 +3059,17 @@ async function setupCloudAuth() {
       lastCreditEq = null;
       activeView = 'landing';
       loadLocalTheme();
+    } else if (!nextUid) {
+      setSessionHint(false);
+      setStoreHint(false);
+      clearLastView();
     } else if (!prevUid && nextUid) {
-      if (activeView === 'landing') activeView = 'designer';
+      setSessionHint(true);
+      if (readStoreHint()) {
+        accountStoreState.storeActivated = true;
+      }
+      const savedView = readLastView();
+      activeView = savedView || 'designer';
       loadUserTheme();
     }
     prevUid = nextUid;
@@ -2976,7 +3087,11 @@ async function setupCloudAuth() {
     }
   });
 
-  await initFirebaseAuth(config.firebase);
+  try {
+    await initFirebaseAuth(config.firebase);
+  } finally {
+    finishAuthBoot();
+  }
 
   authEls.openBtn?.addEventListener('click', () => openAuthDialog(false));
 
@@ -3019,6 +3134,9 @@ async function setupCloudAuth() {
 
   authEls.logoutBtn?.addEventListener('click', async () => {
     setActiveWorkspaceUid('');
+    setSessionHint(false);
+    setStoreHint(false);
+    clearLastView();
     await signOutUser();
     authEls.dialog?.close();
     showToast('Sesión cerrada.');
@@ -3061,7 +3179,9 @@ tutorialPlayer = createTutorialPlayer({
   onGoCalculator: () => switchView('designer'),
   onOpenRegister: () => openAuthDialog(true),
 });
-applyAuthModeUI();
+if (!readSessionHint()) {
+  applyAuthModeUI();
+}
 updateVoucherLiveHint();
 updateRaffleLiveHint();
 renderSavedCards();
