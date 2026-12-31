@@ -2068,6 +2068,18 @@ function loadTournamentIntoDesigner(item, { asEdit = false } = {}) {
   switchView('designer');
 }
 
+function syncRailAccountSubtitle() {
+  if (!authEls.railUserSub) return;
+  const user = getCurrentUser();
+  if (!user) {
+    authEls.railUserSub.textContent = 'Cuenta Google';
+    return;
+  }
+  authEls.railUserSub.textContent = accountStoreState.storeActivated
+    ? 'Tienda · Plan Pro'
+    : 'Organizador';
+}
+
 function syncStoreAccessUI() {
   const authed = isUserAuthenticated();
   const isStore = Boolean(authed && accountStoreState.storeActivated);
@@ -2085,6 +2097,7 @@ function syncStoreAccessUI() {
       els.storeProgressPill.textContent = `${accountStoreState.store.progressPct ?? 25}%`;
     }
   }
+  syncRailAccountSubtitle();
 }
 
 async function refreshAccountStoreState() {
@@ -2118,6 +2131,72 @@ function openActivateStoreDialog() {
   }
 }
 
+const HERO_VIEW_META = {
+  landing: {
+    eyebrow: 'TopCut',
+    title: 'Inicio',
+    sub: 'Planifica torneos rentables y claros en minutos',
+  },
+  designer: {
+    eyebrow: 'Gestor de Torneos',
+    title: 'Creador de torneos',
+    sub: 'Configura entrada, premios y punto de equilibrio en tiempo real',
+  },
+  manager: {
+    eyebrow: 'Gestor de Torneos',
+    title: 'Torneos activos',
+    sub: 'Controla inscritos, recaudación estimada, QR y edición rápida',
+  },
+  history: {
+    eyebrow: 'Gestor de Torneos',
+    title: 'Historial',
+    sub: 'Consulta torneos pasados y los premios entregados',
+  },
+  insights: {
+    eyebrow: 'Gestor de Torneos',
+    title: 'Analítica',
+    sub: 'Rendimiento, asistencia y evolución de tus eventos',
+  },
+  'store-profile': {
+    eyebrow: 'Tienda',
+    title: 'Perfil de tienda',
+    sub: 'Datos comerciales, progreso y verificación de titularidad',
+  },
+  'leagues-beta': {
+    eyebrow: 'Módulo futuro',
+    title: 'Ligas',
+    sub: 'Clasificaciones por temporada y finales (Beta)',
+  },
+  'stock-beta': {
+    eyebrow: 'Módulo futuro',
+    title: 'Inventario',
+    sub: 'Stock y rotación de premios de tu tienda (Beta)',
+  },
+  'zone-beta': {
+    eyebrow: 'Módulo futuro',
+    title: 'Torneos en tu zona',
+    sub: 'Coordinación y visibilidad con tu comunidad local (Beta)',
+  },
+  tutorial: {
+    eyebrow: 'Ayuda',
+    title: 'Tutorial',
+    sub: 'Recorrido interactivo paso a paso',
+  },
+};
+
+function syncSectionHero(view) {
+  const meta = HERO_VIEW_META[view] || HERO_VIEW_META.landing;
+  if (els.heroSectionEyebrow) els.heroSectionEyebrow.textContent = meta.eyebrow;
+  if (els.heroSectionTitle) els.heroSectionTitle.textContent = meta.title;
+  if (els.heroSectionSub) els.heroSectionSub.textContent = meta.sub;
+}
+
+function setSettingsMenuOpen(open) {
+  const isOpen = Boolean(open);
+  els.railSettingsPopover?.classList.toggle('hidden', !isOpen);
+  els.btnRailSettings?.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+}
+
 function switchView(view) {
   const authed = isUserAuthenticated();
   const authedOnlyViews = new Set(['store-profile', 'manager', 'history', 'insights', 'leagues-beta', 'stock-beta', 'zone-beta']);
@@ -2135,6 +2214,8 @@ function switchView(view) {
   }
 
   activeView = view;
+  syncSectionHero(view);
+  setSettingsMenuOpen(false);
   const isTournamentModule = ['designer', 'manager', 'history', 'insights'].includes(view);
 
   document.querySelectorAll('[data-view]').forEach((btn) => {
@@ -2622,23 +2703,73 @@ function updateAuthUI(user) {
   if (!authEls.openBtn) return;
   if (user) {
     const label = user.displayName || user.email || 'Cuenta';
-    const shortLabel = label.length > 18 ? `${label.slice(0, 16)}…` : label;
-    authEls.openBtn.textContent = shortLabel;
-    authEls.openBtn.className = 'mac-btn mac-btn-toolbar';
+    const photoUrl = typeof user.photoURL === 'string' ? user.photoURL.trim() : '';
     authEls.openBtn.title = `Sesión iniciada: ${user.email || label}`;
+    if (authEls.railUserName) authEls.railUserName.textContent = label;
+    if (authEls.settingsProfileLabel) authEls.settingsProfileLabel.textContent = 'Perfil y cuenta';
+    if (authEls.railUserPhoto && authEls.railUserIcon) {
+      if (photoUrl) {
+        authEls.railUserPhoto.src = photoUrl;
+        authEls.railUserPhoto.classList.remove('hidden');
+        authEls.railUserIcon.classList.add('hidden');
+      } else {
+        authEls.railUserPhoto.removeAttribute('src');
+        authEls.railUserPhoto.classList.add('hidden');
+        authEls.railUserIcon.classList.remove('hidden');
+      }
+    }
     if (authEls.userLabel) authEls.userLabel.textContent = user.email || label;
     if (authEls.title) authEls.title.textContent = 'Tu cuenta';
     authEls.signedInPanel?.classList.remove('hidden');
     authEls.signedOutPanel?.classList.add('hidden');
   } else {
-    authEls.openBtn.textContent = 'Iniciar sesión';
-    authEls.openBtn.className = 'mac-btn mac-btn-primary';
-    authEls.openBtn.title = 'Inicia sesión para guardar tus torneos y desbloquear todas las herramientas';
+    authEls.openBtn.title = 'Inicia sesión con Google para guardar tus torneos';
+    if (authEls.railUserName) authEls.railUserName.textContent = 'Iniciar sesión';
+    if (authEls.settingsProfileLabel) authEls.settingsProfileLabel.textContent = 'Iniciar sesión';
+    if (authEls.railUserPhoto && authEls.railUserIcon) {
+      authEls.railUserPhoto.removeAttribute('src');
+      authEls.railUserPhoto.classList.add('hidden');
+      authEls.railUserIcon.classList.remove('hidden');
+    }
     if (authEls.title) authEls.title.textContent = authRegisterMode ? 'Crear cuenta' : 'Iniciar sesión';
     authEls.signedInPanel?.classList.add('hidden');
     authEls.signedOutPanel?.classList.remove('hidden');
   }
+  syncRailAccountSubtitle();
 }
+
+authEls.railUserPhoto?.addEventListener('error', () => {
+  authEls.railUserPhoto.classList.add('hidden');
+  authEls.railUserIcon?.classList.remove('hidden');
+});
+
+els.btnRailSettings?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const isClosed = els.railSettingsPopover?.classList.contains('hidden');
+  setSettingsMenuOpen(isClosed);
+});
+
+els.btnSettingsProfile?.addEventListener('click', () => {
+  setSettingsMenuOpen(false);
+  openAuthDialog(false);
+});
+
+document.addEventListener('click', (e) => {
+  if (!els.railSettingsPopover || els.railSettingsPopover.classList.contains('hidden')) return;
+  if (
+    els.railSettingsPopover.contains(e.target) ||
+    els.btnRailSettings?.contains(e.target)
+  ) {
+    return;
+  }
+  setSettingsMenuOpen(false);
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !els.railSettingsPopover?.classList.contains('hidden')) {
+    setSettingsMenuOpen(false);
+  }
+});
 
 function setAuthFormMode(isRegister) {
   authRegisterMode = Boolean(isRegister);

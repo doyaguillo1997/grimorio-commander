@@ -281,6 +281,14 @@ export function createStoreDomRefs() {
     viewStoreProfile: $('view-store-profile'),
     viewTutorial: $('view-tutorial'),
 
+    heroSectionEyebrow: $('hero-section-eyebrow'),
+    heroSectionTitle: $('hero-section-title'),
+    heroSectionSub: $('hero-section-sub'),
+    btnRailSettings: $('btn-rail-settings'),
+    railSettingsPopover: $('rail-settings-popover'),
+    btnSettingsProfile: $('btn-settings-profile'),
+    settingsProfileLabel: $('settings-profile-label'),
+
     railStoreCta: $('rail-store-cta'),
     btnRailActivateStore: $('btn-rail-activate-store'),
     storeProgressPill: $('store-progress-pill'),
@@ -443,6 +451,10 @@ export function createStoreDomRefs() {
 
   const authEls = {
     openBtn: $('btn-auth-open'),
+    railUserPhoto: $('rail-user-photo'),
+    railUserIcon: $('rail-user-icon'),
+    railUserName: $('rail-user-name'),
+    railUserSub: $('rail-user-sub'),
     dialog: $('auth-dialog'),
     title: $('auth-dialog-title'),
     closeBtn: $('auth-dialog-close'),

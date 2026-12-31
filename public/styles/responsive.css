@@ -17,7 +17,16 @@
   .rail-brand { padding-bottom: 8px; }
   .rail-nav { flex-direction: row; flex-wrap: wrap; gap: 6px; }
   .rail-nav-btn { width: auto; }
-  .rail-footer { display: none; }
+  .rail-footer.admin-rail-footer { display: none; }
+  .rail-account-footer { padding-top: 8px; }
+  .rail-settings-popover {
+    bottom: auto;
+    top: calc(100% + 8px);
+    left: auto;
+    right: 0;
+    width: min(260px, 90vw);
+  }
+  .app-hero { padding: 14px 16px; }
   .workspace-subnav.rail-subnav { flex-direction: row; flex-wrap: wrap; margin-left: 0; border-left: 0; padding: 0; }
   .app-main { margin-left: 0; }
   .kpi-sticky-dock { position: static; }

@@ -22,8 +22,8 @@
   display: flex;
   flex-direction: column;
   padding: 16px 14px;
-  gap: 18px;
-  overflow-y: auto;
+  gap: 14px;
+  overflow: visible;
 }
 
 .rail-brand {
@@ -66,7 +66,7 @@
 }
 .guild-sub { font-size: 11px; color: var(--text-tertiary); white-space: nowrap; }
 
-.rail-nav { display: flex; flex-direction: column; gap: 6px; flex: 1; }
+.rail-nav { display: flex; flex-direction: column; gap: 6px; flex: 1; min-height: 0; overflow-y: auto; padding-right: 2px; }
 .rail-group { display: flex; flex-direction: column; gap: 4px; }
 
 .rail-nav-btn {
@@ -149,6 +149,167 @@
 }
 .subnav-hint { font-size: 11px; color: var(--text-tertiary); }
 
+/* --- Left Rail Account Footer (Chamfered Avatar + Upward Settings Menu) --- */
+.rail-account-footer {
+  position: relative;
+  flex-shrink: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+
+.rail-account-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rail-profile-btn {
+  appearance: none;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  clip-path: var(--chamfer-sm);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.rail-profile-btn:hover {
+  background: var(--surface-alt);
+  border-color: var(--border-strong);
+}
+
+.rail-avatar {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 0;
+  clip-path: var(--chamfer-sm);
+  background: var(--surface-alt);
+  border: 1px solid var(--border-strong);
+  color: var(--accent);
+}
+
+.rail-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.rail-avatar-icon {
+  display: block;
+}
+
+.rail-profile-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.2;
+}
+
+.rail-user-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rail-user-sub {
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rail-settings-btn {
+  appearance: none;
+  width: 36px;
+  height: 44px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  clip-path: var(--chamfer-sm);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.rail-settings-btn:hover,
+.rail-settings-btn[aria-expanded="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.rail-settings-popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  right: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  clip-path: var(--chamfer);
+  box-shadow: var(--shadow-popover);
+}
+
+.rail-pop-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rail-pop-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.rail-pop-action {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  margin-top: 2px;
+  border: 0;
+  border-top: 1px solid var(--hairline);
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.rail-pop-action:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 /* --- Right Main Column & Minimal Sticky Header --- */
 .app-main {
   margin-left: var(--rail-w);
@@ -194,6 +355,58 @@
   box-shadow: 0 0 0 2px var(--bar-extra);
 }
 
+/* --- Section Hero Header (Main Store App) --- */
+.app-hero {
+  position: relative;
+  padding: 18px 24px 16px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  background:
+    radial-gradient(ellipse 56% 120% at 10% 0%, var(--accent-soft), transparent 72%),
+    var(--header-bg);
+  border-bottom: 2px solid var(--accent);
+  box-shadow: 0 4px 18px var(--accent-soft);
+}
+
+.app-hero-left {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.app-hero-eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.app-hero-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px 14px;
+}
+
+.app-hero-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(22px, 2.4vw, 28px);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.1;
+  color: var(--text);
+}
+
+.app-hero-sub {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
 /* --- Sticky Top Mode Switcher + 80% Asymmetric KPI Dock --- */
 .kpi-sticky-dock {
   position: sticky;
@@ -205,6 +418,10 @@
   background-size: var(--body-bg-size);
   border-bottom: 1px solid var(--border);
   box-shadow: 0 10px 26px var(--dock-shadow);
+}
+
+.codex-frame .kpi-sticky-dock {
+  top: 0;
 }
 
 .mode-switcher-bar {
