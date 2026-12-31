@@ -6,8 +6,10 @@ import {
   TOURNAMENT_STATUSES,
   TOURNAMENT_VISIBILITY_KEYS,
   normalizeTournamentPublicVisibility,
+  normalizeTournamentRules,
   sanitizePublicOrganizerName,
 } from '../lib/tournament-privacy.mjs';
+import { buildJoinQrPayload, buildJoinQrSvg } from '../lib/join-codes.mjs';
 import { defaultOrgIdForUser } from '../db/firestore/collections.mjs';
 import {
   META_STAPLES_SNAPSHOT,
@@ -267,6 +269,7 @@ export function createStoreModule({
       pathname === '/api/profile' ||
       pathname === '/api/account/workspaces' ||
       pathname === '/api/account/organization' ||
+      pathname === '/api/account/store-players' ||
       pathname === '/api/account/members' ||
       pathname.startsWith('/api/account/members/') ||
       pathname === '/api/tournaments' ||
@@ -713,6 +716,19 @@ export function createStoreModule({
           }
         }
       }
+      let validatedRules;
+      if (body.tournamentRules !== undefined) {
+        try {
+          validatedRules = normalizeTournamentRules(
+            body.tournamentRules,
+            body.format || body.config?.format || 'commander',
+            { strict: true }
+          );
+        } catch (err) {
+          sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, { corsHeaders });
+          return true;
+        }
+      }
       const cleanBody = sanitizeTournamentPayload(body, sanitizeHttpsUrl);
       const record =
         typeof calc.buildTournamentRecord === 'function'
@@ -723,6 +739,9 @@ export function createStoreModule({
       delete record.id;
       if (validatedVisibility) {
         record.publicVisibility = validatedVisibility;
+      }
+      if (validatedRules) {
+        record.tournamentRules = validatedRules;
       }
       const ownerMeta = !ws.isShared
         ? { email: user.email, displayName: user.displayName }
@@ -852,6 +871,352 @@ export function createStoreModule({
       } catch (err) {
         sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, { corsHeaders });
       }
+      return true;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/account/store-players') {
+      if (!store.isConnected()) {
+        sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
+        return true;
+      }
+      const user = await requireUser(req, res, corsHeaders);
+      if (!user) return true;
+      const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'read' });
+      if (!ws) return true;
+      if (typeof store.listStorePlayers !== 'function') {
+        sendJson(req, res, 200, { ok: true, players: [] }, { corsHeaders });
+        return true;
+      }
+      const players = await store.listStorePlayers(ws.organizationId);
+      sendJson(req, res, 200, { ok: true, players }, { corsHeaders });
+      return true;
+    }
+
+    const resolveRequestOrigin = (incomingReq) => {
+      const host = String(incomingReq.headers.host || '').trim();
+      if (!host) return '';
+      const protoHeader = String(incomingReq.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+      const proto = protoHeader === 'https' || protoHeader === 'http'
+        ? protoHeader
+        : process.env.NODE_ENV === 'production'
+          ? 'https'
+          : 'http';
+      return `${proto}://${host}`;
+    };
+
+    const qrRegenMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/qr\/regenerate$/);
+    if (req.method === 'POST' && qrRegenMatch) {
+      if (!store.isConnected()) {
+        sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
+        return true;
+      }
+      const user = await requireUser(req, res, corsHeaders);
+      if (!user) return true;
+      const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'write' });
+      if (!ws) return true;
+      const allowed = await ensureAccountNotSuspended(req, res, ws.ownerUid || user.uid, corsHeaders);
+      if (!allowed) return true;
+      if (typeof store.regenerateTournamentJoinCode !== 'function') {
+        sendJson(req, res, 404, { ok: false, error: 'Códigos QR no disponibles' }, { corsHeaders });
+        return true;
+      }
+      try {
+        const result = await store.regenerateTournamentJoinCode(qrRegenMatch[1], {
+          organizationId: ws.organizationId,
+        });
+        if (!result) {
+          sendJson(req, res, 404, { ok: false, error: 'Torneo no encontrado' }, { corsHeaders });
+          return true;
+        }
+        const qrPayload = buildJoinQrPayload(result.joinCode, resolveRequestOrigin(req));
+        const qrSvg = await buildJoinQrSvg(qrPayload);
+        sendJson(
+          req,
+          res,
+          200,
+          {
+            ok: true,
+            tournamentId: result.tournament.id,
+            name: result.tournament.name,
+            status: result.tournament.status,
+            joinCode: result.joinCode,
+            joinCodeFormatted: result.joinCodeFormatted,
+            qrPayload,
+            qrSvg,
+          },
+          { corsHeaders }
+        );
+      } catch (err) {
+        sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, { corsHeaders });
+      }
+      return true;
+    }
+
+    const qrMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/qr$/);
+    if (req.method === 'GET' && qrMatch) {
+      if (!store.isConnected()) {
+        sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
+        return true;
+      }
+      const user = await requireUser(req, res, corsHeaders);
+      if (!user) return true;
+      const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'read' });
+      if (!ws) return true;
+      if (typeof store.ensureTournamentJoinCode !== 'function') {
+        sendJson(req, res, 404, { ok: false, error: 'Códigos QR no disponibles' }, { corsHeaders });
+        return true;
+      }
+      try {
+        const result = await store.ensureTournamentJoinCode(qrMatch[1], {
+          organizationId: ws.organizationId,
+        });
+        if (!result) {
+          sendJson(req, res, 404, { ok: false, error: 'Torneo no encontrado' }, { corsHeaders });
+          return true;
+        }
+        const qrPayload = buildJoinQrPayload(result.joinCode, resolveRequestOrigin(req));
+        const qrSvg = await buildJoinQrSvg(qrPayload);
+        sendJson(
+          req,
+          res,
+          200,
+          {
+            ok: true,
+            tournamentId: result.tournament.id,
+            name: result.tournament.name,
+            status: result.tournament.status,
+            joinCode: result.joinCode,
+            joinCodeFormatted: result.joinCodeFormatted,
+            qrPayload,
+            qrSvg,
+          },
+          { corsHeaders }
+        );
+      } catch (err) {
+        sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, { corsHeaders });
+      }
+      return true;
+    }
+
+    const rulesMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/rules$/);
+    if (req.method === 'PATCH' && rulesMatch) {
+      if (!store.isConnected()) {
+        sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
+        return true;
+      }
+      const user = await requireUser(req, res, corsHeaders);
+      if (!user) return true;
+      const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'write' });
+      if (!ws) return true;
+      const allowed = await ensureAccountNotSuspended(req, res, ws.ownerUid || user.uid, corsHeaders);
+      if (!allowed) return true;
+      if (typeof store.updateTournamentRules !== 'function') {
+        sendJson(req, res, 404, { ok: false, error: 'Reglas de torneo no disponibles' }, { corsHeaders });
+        return true;
+      }
+      if (!isJsonContentType(req)) {
+        sendJson(req, res, 415, { ok: false, error: 'Content-Type debe ser application/json' }, { corsHeaders });
+        return true;
+      }
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch (err) {
+        sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, {
+          corsHeaders,
+          extraHeaders: err.statusCode === 413 ? { Connection: 'close' } : {},
+        });
+        return true;
+      }
+      try {
+        const item = await store.updateTournamentRules(rulesMatch[1], body, {
+          organizationId: ws.organizationId,
+        });
+        if (!item) {
+          sendJson(req, res, 404, { ok: false, error: 'Torneo no encontrado' }, { corsHeaders });
+          return true;
+        }
+        sendJson(req, res, 200, { ok: true, item }, { corsHeaders });
+      } catch (err) {
+        sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, { corsHeaders });
+      }
+      return true;
+    }
+
+    const regItemMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/registrations\/([^/]+)$/);
+    if (regItemMatch) {
+      if (!store.isConnected()) {
+        sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
+        return true;
+      }
+      const user = await requireUser(req, res, corsHeaders);
+      if (!user) return true;
+      const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'write' });
+      if (!ws) return true;
+      const allowed = await ensureAccountNotSuspended(req, res, ws.ownerUid || user.uid, corsHeaders);
+      if (!allowed) return true;
+
+      if (req.method === 'PATCH') {
+        if (typeof store.updateStaffRegistration !== 'function') {
+          sendJson(req, res, 404, { ok: false, error: 'Inscripciones no disponibles' }, { corsHeaders });
+          return true;
+        }
+        if (!isJsonContentType(req)) {
+          sendJson(req, res, 415, { ok: false, error: 'Content-Type debe ser application/json' }, { corsHeaders });
+          return true;
+        }
+        let body;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, {
+            corsHeaders,
+            extraHeaders: err.statusCode === 413 ? { Connection: 'close' } : {},
+          });
+          return true;
+        }
+        try {
+          const registration = await store.updateStaffRegistration(
+            regItemMatch[1],
+            regItemMatch[2],
+            body,
+            { organizationId: ws.organizationId }
+          );
+          if (!registration) {
+            sendJson(req, res, 404, { ok: false, error: 'Inscripción no encontrada' }, { corsHeaders });
+            return true;
+          }
+          sendJson(req, res, 200, { ok: true, registration }, { corsHeaders });
+        } catch (err) {
+          sendJson(
+            req,
+            res,
+            err.statusCode || 400,
+            { ok: false, error: err.message, ...(err.code ? { code: err.code } : {}) },
+            { corsHeaders }
+          );
+        }
+        return true;
+      }
+
+      if (req.method === 'DELETE') {
+        if (typeof store.removeStaffRegistration !== 'function') {
+          sendJson(req, res, 404, { ok: false, error: 'Inscripciones no disponibles' }, { corsHeaders });
+          return true;
+        }
+        try {
+          const result = await store.removeStaffRegistration(regItemMatch[1], regItemMatch[2], {
+            organizationId: ws.organizationId,
+          });
+          if (!result) {
+            sendJson(req, res, 404, { ok: false, error: 'Inscripción no encontrada' }, { corsHeaders });
+            return true;
+          }
+          sendJson(req, res, 200, { ok: true, ...result }, { corsHeaders });
+        } catch (err) {
+          sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, { corsHeaders });
+        }
+        return true;
+      }
+      return false;
+    }
+
+    const regsMatch = pathname.match(/^\/api\/tournaments\/([^/]+)\/registrations$/);
+    if (regsMatch) {
+      if (!store.isConnected()) {
+        sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
+        return true;
+      }
+      const user = await requireUser(req, res, corsHeaders);
+      if (!user) return true;
+      if (req.method === 'GET') {
+        const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'read' });
+        if (!ws) return true;
+        if (typeof store.listTournamentRegistrations !== 'function') {
+          sendJson(req, res, 200, { ok: true, registrations: [] }, { corsHeaders });
+          return true;
+        }
+        const registrations = await store.listTournamentRegistrations(regsMatch[1], {
+          organizationId: ws.organizationId,
+        });
+        if (!registrations) {
+          sendJson(req, res, 404, { ok: false, error: 'Torneo no encontrado' }, { corsHeaders });
+          return true;
+        }
+        sendJson(req, res, 200, { ok: true, registrations }, { corsHeaders });
+        return true;
+      }
+      if (req.method === 'POST') {
+        const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'write' });
+        if (!ws) return true;
+        const allowed = await ensureAccountNotSuspended(req, res, ws.ownerUid || user.uid, corsHeaders);
+        if (!allowed) return true;
+        if (typeof store.addStaffRegistration !== 'function') {
+          sendJson(req, res, 404, { ok: false, error: 'Inscripciones no disponibles' }, { corsHeaders });
+          return true;
+        }
+        if (!isJsonContentType(req)) {
+          sendJson(req, res, 415, { ok: false, error: 'Content-Type debe ser application/json' }, { corsHeaders });
+          return true;
+        }
+        let body;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          sendJson(req, res, err.statusCode || 400, { ok: false, error: err.message }, {
+            corsHeaders,
+            extraHeaders: err.statusCode === 413 ? { Connection: 'close' } : {},
+          });
+          return true;
+        }
+        try {
+          const result = await store.addStaffRegistration(regsMatch[1], {
+            organizationId: ws.organizationId,
+            playerUid: body.playerUid || '',
+            email: body.email || '',
+            displayName: body.displayName || '',
+            paid: Boolean(body.paid),
+            checkedIn: Boolean(body.checkedIn),
+          });
+          if (!result) {
+            sendJson(req, res, 404, { ok: false, error: 'Torneo no encontrado' }, { corsHeaders });
+            return true;
+          }
+          sendJson(req, res, result.alreadyJoined ? 200 : 201, { ok: true, ...result }, { corsHeaders });
+        } catch (err) {
+          sendJson(
+            req,
+            res,
+            err.statusCode || 400,
+            { ok: false, error: err.message, ...(err.code ? { code: err.code } : {}) },
+            { corsHeaders }
+          );
+        }
+        return true;
+      }
+      return false;
+    }
+
+    const getOneMatch = pathname.match(/^\/api\/tournaments\/([^/]+)$/);
+    if (req.method === 'GET' && getOneMatch) {
+      if (!store.isConnected()) {
+        sendJson(req, res, 503, { ok: false, error: unavailableMsg }, { corsHeaders });
+        return true;
+      }
+      const user = await requireUser(req, res, corsHeaders);
+      if (!user) return true;
+      const ws = await resolveWorkspaceAccess(req, res, user, corsHeaders, { requiredAccess: 'read' });
+      if (!ws) return true;
+      if (typeof store.getTournamentById !== 'function') {
+        sendJson(req, res, 404, { ok: false, error: 'Torneo no encontrado' }, { corsHeaders });
+        return true;
+      }
+      const item = await store.getTournamentById(getOneMatch[1], { organizationId: ws.organizationId });
+      if (!item) {
+        sendJson(req, res, 404, { ok: false, error: 'Torneo no encontrado' }, { corsHeaders });
+        return true;
+      }
+      sendJson(req, res, 200, { ok: true, item }, { corsHeaders });
       return true;
     }
 

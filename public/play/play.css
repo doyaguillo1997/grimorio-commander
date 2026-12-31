@@ -962,9 +962,97 @@
 
 .play-qr-copy {
   margin: 0;
-  font-size: 13.5px;
-  line-height: 1.5;
+  font-size: 13px;
+  line-height: 1.45;
   text-align: center;
+  color: var(--text-secondary);
+}
+
+.play-qr-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.play-code-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.play-code-divider::before,
+.play-code-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--hairline);
+}
+
+.play-code-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.play-code-input {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 14px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-align: center;
+  text-transform: uppercase;
+  color: var(--text);
+  background: var(--input-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  outline: none;
+}
+
+.play-code-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.play-qr-preview {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.play-qr-preview.is-error {
+  border-color: rgba(248, 113, 113, 0.4);
+  color: var(--danger);
+}
+
+.play-qr-preview.is-ok {
+  border-color: rgba(52, 211, 153, 0.4);
+  color: var(--positive);
+}
+
+.play-empty-card {
+  padding: 20px 16px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+}
+
+.play-empty-card p {
+  margin: 0;
+  font-size: 13px;
   color: var(--text-secondary);
 }
 

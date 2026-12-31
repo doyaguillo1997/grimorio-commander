@@ -7,6 +7,12 @@ export const ORGANIZATION_SLUGS_COLLECTION = 'organizationSlugs';
 export const MEMBERSHIPS_COLLECTION = 'memberships';
 export const INVITATIONS_COLLECTION = 'invitations';
 export const TOURNAMENTS_COLLECTION = 'tournaments';
+export const TOURNAMENT_JOIN_CODES_COLLECTION = 'tournamentJoinCodes';
+export const REGISTRATIONS_COLLECTION = 'registrations';
+export const STORE_PLAYERS_COLLECTION = 'storePlayers';
+export const MATCHES_SUBCOLLECTION = 'matches';
+export const STANDINGS_SNAPSHOTS_SUBCOLLECTION = 'standingsSnapshots';
+export const LIVE_SUBCOLLECTION = 'live';
 export const TOURNAMENT_FINANCIALS_SUBCOLLECTION = 'tournamentFinancials';
 export const STATS_SUBCOLLECTION = 'stats';
 export const PLATFORM_STATS_COLLECTION = 'platformStats';
@@ -32,4 +38,12 @@ export function membershipDocId(organizationId, uid) {
 
 export function invitationDocId(organizationId, email) {
   return `${String(organizationId || '').trim()}_${emailToDocId(email)}`;
+}
+
+export function registrationDocId(tournamentId, participantId) {
+  return `${String(tournamentId || '').trim()}_${String(participantId || '').trim()}`;
+}
+
+export function storePlayerDocId(organizationId, playerUid) {
+  return `${String(organizationId || '').trim()}_${String(playerUid || '').trim()}`;
 }

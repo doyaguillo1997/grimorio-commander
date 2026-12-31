@@ -5,20 +5,26 @@ import {
   canTransitionTournamentStatus,
   mergeTournamentForStaff,
   normalizeTournamentPublicVisibility,
+  normalizeTournamentRules,
   normalizeTournamentStatus,
   splitTournamentRecord,
   toPublicTournamentDetailView,
   toPublicTournamentView,
 } from '../../lib/tournament-privacy.mjs';
+import { normalizeJoinCode } from '../../lib/join-codes.mjs';
 import {
   ORGANIZATIONS_COLLECTION,
   PLATFORM_STATS_COLLECTION,
+  PLAYERS_COLLECTION,
+  REGISTRATIONS_COLLECTION,
   STATS_SUBCOLLECTION,
   TOURNAMENTS_COLLECTION,
   TOURNAMENT_FINANCIALS_SUBCOLLECTION,
+  TOURNAMENT_JOIN_CODES_COLLECTION,
   defaultOrgIdForUser,
   normalizeDoc,
 } from './collections.mjs';
+import { reserveUniqueJoinCodeInTx } from './registrations.mjs';
 
 function matchesSearch(item, q) {
   if (!q) return true;
@@ -121,6 +127,10 @@ function buildStatsDelta(eventDoc, financialDoc, sign = 1) {
   };
 }
 
+function isMissingIndexError(err) {
+  return err?.code === 9 || /FAILED_PRECONDITION|requires an index/i.test(String(err?.message || ''));
+}
+
 export function createTournamentsRepo({
   getDb,
   assertConnected,
@@ -183,12 +193,21 @@ export function createTournamentsRepo({
       ? Math.min(500, Math.max(1, Math.trunc(Number(limit))))
       : 200;
 
-    const snap = await getDb()
-      .collection(TOURNAMENTS_COLLECTION)
-      .where('organizationId', '==', orgId)
-      .orderBy('playedAt', 'desc')
-      .limit(safeLimit)
-      .get();
+    let snap;
+    try {
+      snap = await getDb()
+        .collection(TOURNAMENTS_COLLECTION)
+        .where('organizationId', '==', orgId)
+        .orderBy('playedAt', 'desc')
+        .limit(safeLimit)
+        .get();
+    } catch (err) {
+      if (!isMissingIndexError(err)) throw err;
+      snap = await getDb()
+        .collection(TOURNAMENTS_COLLECTION)
+        .where('organizationId', '==', orgId)
+        .get();
+    }
 
     const eventDocs = snap.docs.map((doc) => normalizeDoc(doc.id, doc.data()));
     const finMap = await fetchFinancialDocsByIds(
@@ -295,10 +314,35 @@ export function createTournamentsRepo({
     if (gameVal) query = query.where('game', '==', gameVal);
     if (formatVal) query = query.where('format', '==', formatVal);
 
-    const snap = await query.orderBy('playedAt', 'desc').limit(safeLimit).get();
+    let snap;
+    try {
+      snap = await query.orderBy('playedAt', 'desc').limit(safeLimit).get();
+    } catch (err) {
+      if (!isMissingIndexError(err)) throw err;
+      snap = await db
+        .collection(TOURNAMENTS_COLLECTION)
+        .where('status', 'in', statuses)
+        .get();
+    }
+    const zoneFilter = slug ? '' : String(zoneCode || '').trim();
+    let resolvedOrgId = '';
+    if (slug && typeof resolveListedOrganizationBySlug === 'function') {
+      const r = await resolveListedOrganizationBySlug(slug);
+      resolvedOrgId = r?.organizationId || '';
+    }
     return snap.docs
       .map((doc) => normalizeDoc(doc.id, doc.data()))
       .filter((ev) => normalizeTournamentStatus(ev.status, 'draft') !== 'draft')
+      .filter((ev) => {
+        if (slug) return resolvedOrgId && String(ev.organizationId || '') === resolvedOrgId;
+        if (ev.organizationListed !== true) return false;
+        if (zoneFilter && String(ev.zoneCode || '') !== zoneFilter) return false;
+        return true;
+      })
+      .filter((ev) => !gameVal || String(ev.game || '').toLowerCase() === gameVal)
+      .filter((ev) => !formatVal || String(ev.format || '').toLowerCase() === formatVal)
+      .sort((a, b) => String(b.playedAt || '').localeCompare(String(a.playedAt || '')))
+      .slice(0, safeLimit)
       .map((ev) => toPublicTournamentView(ev));
   }
 
@@ -339,18 +383,44 @@ export function createTournamentsRepo({
     const period = String(eventDoc.playedAt || '').slice(0, 7);
     const statsDelta = buildStatsDelta(eventDoc, financialDoc, 1);
 
-    const batch = db.batch();
-    batch.set(eventRef, eventDoc);
-    batch.set(finRef, financialDoc);
-    batch.set(getOrgStatsRef(orgId, 'all'), statsDelta, { merge: true });
-    batch.set(getPlatformStatsRef('all'), statsDelta, { merge: true });
-    if (period) {
-      batch.set(getOrgStatsRef(orgId, period), statsDelta, { merge: true });
-      batch.set(getPlatformStatsRef(period), statsDelta, { merge: true });
-    }
-    await batch.commit();
+    const commitWithCode = async (tx) => {
+      const writeDoc = (ref, data, opts) => (tx ? tx.set(ref, data, opts) : ref.set(data, opts));
+      const joinCode = await reserveUniqueJoinCodeInTx(tx, db, {
+        tournamentId: eventRef.id,
+        organizationId: orgId,
+        now,
+      });
+      const eventWithCode = { ...eventDoc, joinCode };
+      if (tx) {
+        writeDoc(eventRef, eventWithCode);
+        writeDoc(finRef, financialDoc);
+        writeDoc(getOrgStatsRef(orgId, 'all'), statsDelta, { merge: true });
+        writeDoc(getPlatformStatsRef('all'), statsDelta, { merge: true });
+        if (period) {
+          writeDoc(getOrgStatsRef(orgId, period), statsDelta, { merge: true });
+          writeDoc(getPlatformStatsRef(period), statsDelta, { merge: true });
+        }
+      } else {
+        const batch = db.batch();
+        batch.set(eventRef, eventWithCode);
+        batch.set(finRef, financialDoc);
+        batch.set(getOrgStatsRef(orgId, 'all'), statsDelta, { merge: true });
+        batch.set(getPlatformStatsRef('all'), statsDelta, { merge: true });
+        if (period) {
+          batch.set(getOrgStatsRef(orgId, period), statsDelta, { merge: true });
+          batch.set(getPlatformStatsRef(period), statsDelta, { merge: true });
+        }
+        await batch.commit();
+      }
+      return eventWithCode;
+    };
 
-    return mergeTournamentForStaff({ id: eventRef.id, ...eventDoc }, financialDoc);
+    const storedEventDoc =
+      typeof db.runTransaction === 'function'
+        ? await db.runTransaction((tx) => commitWithCode(tx))
+        : await commitWithCode(null);
+
+    return mergeTournamentForStaff({ id: eventRef.id, ...storedEventDoc }, financialDoc);
   }
 
   async function updateTournamentStatus(id, nextStatus, { organizationId, currentRound } = {}) {
@@ -401,6 +471,66 @@ export function createTournamentsRepo({
     }
 
     await eventRef.set(patch, { merge: true });
+
+    if (targetStatus === 'closed') {
+      await clearActiveTournamentForParticipants(id, now);
+    }
+
+    const finSnap = await getFinancialRef(orgId, eventDoc.id).get();
+    const finDoc = finSnap.exists ? normalizeDoc(finSnap.id, finSnap.data()) : null;
+    return mergeTournamentForStaff({ ...eventDoc, ...patch }, finDoc);
+  }
+
+  async function clearActiveTournamentForParticipants(tournamentId, now = new Date().toISOString()) {
+    const db = getDb();
+    const regCol = db.collection(REGISTRATIONS_COLLECTION);
+    if (typeof regCol.where !== 'function') return [];
+    const snap = await regCol.where('tournamentId', '==', String(tournamentId)).get();
+    if (!snap || snap.empty) return [];
+    const playersCol = db.collection(PLAYERS_COLLECTION);
+    await Promise.all(
+      snap.docs.map(async (d) => {
+        const uid = d.data()?.playerUid ? String(d.data().playerUid) : '';
+        if (!uid) return;
+        const pRef = playersCol.doc(uid);
+        const pSnap = await pRef.get();
+        if (pSnap.exists && String(pSnap.data()?.activeTournamentId || '') === String(tournamentId)) {
+          await pRef.set({ activeTournamentId: null, updatedAt: now }, { merge: true });
+        }
+      })
+    );
+    return snap.docs;
+  }
+
+  async function updateTournamentRules(id, rulesPatch = {}, { organizationId } = {}) {
+    assertConnected();
+    const orgId = String(organizationId || '').trim();
+    if (!id || !orgId) return null;
+
+    const eventRef = getTournamentRef(id);
+    const eventSnap = await eventRef.get();
+    if (!eventSnap.exists) return null;
+
+    const eventDoc = normalizeDoc(eventSnap.id, eventSnap.data());
+    if (String(eventDoc.organizationId || '') !== orgId) return null;
+    if (normalizeTournamentStatus(eventDoc.status, 'draft') === 'closed') {
+      const err = new Error('No se pueden modificar las reglas de un torneo cerrado');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const nextRules = normalizeTournamentRules(rulesPatch, eventDoc.format || 'commander', {
+      fallback: eventDoc.tournamentRules,
+      strict: true,
+    });
+    const now = new Date().toISOString();
+    const patch = {
+      tournamentRules: nextRules,
+      roundDurationMinutes: nextRules.roundDurationMinutes,
+      updatedAt: now,
+    };
+    await eventRef.set(patch, { merge: true });
+
     const finSnap = await getFinancialRef(orgId, eventDoc.id).get();
     const finDoc = finSnap.exists ? normalizeDoc(finSnap.id, finSnap.data()) : null;
     return mergeTournamentForStaff({ ...eventDoc, ...patch }, finDoc);
@@ -481,10 +611,22 @@ export function createTournamentsRepo({
 
     const period = String(eventDoc.playedAt || '').slice(0, 7);
     const statsDelta = buildStatsDelta(eventDoc, finDoc, -1);
+    const codeToDelete = normalizeJoinCode(eventDoc.joinCode || '');
+    const regDocs = await clearActiveTournamentForParticipants(eventDoc.id);
 
     const batch = db.batch();
     batch.delete(eventRef);
     if (finSnap.exists) batch.delete(finRef);
+    if (codeToDelete) {
+      const codeRef = db.collection(TOURNAMENT_JOIN_CODES_COLLECTION).doc(codeToDelete);
+      const codeSnap = await codeRef.get();
+      if (codeSnap.exists && String(codeSnap.data()?.tournamentId || '') === eventDoc.id) {
+        batch.delete(codeRef);
+      }
+    }
+    for (const rDoc of regDocs || []) {
+      if (rDoc?.ref) batch.delete(rDoc.ref);
+    }
     batch.set(getOrgStatsRef(orgId, 'all'), statsDelta, { merge: true });
     batch.set(getPlatformStatsRef('all'), statsDelta, { merge: true });
     if (period) {
@@ -513,6 +655,7 @@ export function createTournamentsRepo({
     listPublicTournaments,
     insertTournament,
     updateTournamentStatus,
+    updateTournamentRules,
     updateTournamentPublicVisibility,
     deleteTournament,
     aggregateOrganizationSummary,

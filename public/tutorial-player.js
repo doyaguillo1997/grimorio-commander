@@ -94,7 +94,7 @@ const AUTH_EXTRA_SCENES = [
     id: 'history',
     title: '8. Guardar y Reiniciar abajo',
     caption:
-      'Al final de la barra lateral tienes Guardar torneo y Reiniciar. Tu historial se guarda privado para analizar tu evolución.',
+      'Al final de la barra lateral tienes Crear torneo y Reiniciar. Tu historial se guarda privado para analizar tu evolución.',
     duration: 8200,
     target: '[data-tut-target="save"]',
     calloutPos: 'left',
@@ -386,7 +386,7 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
   breakdownCard.appendChild(brTrack);
 
   const saveCard = el('div', { className: 'tut-card tut-auth-only', 'data-tut-target': 'save' });
-  const saveBtn = el('span', { className: 'tut-fake-btn' }, 'Guardar torneo');
+  const saveBtn = el('span', { className: 'tut-fake-btn' }, 'Crear torneo');
   const resetBtn = el('span', { className: 'tut-fake-btn is-sec' }, 'Reiniciar');
   saveCard.append(saveBtn, resetBtn);
 
@@ -621,7 +621,7 @@ export function createTutorialPlayer({ isAuthenticatedFn, onGoCalculator } = {})
     kpiBeVal.textContent = '10 jug.';
     marginVal.textContent = 'Beneficio: 51 €';
     typedText.textContent = '';
-    saveBtn.textContent = 'Guardar torneo';
+    saveBtn.textContent = 'Crear torneo';
     updateTutChart(8);
   }
 

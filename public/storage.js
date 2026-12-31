@@ -237,7 +237,7 @@ export async function listHistory(filters = {}) {
   if (API_BASE !== null) {
     try {
       const qs = buildQueryParams(filters);
-      const { ok, data } = await fetchJsonWithTimeout(`${API_BASE}/api/tournaments${qs}`, {}, 4000);
+      const { ok, data } = await fetchJsonWithTimeout(`${API_BASE}/api/tournaments${qs}`, {}, 15000);
       if (ok && data && Array.isArray(data.items)) {
         return { source: 'firestore', items: data.items };
       }
@@ -288,6 +288,9 @@ export async function fetchInsightsData({ currency = 'eur', format, eventType, f
 export async function saveTournament(payload) {
   const record = buildTournamentRecord(payload);
   if (payload?.status) record.status = payload.status;
+  if (payload?.tournamentRules && typeof payload.tournamentRules === 'object') {
+    record.tournamentRules = payload.tournamentRules;
+  }
 
   if (API_BASE === null) {
     throw new Error('Inicia sesión para guardar torneos en tu cuenta.');
@@ -300,15 +303,15 @@ export async function saveTournament(payload) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(record),
     },
-    4500
+    15000
   );
   if (ok && data && data.item) {
     return { source: 'firestore', item: data.item };
   }
   throw new Error(
     status === 401
-      ? 'Inicia sesión para guardar torneos en tu cuenta.'
-      : data?.error || 'No se pudo guardar el torneo en el servidor.'
+      ? 'Inicia sesión para crear torneos en tu cuenta.'
+      : data?.error || 'No se pudo crear el torneo en el servidor.'
   );
 }
 
@@ -325,7 +328,7 @@ export async function updateTournamentStatus(id, status, extra = {}) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status, ...extra }),
       },
-      4000
+      15000
     );
     if (ok && data?.ok) {
       return { ok: true, item: data.item || null };
@@ -356,7 +359,7 @@ export async function updateOrganizationProfile(patch = {}) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch),
       },
-      4000
+      15000
     );
     return {
       ok: Boolean(ok && data?.ok),
@@ -381,7 +384,7 @@ export async function updateTournamentVisibility(id, visibilityPatch = {}) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(visibilityPatch),
       },
-      4000
+      15000
     );
     if (ok && data?.ok) {
       return { ok: true, item: data.item || null };
@@ -389,6 +392,160 @@ export async function updateTournamentVisibility(id, visibilityPatch = {}) {
     return { ok: false, error: data?.error || 'No se pudo actualizar la visibilidad del torneo.' };
   } catch {
     return { ok: false, error: 'Error de conexión al actualizar la visibilidad.' };
+  }
+}
+
+export async function fetchTournamentById(id) {
+  const targetId = String(id || '').trim();
+  if (API_BASE === null || !targetId) return { ok: false, error: 'Torneo no disponible' };
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(
+      `${API_BASE}/api/tournaments/${encodeURIComponent(targetId)}`,
+      {},
+      15000
+    );
+    return ok && data?.item ? { ok: true, item: data.item } : { ok: false, error: data?.error || 'No se pudo cargar el torneo.' };
+  } catch {
+    return { ok: false, error: 'Error de conexión al cargar el torneo.' };
+  }
+}
+
+export async function updateTournamentRules(id, rulesPatch = {}) {
+  const targetId = String(id || '').trim();
+  if (API_BASE === null || !targetId) return { ok: false, error: 'Servicio no disponible' };
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(
+      `${API_BASE}/api/tournaments/${encodeURIComponent(targetId)}/rules`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(rulesPatch),
+      },
+      15000
+    );
+    return ok && data?.item ? { ok: true, item: data.item } : { ok: false, error: data?.error || 'No se pudieron guardar las reglas.' };
+  } catch {
+    return { ok: false, error: 'Error de conexión al guardar las reglas.' };
+  }
+}
+
+export async function fetchTournamentQr(id) {
+  const targetId = String(id || '').trim();
+  if (API_BASE === null || !targetId) return { ok: false, error: 'Servicio no disponible' };
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(
+      `${API_BASE}/api/tournaments/${encodeURIComponent(targetId)}/qr`,
+      {},
+      15000
+    );
+    return ok && data?.ok ? { ok: true, ...data } : { ok: false, error: data?.error || 'No se pudo obtener el QR.' };
+  } catch {
+    return { ok: false, error: 'Error de conexión al obtener el QR.' };
+  }
+}
+
+export async function regenerateTournamentQr(id) {
+  const targetId = String(id || '').trim();
+  if (API_BASE === null || !targetId) return { ok: false, error: 'Servicio no disponible' };
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(
+      `${API_BASE}/api/tournaments/${encodeURIComponent(targetId)}/qr/regenerate`,
+      { method: 'POST' },
+      15000
+    );
+    return ok && data?.ok ? { ok: true, ...data } : { ok: false, error: data?.error || 'No se pudo regenerar el código.' };
+  } catch {
+    return { ok: false, error: 'Error de conexión al regenerar el código.' };
+  }
+}
+
+export async function fetchTournamentRegistrations(id) {
+  const targetId = String(id || '').trim();
+  if (API_BASE === null || !targetId) return { ok: false, registrations: [] };
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(
+      `${API_BASE}/api/tournaments/${encodeURIComponent(targetId)}/registrations`,
+      {},
+      15000
+    );
+    return ok && Array.isArray(data?.registrations)
+      ? { ok: true, registrations: data.registrations }
+      : { ok: false, registrations: [], error: data?.error || 'No se pudieron cargar los inscritos.' };
+  } catch {
+    return { ok: false, registrations: [], error: 'Error de conexión al cargar inscritos.' };
+  }
+}
+
+export async function addTournamentRegistration(id, payload = {}) {
+  const targetId = String(id || '').trim();
+  if (API_BASE === null || !targetId) return { ok: false, error: 'Servicio no disponible' };
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(
+      `${API_BASE}/api/tournaments/${encodeURIComponent(targetId)}/registrations`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      15000
+    );
+    return ok && data?.ok
+      ? { ok: true, registration: data.registration, alreadyJoined: Boolean(data.alreadyJoined) }
+      : { ok: false, error: data?.error || 'No se pudo inscribir al jugador.' };
+  } catch {
+    return { ok: false, error: 'Error de conexión al inscribir jugador.' };
+  }
+}
+
+export async function updateTournamentRegistration(id, participantId, patch = {}) {
+  const targetId = String(id || '').trim();
+  const pid = String(participantId || '').trim();
+  if (API_BASE === null || !targetId || !pid) return { ok: false, error: 'Servicio no disponible' };
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(
+      `${API_BASE}/api/tournaments/${encodeURIComponent(targetId)}/registrations/${encodeURIComponent(pid)}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      },
+      15000
+    );
+    return ok && data?.ok
+      ? { ok: true, registration: data.registration }
+      : { ok: false, error: data?.error || 'No se pudo actualizar la inscripción.' };
+  } catch {
+    return { ok: false, error: 'Error de conexión al actualizar la inscripción.' };
+  }
+}
+
+export async function removeTournamentRegistration(id, participantId) {
+  const targetId = String(id || '').trim();
+  const pid = String(participantId || '').trim();
+  if (API_BASE === null || !targetId || !pid) return { ok: false, error: 'Servicio no disponible' };
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(
+      `${API_BASE}/api/tournaments/${encodeURIComponent(targetId)}/registrations/${encodeURIComponent(pid)}`,
+      { method: 'DELETE' },
+      15000
+    );
+    return ok && data?.ok
+      ? { ok: true, removed: Boolean(data.removed), dropped: Boolean(data.dropped) }
+      : { ok: false, error: data?.error || 'No se pudo retirar al jugador.' };
+  } catch {
+    return { ok: false, error: 'Error de conexión al retirar al jugador.' };
+  }
+}
+
+export async function fetchStorePlayers() {
+  if (API_BASE === null) return { ok: false, players: [] };
+  try {
+    const { ok, data } = await fetchJsonWithTimeout(`${API_BASE}/api/account/store-players`, {}, 4000);
+    return ok && Array.isArray(data?.players)
+      ? { ok: true, players: data.players }
+      : { ok: false, players: [] };
+  } catch {
+    return { ok: false, players: [] };
   }
 }
 

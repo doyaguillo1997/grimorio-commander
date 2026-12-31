@@ -14,8 +14,64 @@ export function createHistoryController({
   refreshInsightsView,
   onLoadTemplate,
   onDeleteHistoryItem,
+  onManageTournament,
 }) {
   let cachedHistoryItems = [];
+
+  const STATUS_LABEL = {
+    draft: ['Borrador', 'badge-neutral'],
+    published: ['Publicado', 'badge-scryfall'],
+    in_progress: ['En curso', 'badge-pos'],
+    closed: ['Cerrado', 'badge-neutral'],
+  };
+
+  function showSaveError(msg = '') {
+    if (!els.saveError) return;
+    els.saveError.textContent = msg;
+    els.saveError.classList.toggle('hidden', !msg);
+  }
+
+  function syncSaveRulesUI() {
+    const isCmd = String(els.saveFormat?.value || 'commander').toLowerCase() === 'commander';
+    els.saveRulesCommander?.classList.toggle('hidden', !isCmd);
+    els.saveRules1v1?.classList.toggle('hidden', isCmd);
+    els.saveRulesCommander?.querySelectorAll('input, select').forEach((el) => {
+      el.disabled = !isCmd;
+    });
+    els.saveRules1v1?.querySelectorAll('input, select').forEach((el) => {
+      el.disabled = isCmd;
+    });
+  }
+
+  function readSaveTournamentRules(format) {
+    const isCmd = String(format || 'commander').toLowerCase() === 'commander';
+    const requireTableConfirmation = els.saveRequireConfirm ? Boolean(els.saveRequireConfirm.checked) : true;
+    if (isCmd) {
+      const num = (el, fallback) => {
+        const v = Number(el?.value);
+        return Number.isFinite(v) && v >= 0 ? Math.min(100, v) : fallback;
+      };
+      return {
+        scoringMode: els.saveScoringCommander?.value || 'commander_custom',
+        points: {
+          win: num(els.savePtsWin, 5),
+          draw: num(els.savePtsDraw, 1),
+          loss: num(els.savePtsLoss, 0),
+          bye: num(els.savePtsBye, 5),
+        },
+        topCut: Number(els.saveTopcutCommander?.value) || 0,
+        roundDurationMinutes: Math.min(240, Math.max(10, Math.trunc(Number(els.saveDurationCommander?.value) || 80))),
+        requireTableConfirmation,
+      };
+    }
+    return {
+      scoringMode: els.saveScoring1v1?.value || 'rcq_mtr',
+      points: { win: 3, draw: 1, loss: 0, bye: 3 },
+      topCut: Number(els.saveTopcut1v1?.value) || 0,
+      roundDurationMinutes: Math.min(240, Math.max(10, Math.trunc(Number(els.saveDuration1v1?.value) || 50))),
+      requireTableConfirmation,
+    };
+  }
 
   function clearHistoryCache() {
     cachedHistoryItems = [];
@@ -100,7 +156,18 @@ export function createHistoryController({
       const evtBadge = document.createElement('span');
       evtBadge.className = 'badge badge-neutral';
       evtBadge.textContent = String(item.eventType || 'weekly').toUpperCase();
-      sub.append(fmtBadge, evtBadge);
+      const [stText, stCls] = STATUS_LABEL[item.status] || STATUS_LABEL.draft;
+      const stBadge = document.createElement('span');
+      stBadge.className = `badge ${stCls}`;
+      stBadge.textContent = stText;
+      sub.append(fmtBadge, evtBadge, stBadge);
+
+      if (Number(item.registeredCount) > 0) {
+        const regBadge = document.createElement('span');
+        regBadge.className = 'badge badge-pos';
+        regBadge.textContent = `${item.registeredCount} inscr.`;
+        sub.appendChild(regBadge);
+      }
 
       if (Array.isArray(item.tags)) {
         for (const t of item.tags.slice(0, 3)) {
@@ -162,6 +229,12 @@ export function createHistoryController({
       const actWrap = document.createElement('div');
       actWrap.className = 'hist-actions';
 
+      const btnManage = document.createElement('button');
+      btnManage.type = 'button';
+      btnManage.className = 'mac-btn mac-btn-primary mac-btn-sm';
+      btnManage.textContent = 'Gestionar';
+      btnManage.addEventListener('click', () => onManageTournament?.(item.id || item._id));
+
       const btnLoad = document.createElement('button');
       btnLoad.type = 'button';
       btnLoad.className = 'mac-btn mac-btn-secondary mac-btn-sm';
@@ -178,7 +251,7 @@ export function createHistoryController({
         await onDeleteHistoryItem(item.id || item._id);
       });
 
-      actWrap.append(btnLoad, btnDel);
+      actWrap.append(btnManage, btnLoad, btnDel);
       tdAct.appendChild(actWrap);
       tr.appendChild(tdAct);
 
@@ -199,14 +272,29 @@ export function createHistoryController({
     }
     els.savePlanned.value = String(state.players);
     els.saveActual.value = String(getSimulatedPlayers() ?? state.players);
+    showSaveError('');
+    syncSaveRulesUI();
     updateSavePreview();
     if (typeof els.saveDialog.showModal === 'function') {
       els.saveDialog.showModal();
     }
   });
 
+  document.querySelectorAll('[data-save-cmd-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const isCedh = btn.dataset.saveCmdPreset === 'cedh';
+      if (els.savePtsWin) els.savePtsWin.value = isCedh ? '5' : '3';
+      if (els.savePtsDraw) els.savePtsDraw.value = '1';
+      if (els.savePtsLoss) els.savePtsLoss.value = '0';
+      if (els.savePtsBye) els.savePtsBye.value = isCedh ? '5' : '3';
+    });
+  });
+
   els.saveActual.addEventListener('input', updateSavePreview);
-  els.saveFormat?.addEventListener('change', updateSavePreview);
+  els.saveFormat?.addEventListener('change', () => {
+    syncSaveRulesUI();
+    updateSavePreview();
+  });
   els.saveDialogClose.addEventListener('click', () => els.saveDialog.close());
   els.saveDialog.addEventListener('click', (e) => {
     if (e.target === els.saveDialog) els.saveDialog.close();
@@ -214,6 +302,7 @@ export function createHistoryController({
 
   els.saveForm.addEventListener('submit', async (e) => {
     e.preventDefault();
+    showSaveError('');
     const state = getState();
     const actualPlayers = Math.max(0, Math.floor(Number(els.saveActual.value) || 0));
     const plannedPlayers = Math.max(0, Math.floor(Number(els.savePlanned.value) || 0));
@@ -223,6 +312,8 @@ export function createHistoryController({
       playedAt: els.saveDate.value,
       format: selectedFmt,
       eventType: els.saveEventType.value,
+      status: els.saveStatus?.value === 'published' ? 'published' : 'draft',
+      tournamentRules: readSaveTournamentRules(selectedFmt),
       plannedPlayers,
       actualPlayers,
       tags: els.saveTags.value,
@@ -233,18 +324,37 @@ export function createHistoryController({
         players: actualPlayers,
       },
     };
+    const submitBtn = els.btnConfirmSave;
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Creando…';
+    }
     try {
-      await saveTournament(payload);
+      const saved = await saveTournament(payload);
       els.saveDialog.close();
       els.saveName.value = '';
       els.saveTags.value = '';
       els.saveNotes.value = '';
-      showToast('Torneo guardado en tu historial.');
+      showToast(
+        payload.status === 'published'
+          ? 'Torneo creado y publicado con QR y código único.'
+          : 'Torneo creado como borrador.'
+      );
       await refreshHistoryCount();
       if (getActiveView() === 'history') refreshHistoryView();
       if (getActiveView() === 'insights') refreshInsightsView();
+      if (payload.status === 'published' && saved?.item?.id) {
+        onManageTournament?.(saved.item.id);
+      }
     } catch (err) {
-      showToast(err?.message || 'Inicia sesión para guardar torneos.');
+      const msg = err?.message || 'No se pudo crear el torneo.';
+      showSaveError(msg);
+      showToast(msg);
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Crear torneo';
+      }
     }
   });
 

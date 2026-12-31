@@ -452,10 +452,25 @@ export function createOrgsAndMembersRepo({ getDb, assertConnected }) {
       query = query.where('nameLower', '>=', qLower).where('nameLower', '<=', `${qLower}\uf8ff`);
     }
 
-    const snap = await query.orderBy('nameLower', 'asc').limit(safeLimit).get();
+    let snap;
+    try {
+      snap = await query.orderBy('nameLower', 'asc').limit(safeLimit).get();
+    } catch (err) {
+      const missingIdx =
+        err?.code === 9 || /FAILED_PRECONDITION|requires an index/i.test(String(err?.message || ''));
+      if (!missingIdx) throw err;
+      snap = await db.collection(ORGANIZATIONS_COLLECTION).where('listed', '==', true).get();
+    }
     return snap.docs
       .map((doc) => doc.data() || {})
       .filter((org) => org.listed === true && isValidOrganizationSlug(String(org.slug || '')))
+      .filter((org) => !zone || String(org.zoneCode || '') === zone)
+      .filter((org) => !orgType || !ORGANIZATION_TYPES.includes(orgType) || String(org.type || '') === orgType)
+      .filter((org) => !qLower || String(org.nameLower || org.name || '').toLowerCase().startsWith(qLower))
+      .sort((a, b) =>
+        String(a.nameLower || a.name || '').localeCompare(String(b.nameLower || b.name || ''))
+      )
+      .slice(0, safeLimit)
       .map((org) => toPublicOrganizationView(org));
   }
 

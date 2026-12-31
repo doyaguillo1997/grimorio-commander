@@ -70,7 +70,6 @@
           </div>
         </div>
         <div class="play-topbar-actions">
-          <span class="play-pill play-pill-warn play-pill-compact">Vista previa</span>
           <button type="button" id="btn-play-theme" class="play-icon-btn" aria-label="Cambiar tema" title="Cambiar tema">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="4" />
@@ -90,10 +89,6 @@
       <main class="play-main">
         <!-- View 1: Home / Inicio -->
         <section id="play-view-home" class="play-panel" data-play-panel="home" aria-labelledby="play-home-heading">
-          <div class="play-preview-banner" role="note">
-            <span>Datos de ejemplo en vista previa. El buscador y el escáner QR todavía no realizan acciones reales.</span>
-          </div>
-
           <div class="play-section-head">
             <h2 id="play-home-heading">Tu actividad</h2>
             <span class="field-hint">Resumen personal</span>
@@ -126,7 +121,7 @@
           </div>
 
           <div class="play-section-head">
-            <h3>Últimos resultados</h3>
+            <h3>Últimos torneos cerrados</h3>
             <button type="button" class="play-link-btn" data-play-jump="tournaments:results">Historial</button>
           </div>
           <div id="play-home-recent" class="play-stack"></div>
@@ -155,8 +150,16 @@
         <!-- View 3: Explore Organizers / Tiendas -->
         <section id="play-view-explore" class="play-panel hidden" data-play-panel="explore" aria-labelledby="play-explore-heading">
           <div class="play-section-head">
-            <h2 id="play-explore-heading">Buscar organizadores</h2>
-            <span class="play-pill play-pill-warn">Vista previa</span>
+            <h2 id="play-explore-heading">Tiendas y organizadores</h2>
+            <button type="button" id="btn-play-stores-refresh" class="play-link-btn">Actualizar</button>
+          </div>
+
+          <div id="play-linked-stores-wrap" class="play-stack hidden">
+            <div class="play-section-head">
+              <h3>Tus tiendas vinculadas</h3>
+              <span class="play-pill play-pill-positive">Auto-unión</span>
+            </div>
+            <div id="play-linked-stores" class="play-stack"></div>
           </div>
 
           <div class="play-search-box">
@@ -177,7 +180,7 @@
               />
             </div>
             <p id="play-search-hint" class="field-hint play-search-hint">
-              Buscador en vista previa: muestra organizadores de ejemplo y sus torneos publicados.
+              Únete a una tienda para inscribirte en un toque a sus próximos torneos publicados.
             </p>
           </div>
 
@@ -258,30 +261,30 @@
       </nav>
     </div>
 
-    <!-- Bottom Sheet: Non-functional QR Scanner -->
+    <!-- Bottom Sheet: Real QR Scanner + Unique Tournament Code -->
     <dialog id="play-qr-dialog" class="play-sheet" aria-labelledby="play-qr-title">
       <div class="play-sheet-inner">
         <div class="play-sheet-handle" aria-hidden="true"></div>
         <div class="play-sheet-head">
           <div>
-            <h2 id="play-qr-title">Escanear QR</h2>
-            <p class="field-hint">Unirse a un torneo</p>
+            <h2 id="play-qr-title">Unirse a un torneo</h2>
+            <p class="field-hint">Escanea el QR o introduce el código único</p>
           </div>
           <button type="button" id="btn-play-qr-close" class="mac-btn mac-btn-secondary mac-btn-sm">
             Cerrar
           </button>
         </div>
 
-        <span class="play-pill play-pill-warn">Vista previa · Sin función todavía</span>
-
-        <div class="play-qr-stage" aria-hidden="true">
+        <div class="play-qr-stage">
           <div class="play-qr-frame">
-            <span class="play-qr-corner tl"></span>
-            <span class="play-qr-corner tr"></span>
-            <span class="play-qr-corner bl"></span>
-            <span class="play-qr-corner br"></span>
-            <div class="play-qr-scanline"></div>
-            <svg viewBox="0 0 64 64" width="76" height="76" fill="none" stroke="currentColor" stroke-width="2.5" class="play-qr-glyph">
+            <video id="play-qr-video" class="play-qr-video hidden" playsinline muted></video>
+            <canvas id="play-qr-canvas" class="hidden"></canvas>
+            <span class="play-qr-corner tl" aria-hidden="true"></span>
+            <span class="play-qr-corner tr" aria-hidden="true"></span>
+            <span class="play-qr-corner bl" aria-hidden="true"></span>
+            <span class="play-qr-corner br" aria-hidden="true"></span>
+            <div id="play-qr-scanline" class="play-qr-scanline hidden" aria-hidden="true"></div>
+            <svg id="play-qr-glyph" viewBox="0 0 64 64" width="76" height="76" fill="none" stroke="currentColor" stroke-width="2.5" class="play-qr-glyph" aria-hidden="true">
               <rect x="8" y="8" width="18" height="18" rx="2" />
               <rect x="13" y="13" width="8" height="8" fill="currentColor" stroke="none" />
               <rect x="38" y="8" width="18" height="18" rx="2" />
@@ -293,15 +296,34 @@
           </div>
         </div>
 
-        <p class="play-qr-copy">
-          Escanea el código QR de la tienda para unirte al torneo al instante. La cámara se activará en la siguiente fase.
+        <p id="play-qr-status" class="play-qr-copy">
+          Pulsa «Activar cámara» para escanear el código QR de la tienda o escribe el código de 6 caracteres.
         </p>
 
-        <div class="play-sheet-actions">
-          <button type="button" id="btn-play-qr-sim" class="mac-btn mac-btn-primary play-full-btn">
-            Activar escáner (próximamente)
+        <button type="button" id="btn-play-qr-camera" class="mac-btn mac-btn-secondary play-full-btn">
+          Activar cámara
+        </button>
+
+        <div class="play-code-divider"><span>o introduce el código único</span></div>
+
+        <form id="play-code-form" class="play-code-form">
+          <label class="sr-only" for="play-code-input">Código único de torneo</label>
+          <input
+            id="play-code-input"
+            class="play-code-input"
+            type="text"
+            maxlength="16"
+            autocomplete="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            placeholder="K7M-9P2"
+          />
+          <button type="submit" id="btn-play-code-submit" class="mac-btn mac-btn-primary play-full-btn">
+            Unirme con código
           </button>
-        </div>
+        </form>
+
+        <div id="play-qr-preview" class="play-qr-preview hidden" role="status" aria-live="polite"></div>
       </div>
     </dialog>
 
@@ -329,7 +351,10 @@
 
         <div class="play-sheet-actions">
           <button type="button" id="btn-play-detail-cta" class="mac-btn mac-btn-primary play-full-btn">
-            Apuntarse (vista previa)
+            Apuntarse
+          </button>
+          <button type="button" id="btn-play-detail-secondary" class="mac-btn mac-btn-secondary play-full-btn hidden">
+            Salir del torneo
           </button>
         </div>
       </div>

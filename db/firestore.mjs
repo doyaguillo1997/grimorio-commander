@@ -4,6 +4,7 @@ import { getAuth } from 'firebase-admin/auth';
 import { createUsersRepo } from './firestore/users.mjs';
 import { createOrgsAndMembersRepo } from './firestore/orgs-and-members.mjs';
 import { createTournamentsRepo } from './firestore/tournaments.mjs';
+import { createRegistrationsRepo } from './firestore/registrations.mjs';
 import { createAdminRepo } from './firestore/admin.mjs';
 
 function ensureFirebaseApp(projectId) {
@@ -87,6 +88,12 @@ export function createFirestoreStore({ projectId } = {}) {
     resolveListedOrganizationBySlug: orgsRepo.resolveListedOrganizationBySlug,
   });
 
+  const registrationsRepo = createRegistrationsRepo({
+    getDb,
+    assertConnected,
+    getOrganization: orgsRepo.getOrganization,
+  });
+
   const adminRepo = createAdminRepo({
     getDb,
     getAuth: getAuthInstance,
@@ -114,6 +121,7 @@ export function createFirestoreStore({ projectId } = {}) {
     ensureDefaultOrganization: orgsRepo.ensureDefaultOrganization,
     createOrganization: orgsRepo.createOrganization,
     updateOrganizationProfile: orgsRepo.updateOrganizationProfile,
+    resolveListedOrganizationBySlug: orgsRepo.resolveListedOrganizationBySlug,
     getPublicOrganizationBySlug: orgsRepo.getPublicOrganizationBySlug,
     searchPublicOrganizations: orgsRepo.searchPublicOrganizations,
     materializeInvitationsForUser: orgsRepo.materializeInvitationsForUser,
@@ -130,9 +138,31 @@ export function createFirestoreStore({ projectId } = {}) {
     listPublicTournaments: tournamentsRepo.listPublicTournaments,
     insertTournament: tournamentsRepo.insertTournament,
     updateTournamentStatus: tournamentsRepo.updateTournamentStatus,
+    updateTournamentRules: tournamentsRepo.updateTournamentRules,
     updateTournamentPublicVisibility: tournamentsRepo.updateTournamentPublicVisibility,
     deleteTournament: tournamentsRepo.deleteTournament,
     aggregateOrganizationSummary: tournamentsRepo.aggregateOrganizationSummary,
+    // Join codes, players, store links & registrations
+    ensureTournamentJoinCode: registrationsRepo.ensureTournamentJoinCode,
+    regenerateTournamentJoinCode: registrationsRepo.regenerateTournamentJoinCode,
+    resolveTournamentByJoinCode: registrationsRepo.resolveTournamentByJoinCode,
+    ensurePlayerProfile: registrationsRepo.ensurePlayerProfile,
+    getPlayerProfile: registrationsRepo.getPlayerProfile,
+    updatePlayerProfile: registrationsRepo.updatePlayerProfile,
+    joinStoreForPlayer: registrationsRepo.joinStoreForPlayer,
+    leaveStoreForPlayer: registrationsRepo.leaveStoreForPlayer,
+    isPlayerLinkedToStore: registrationsRepo.isPlayerLinkedToStore,
+    listPlayerStores: registrationsRepo.listPlayerStores,
+    listStorePlayers: registrationsRepo.listStorePlayers,
+    registerPlayerForTournament: registrationsRepo.registerPlayerForTournament,
+    checkInPlayerForTournament: registrationsRepo.checkInPlayerForTournament,
+    unregisterPlayerFromTournament: registrationsRepo.unregisterPlayerFromTournament,
+    addStaffRegistration: registrationsRepo.addStaffRegistration,
+    updateStaffRegistration: registrationsRepo.updateStaffRegistration,
+    removeStaffRegistration: registrationsRepo.removeStaffRegistration,
+    listTournamentRegistrations: registrationsRepo.listTournamentRegistrations,
+    getPlayerRegistrationForTournament: registrationsRepo.getPlayerRegistrationForTournament,
+    listPlayerRegistrations: registrationsRepo.listPlayerRegistrations,
     // Admin
     listAdminUsers: adminRepo.listAdminUsers,
     getAdminUserByEmail: adminRepo.getAdminUserByEmail,

@@ -42,6 +42,7 @@
               <div id="subnav-tournaments" class="workspace-subnav rail-subnav hidden" role="tablist" aria-label="Herramientas de torneos">
                 <button type="button" class="subnav-tab active" data-view="designer" role="tab" aria-selected="true">Calculadora</button>
                 <button type="button" class="subnav-tab" data-view="cedh" role="tab" aria-selected="false">Simulador rondas</button>
+                <button type="button" class="subnav-tab" data-view="manager" role="tab" aria-selected="false">Gestor</button>
                 <button type="button" class="subnav-tab" data-view="history" role="tab" aria-selected="false">Historial <span class="count-pill" id="history-count">0</span></button>
                 <button type="button" class="subnav-tab" data-view="insights" role="tab" aria-selected="false">Analítica</button>
               </div>
@@ -339,7 +340,7 @@
             </div>
 
             <div class="sidebar-actions">
-              <button type="button" id="btn-open-save" class="mac-btn mac-btn-primary hidden">Guardar torneo</button>
+              <button type="button" id="btn-open-save" class="mac-btn mac-btn-primary hidden">Crear torneo</button>
               <button type="button" id="btn-reset" class="mac-btn mac-btn-secondary hidden">Reiniciar</button>
             </div>
           </aside>
@@ -1020,6 +1021,233 @@
           </section>
         </section>
 
+        <!-- View 2b: Live Tournament Manager (QR, Join Code, Rules & Registrations) -->
+        <section id="view-manager" class="page-view hidden" aria-label="Gestor de torneo">
+          <div class="surface-card mgr-toolbar-card">
+            <div class="mgr-toolbar">
+              <div class="mgr-selector-wrap">
+                <label class="sr-only" for="mgr-tournament-select">Torneo seleccionado</label>
+                <select id="mgr-tournament-select" class="mac-select mgr-select"></select>
+                <span id="mgr-status-badge" class="badge badge-neutral">Borrador</span>
+              </div>
+              <div class="mgr-lifecycle-actions">
+                <button type="button" id="btn-mgr-publish" class="mac-btn mac-btn-primary mac-btn-sm hidden">Publicar</button>
+                <button type="button" id="btn-mgr-draft" class="mac-btn mac-btn-secondary mac-btn-sm hidden">Volver a borrador</button>
+                <button type="button" id="btn-mgr-start" class="mac-btn mac-btn-primary mac-btn-sm hidden">Iniciar torneo</button>
+                <button type="button" id="btn-mgr-close" class="mac-btn mac-btn-secondary mac-btn-sm hidden">Cerrar torneo</button>
+                <button type="button" id="btn-mgr-refresh" class="mac-btn mac-btn-secondary mac-btn-sm">Refrescar</button>
+              </div>
+            </div>
+            <div id="mgr-unlist-banner" class="mgr-unlist-banner hidden" role="status">
+              <span>Tu tienda no aparece en el buscador público de jugadores. Configura tu nombre comercial y slug para que te encuentren desde «Tiendas».</span>
+              <button type="button" id="btn-mgr-open-org" class="mac-btn mac-btn-secondary mac-btn-sm">Configurar perfil público</button>
+            </div>
+          </div>
+
+          <div id="mgr-empty" class="surface-card empty-state hidden">
+            <p>Todavía no tienes torneos creados</p>
+            <span>Diseña un evento en la Calculadora y pulsa «Crear torneo» (como borrador o publicado) para obtener su QR, código único y gestionar inscritos.</span>
+          </div>
+
+          <div id="mgr-body" class="mgr-grid hidden">
+            <div class="mgr-col-side">
+              <article class="surface-card mgr-qr-card">
+                <div class="card-head">
+                  <div>
+                    <h2>Acceso al torneo</h2>
+                    <span class="field-hint">QR y código único para unirse</span>
+                  </div>
+                </div>
+                <div class="mgr-qr-frame">
+                  <div id="mgr-qr-svg" class="mgr-qr-svg" aria-label="Código QR de acceso al torneo"></div>
+                </div>
+                <div class="mgr-code-box">
+                  <span class="field-hint">Código único</span>
+                  <strong id="mgr-join-code" class="mgr-join-code">------</strong>
+                </div>
+                <div class="mgr-qr-actions">
+                  <button type="button" id="btn-mgr-copy-code" class="mac-btn mac-btn-primary mac-btn-sm">Copiar código</button>
+                  <button type="button" id="btn-mgr-fullscreen-qr" class="mac-btn mac-btn-secondary mac-btn-sm">Pantalla completa</button>
+                  <button type="button" id="btn-mgr-regen-qr" class="mac-btn mac-btn-secondary mac-btn-sm">Regenerar</button>
+                </div>
+              </article>
+
+              <article class="surface-card">
+                <div class="card-head">
+                  <div>
+                    <h3>Reglas y clasificación</h3>
+                    <span id="mgr-rules-format-hint" class="field-hint">Formato 1v1</span>
+                  </div>
+                </div>
+                <form id="mgr-rules-form" class="mgr-rules-form">
+                  <div id="mgr-rules-1v1" class="mgr-rules-group">
+                    <div class="field-stack">
+                      <label for="mgr-scoring-1v1">Sistema de puntuación</label>
+                      <select id="mgr-scoring-1v1" class="mac-select">
+                        <option value="rcq_mtr">Oficial RCQ / MTR (3-1-0 · OMW/GW/OGW)</option>
+                        <option value="simplified_1v1">Simplificado 1v1 (3-1-0 · OMW)</option>
+                      </select>
+                    </div>
+                    <div class="mgr-rules-row2">
+                      <div class="field-stack">
+                        <label for="mgr-topcut-1v1">Top Cut</label>
+                        <select id="mgr-topcut-1v1" class="mac-select">
+                          <option value="0">Sin Top Cut</option>
+                          <option value="4">Top 4</option>
+                          <option value="8">Top 8</option>
+                        </select>
+                      </div>
+                      <div class="field-stack">
+                        <label for="mgr-duration-1v1">Min / ronda</label>
+                        <input id="mgr-duration-1v1" class="mac-input" type="number" min="10" max="240" step="1" value="50" />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div id="mgr-rules-commander" class="mgr-rules-group hidden">
+                    <div class="field-stack">
+                      <label for="mgr-scoring-commander">Sistema Commander (4 jug.)</label>
+                      <select id="mgr-scoring-commander" class="mac-select">
+                        <option value="commander_custom">Configurable (100% editable)</option>
+                        <option value="commander_simplified">Simplificado (Win/Draw/Loss)</option>
+                      </select>
+                    </div>
+                    <div class="preset-chips-row">
+                      <button type="button" class="chip" data-mgr-cmd-preset="cedh">cEDH 5-1-0</button>
+                      <button type="button" class="chip" data-mgr-cmd-preset="casual">Casual 3-1-0</button>
+                    </div>
+                    <div class="mgr-pts-grid">
+                      <div class="field-stack">
+                        <label for="mgr-pts-win">Victoria</label>
+                        <input id="mgr-pts-win" class="mac-input" type="number" min="0" max="100" step="any" value="5" />
+                      </div>
+                      <div class="field-stack">
+                        <label for="mgr-pts-draw">Empate</label>
+                        <input id="mgr-pts-draw" class="mac-input" type="number" min="0" max="100" step="any" value="1" />
+                      </div>
+                      <div class="field-stack">
+                        <label for="mgr-pts-loss">Derrota</label>
+                        <input id="mgr-pts-loss" class="mac-input" type="number" min="0" max="100" step="any" value="0" />
+                      </div>
+                      <div class="field-stack">
+                        <label for="mgr-pts-bye">Bye</label>
+                        <input id="mgr-pts-bye" class="mac-input" type="number" min="0" max="100" step="any" value="5" />
+                      </div>
+                    </div>
+                    <div class="mgr-rules-row2">
+                      <div class="field-stack">
+                        <label for="mgr-topcut-commander">Mesa final</label>
+                        <select id="mgr-topcut-commander" class="mac-select">
+                          <option value="0">Sin Top 4</option>
+                          <option value="4">Top 4</option>
+                        </select>
+                      </div>
+                      <div class="field-stack">
+                        <label for="mgr-duration-commander">Min / ronda</label>
+                        <input id="mgr-duration-commander" class="mac-input" type="number" min="10" max="240" step="1" value="80" />
+                      </div>
+                    </div>
+                  </div>
+
+                  <label class="mac-switch-wrap mgr-switch-row">
+                    <input id="mgr-require-confirm" type="checkbox" class="mac-switch-input" checked />
+                    <span class="mac-switch" aria-hidden="true"></span>
+                    <span>Confirmación de mesa</span>
+                  </label>
+                  <label class="mac-switch-wrap mgr-switch-row">
+                    <input id="mgr-allow-self-join" type="checkbox" class="mac-switch-input" checked />
+                    <span class="mac-switch" aria-hidden="true"></span>
+                    <span>Permitir auto-inscripción</span>
+                  </label>
+                  <label class="mac-switch-wrap mgr-switch-row">
+                    <input id="mgr-allow-late" type="checkbox" class="mac-switch-input" />
+                    <span class="mac-switch" aria-hidden="true"></span>
+                    <span>Permitir entrada tardía</span>
+                  </label>
+
+                  <div class="mgr-vis-block">
+                    <span class="field-hint">Visibilidad pública</span>
+                    <label class="mac-switch-wrap mgr-switch-row">
+                      <input id="mgr-vis-count" type="checkbox" class="mac-switch-input" checked />
+                      <span class="mac-switch" aria-hidden="true"></span>
+                      <span>Mostrar nº inscritos</span>
+                    </label>
+                    <label class="mac-switch-wrap mgr-switch-row">
+                      <input id="mgr-vis-attendees" type="checkbox" class="mac-switch-input" />
+                      <span class="mac-switch" aria-hidden="true"></span>
+                      <span>Mostrar lista asistentes</span>
+                    </label>
+                    <label class="mac-switch-wrap mgr-switch-row">
+                      <input id="mgr-vis-standings" type="checkbox" class="mac-switch-input" />
+                      <span class="mac-switch" aria-hidden="true"></span>
+                      <span>Mostrar clasificación</span>
+                    </label>
+                  </div>
+
+                  <button type="submit" id="btn-mgr-save-rules" class="mac-btn mac-btn-primary mac-btn-sm">Guardar reglas</button>
+                </form>
+              </article>
+            </div>
+
+            <div class="mgr-col-main">
+              <article class="surface-card">
+                <div class="card-head">
+                  <div>
+                    <h2 id="mgr-event-title">Jugadores inscritos</h2>
+                    <span id="mgr-event-meta" class="field-hint"></span>
+                  </div>
+                  <div class="mgr-counters">
+                    <span class="badge badge-scryfall" id="mgr-count-reg">0 inscritos</span>
+                    <span class="badge badge-pos" id="mgr-count-checkin">0 check-in</span>
+                  </div>
+                </div>
+
+                <div class="mgr-add-known-row">
+                  <label class="sr-only" for="mgr-store-player-select">Jugador habitual de la tienda</label>
+                  <select id="mgr-store-player-select" class="mac-select">
+                    <option value="">Añadir jugador habitual…</option>
+                  </select>
+                  <button type="button" id="btn-mgr-add-known" class="mac-btn mac-btn-secondary mac-btn-sm">Añadir</button>
+                </div>
+
+                <form id="mgr-add-player-form" class="mgr-add-form">
+                  <input id="mgr-add-name" class="mac-input" type="text" maxlength="80" placeholder="Nombre del jugador" />
+                  <input id="mgr-add-email" class="mac-input" type="email" maxlength="160" placeholder="Email (opcional · vincula cuenta)" />
+                  <label class="mgr-check-inline">
+                    <input id="mgr-add-paid" type="checkbox" />
+                    <span>Pagado</span>
+                  </label>
+                  <label class="mgr-check-inline">
+                    <input id="mgr-add-checkin" type="checkbox" />
+                    <span>Check-in</span>
+                  </label>
+                  <button type="submit" id="btn-mgr-add-player" class="mac-btn mac-btn-primary mac-btn-sm">Inscribir</button>
+                </form>
+
+                <div id="mgr-regs-empty" class="empty-state hidden">
+                  <p>Sin jugadores inscritos todavía</p>
+                  <span>Comparte el QR, el código único o añade jugadores directamente desde el mostrador.</span>
+                </div>
+
+                <div id="mgr-regs-wrap" class="table-wrap hidden">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Jugador</th>
+                        <th>Vía</th>
+                        <th>Estado</th>
+                        <th>Pago</th>
+                        <th>Acciones</th>
+                      </tr>
+                    </thead>
+                    <tbody id="mgr-regs-tbody"></tbody>
+                  </table>
+                </div>
+              </article>
+            </div>
+          </div>
+        </section>
+
         <!-- View 3: History (All formats) -->
         <section id="view-history" class="page-view hidden" aria-label="Historial de torneos">
           <div class="surface-card">
@@ -1062,7 +1290,7 @@
 
             <div id="history-empty" class="empty-state hidden">
               <p>Todavía no has guardado ningún torneo</p>
-              <span>Configura un evento en la Calculadora y pulsa «Guardar torneo» para consultar aquí tu historial.</span>
+              <span>Configura un evento en la Calculadora y pulsa «Crear torneo» para consultar aquí tu historial.</span>
             </div>
 
             <div id="history-table-wrap" class="table-wrap hidden">
@@ -1418,11 +1646,31 @@
       </div>
     </dialog>
 
-    <!-- Save Commander Tournament Dialog -->
+    <!-- Fullscreen QR Display Dialog (Counter / Projector) -->
+    <dialog id="qr-fullscreen-dialog" class="qr-fullscreen-dialog" aria-labelledby="qr-fs-title">
+      <div class="dialog-inner qr-fs-inner">
+        <div class="dialog-head">
+          <div>
+            <strong id="qr-fs-title">Únete al torneo</strong>
+            <div id="qr-fs-meta" class="preview-meta"></div>
+          </div>
+          <button type="button" id="qr-fs-close" class="mac-btn mac-btn-secondary mac-btn-sm">Cerrar</button>
+        </div>
+        <div class="qr-fs-stage">
+          <div id="qr-fs-svg" class="qr-fs-svg"></div>
+          <div class="qr-fs-code-wrap">
+            <span class="field-hint">Código único de torneo</span>
+            <strong id="qr-fs-code" class="qr-fs-code">------</strong>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Create Tournament Dialog -->
     <dialog id="save-tournament-dialog" class="save-dialog">
       <form id="save-tournament-form" class="dialog-inner" method="dialog">
         <div class="dialog-head">
-          <strong>Guardar torneo</strong>
+          <strong>Crear torneo</strong>
           <button type="button" id="save-dialog-close" class="mac-btn mac-btn-secondary mac-btn-sm">Cancelar</button>
         </div>
 
@@ -1472,6 +1720,95 @@
             <input id="save-actual" class="mac-input" type="number" min="0" max="1000" required />
           </div>
           <div class="field-stack span-2">
+            <label for="save-status">Estado inicial</label>
+            <select id="save-status" class="mac-select">
+              <option value="published" selected>Publicado (abrir inscripciones y QR)</option>
+              <option value="draft">Borrador (privado, aún no visible)</option>
+            </select>
+          </div>
+
+          <div id="save-rules-1v1" class="save-rules-panel span-2 hidden">
+            <div class="save-rules-head">
+              <strong>Sistema de clasificación 1v1</strong>
+              <span class="field-hint">Oficial RCQ / MTR por defecto</span>
+            </div>
+            <div class="save-rules-grid">
+              <div class="field-stack span-2">
+                <label for="save-scoring-1v1">Puntuación y desempates</label>
+                <select id="save-scoring-1v1" class="mac-select">
+                  <option value="rcq_mtr" selected>Oficial RCQ / MTR (3-1-0 · OMW% → GW% → OGW%)</option>
+                  <option value="simplified_1v1">Simplificado (3-1-0 · OMW%)</option>
+                </select>
+              </div>
+              <div class="field-stack">
+                <label for="save-topcut-1v1">Top Cut</label>
+                <select id="save-topcut-1v1" class="mac-select">
+                  <option value="0" selected>Sin Top Cut</option>
+                  <option value="4">Top 4</option>
+                  <option value="8">Top 8</option>
+                </select>
+              </div>
+              <div class="field-stack">
+                <label for="save-duration-1v1">Min / ronda</label>
+                <input id="save-duration-1v1" class="mac-input" type="number" min="10" max="240" step="1" value="50" />
+              </div>
+            </div>
+          </div>
+
+          <div id="save-rules-commander" class="save-rules-panel span-2">
+            <div class="save-rules-head">
+              <strong>Sistema Commander (mesas de 4)</strong>
+              <div class="preset-chips-row">
+                <button type="button" class="chip" data-save-cmd-preset="cedh">cEDH 5-1-0</button>
+                <button type="button" class="chip" data-save-cmd-preset="casual">Casual 3-1-0</button>
+              </div>
+            </div>
+            <div class="save-rules-grid">
+              <div class="field-stack span-2">
+                <label for="save-scoring-commander">Modo</label>
+                <select id="save-scoring-commander" class="mac-select">
+                  <option value="commander_custom" selected>Configurable (100% editable)</option>
+                  <option value="commander_simplified">Simplificado (Win / Draw / Loss)</option>
+                </select>
+              </div>
+              <div class="field-stack">
+                <label for="save-pts-win">Victoria</label>
+                <input id="save-pts-win" class="mac-input" type="number" min="0" max="100" step="any" value="5" />
+              </div>
+              <div class="field-stack">
+                <label for="save-pts-draw">Empate</label>
+                <input id="save-pts-draw" class="mac-input" type="number" min="0" max="100" step="any" value="1" />
+              </div>
+              <div class="field-stack">
+                <label for="save-pts-loss">Derrota</label>
+                <input id="save-pts-loss" class="mac-input" type="number" min="0" max="100" step="any" value="0" />
+              </div>
+              <div class="field-stack">
+                <label for="save-pts-bye">Bye</label>
+                <input id="save-pts-bye" class="mac-input" type="number" min="0" max="100" step="any" value="5" />
+              </div>
+              <div class="field-stack">
+                <label for="save-topcut-commander">Mesa final</label>
+                <select id="save-topcut-commander" class="mac-select">
+                  <option value="0" selected>Sin Top 4</option>
+                  <option value="4">Top 4</option>
+                </select>
+              </div>
+              <div class="field-stack">
+                <label for="save-duration-commander">Min / ronda</label>
+                <input id="save-duration-commander" class="mac-input" type="number" min="10" max="240" step="1" value="80" />
+              </div>
+            </div>
+          </div>
+
+          <div class="span-2">
+            <label class="mac-switch-wrap">
+              <input id="save-require-confirm" type="checkbox" class="mac-switch-input" checked />
+              <span class="mac-switch" aria-hidden="true"></span>
+              <span>Requerir confirmación de resultados por la mesa</span>
+            </label>
+          </div>
+          <div class="field-stack span-2">
             <label for="save-tags">Etiquetas</label>
             <input id="save-tags" class="mac-input" type="text" placeholder="commander, cedh, staples, sorteo" />
           </div>
@@ -1482,9 +1819,10 @@
         </div>
 
         <div id="save-preview-box" class="save-preview-box"></div>
+        <p id="save-error" class="auth-error hidden" role="alert"></p>
 
         <div class="dialog-foot">
-          <button type="submit" id="btn-confirm-save" class="mac-btn mac-btn-primary">Guardar en historial</button>
+          <button type="submit" id="btn-confirm-save" class="mac-btn mac-btn-primary">Crear torneo</button>
         </div>
       </form>
     </dialog>
@@ -1505,6 +1843,50 @@
             <label class="iam-label" for="iam-workspace-select">Cuenta activa</label>
             <select id="iam-workspace-select" class="mac-select"></select>
             <p id="iam-workspace-hint" class="field-hint hidden"></p>
+          </div>
+
+          <div class="iam-section">
+            <div class="iam-head">
+              <strong>Perfil público de tienda</strong>
+              <span class="field-hint">Necesario para aparecer en el buscador de jugadores</span>
+            </div>
+            <form id="org-profile-form" class="org-profile-form">
+              <div class="org-profile-grid">
+                <div class="field-stack">
+                  <label for="org-name">Nombre comercial</label>
+                  <input id="org-name" class="mac-input" type="text" maxlength="120" placeholder="Ej. La Forja del Dado" />
+                </div>
+                <div class="field-stack">
+                  <label for="org-slug">Slug público</label>
+                  <input id="org-slug" class="mac-input" type="text" maxlength="64" placeholder="ej. la-forja-del-dado" />
+                </div>
+                <div class="field-stack">
+                  <label for="org-type">Tipo</label>
+                  <select id="org-type" class="mac-select">
+                    <option value="store">Tienda</option>
+                    <option value="club">Club</option>
+                    <option value="organizer">Organizador</option>
+                  </select>
+                </div>
+                <div class="field-stack">
+                  <label for="org-city">Ciudad</label>
+                  <input id="org-city" class="mac-input" type="text" maxlength="80" placeholder="Madrid" />
+                </div>
+                <div class="field-stack">
+                  <label for="org-zone">Zona / CP</label>
+                  <input id="org-zone" class="mac-input" type="text" maxlength="24" placeholder="ES-28" />
+                </div>
+                <label class="mac-switch-wrap org-listed-wrap">
+                  <input id="org-listed" type="checkbox" class="mac-switch-input" />
+                  <span class="mac-switch" aria-hidden="true"></span>
+                  <span>Visible en buscador</span>
+                </label>
+              </div>
+              <div class="org-profile-foot">
+                <span id="org-status-msg" class="auth-error hidden" role="status"></span>
+                <button type="submit" id="btn-org-save" class="mac-btn mac-btn-primary mac-btn-sm">Guardar perfil</button>
+              </div>
+            </form>
           </div>
 
           <div class="iam-section">

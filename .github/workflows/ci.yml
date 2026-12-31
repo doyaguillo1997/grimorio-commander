@@ -33,8 +33,10 @@ jobs:
           node --check db/firestore/users.mjs
           node --check db/firestore/orgs-and-members.mjs
           node --check db/firestore/tournaments.mjs
+          node --check db/firestore/registrations.mjs
           node --check db/firestore/admin.mjs
           node --check lib/admin-metrics.mjs
+          node --check lib/join-codes.mjs
           node --check lib/tournament-privacy.mjs
           node --check modules/portal-identity.mjs
           node --check modules/admin.mjs
@@ -44,6 +46,8 @@ jobs:
           node --check public/storage.js
           node --check public/auth.js
           node --check public/app.js
+          node --check public/store/history.js
+          node --check public/store/tournament-manager.js
           node --check public/admin/admin.js
           node --check public/play/play.js
           node --check public/meta-staples.mjs

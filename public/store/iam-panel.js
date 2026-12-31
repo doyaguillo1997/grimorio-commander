@@ -3,12 +3,36 @@ export function createIamPanelController({
   getCurrentUser,
   fetchWorkspaces,
   fetchAccountMembers,
+  fetchOrganizationProfile,
+  updateOrganizationProfile,
   getActiveWorkspaceUid,
   setActiveWorkspaceUid,
   updateAccountMemberRole,
   removeAccountMember,
   onWorkspaceRevoked,
 }) {
+  function showOrgStatus(msg = '', isError = true) {
+    if (!iamEls.orgStatusMsg) return;
+    if (!msg) {
+      iamEls.orgStatusMsg.textContent = '';
+      iamEls.orgStatusMsg.classList.add('hidden');
+      return;
+    }
+    iamEls.orgStatusMsg.textContent = msg;
+    iamEls.orgStatusMsg.classList.toggle('iam-ok', !isError);
+    iamEls.orgStatusMsg.classList.remove('hidden');
+  }
+
+  function renderOrgProfile(org) {
+    if (!iamEls.orgForm || !org) return;
+    if (iamEls.orgName) iamEls.orgName.value = org.name || '';
+    if (iamEls.orgSlug) iamEls.orgSlug.value = org.slug || '';
+    if (iamEls.orgType) iamEls.orgType.value = org.type || 'store';
+    if (iamEls.orgCity) iamEls.orgCity.value = org.city || '';
+    if (iamEls.orgZone) iamEls.orgZone.value = org.zoneCode || '';
+    if (iamEls.orgListed) iamEls.orgListed.checked = Boolean(org.listed);
+  }
+
   function showIamStatus(msg = '', isError = true) {
     if (!iamEls.statusMsg) return;
     if (!msg) {
@@ -94,11 +118,14 @@ export function createIamPanelController({
     const user = getCurrentUser();
     if (!user) return;
     showIamStatus('');
+    showOrgStatus('');
 
-    const [workspaces, membersRes] = await Promise.all([
+    const [workspaces, membersRes, orgProfile] = await Promise.all([
       fetchWorkspaces(),
       fetchAccountMembers(),
+      typeof fetchOrganizationProfile === 'function' ? fetchOrganizationProfile() : Promise.resolve(null),
     ]);
+    renderOrgProfile(orgProfile);
 
     if (iamEls.workspaceWrap && iamEls.workspaceSelect) {
       iamEls.workspaceSelect.textContent = '';
@@ -141,8 +168,31 @@ export function createIamPanelController({
     renderIamMembers(membersRes.members || []);
   }
 
+  if (iamEls.orgForm && typeof updateOrganizationProfile === 'function') {
+    iamEls.orgForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      showOrgStatus('');
+      const patch = {
+        name: iamEls.orgName?.value.trim() || '',
+        slug: iamEls.orgSlug?.value.trim().toLowerCase() || null,
+        type: iamEls.orgType?.value || 'store',
+        city: iamEls.orgCity?.value.trim() || '',
+        zoneCode: iamEls.orgZone?.value.trim() || '',
+        listed: Boolean(iamEls.orgListed?.checked),
+      };
+      const res = await updateOrganizationProfile(patch);
+      if (!res.ok) {
+        showOrgStatus(res.error || 'No se pudo guardar el perfil público.', true);
+        return;
+      }
+      renderOrgProfile(res.organization);
+      showOrgStatus('Perfil público guardado.', false);
+    });
+  }
+
   return {
     showIamStatus,
+    showOrgStatus,
     renderIamMembers,
     refreshIamPanel,
   };

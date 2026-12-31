@@ -21,6 +21,7 @@ export { getMetaStaples };
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PUBLIC_DIR = path.join(__dirname, 'public');
+const JSQR_DIST_PATH = path.resolve(__dirname, 'node_modules/jsqr/dist/jsQR.js');
 const PORT = Number(process.env.PORT) || 4173;
 const HOST = process.env.LISTEN_HOST || '127.0.0.1';
 const MAX_BODY_BYTES = 64 * 1024;
@@ -96,12 +97,14 @@ const CSP_VALUE = [
   "frame-ancestors 'none'",
 ].join('; ');
 
-function buildSecurityHeaders(req, { isApi = false } = {}) {
+function buildSecurityHeaders(req, { isApi = false, allowCamera = false } = {}) {
   const headers = {
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
-    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+    'Permissions-Policy': allowCamera
+      ? 'camera=(self), microphone=(), geolocation=()'
+      : 'camera=(), microphone=(), geolocation=()',
     'Content-Security-Policy': CSP_VALUE,
   };
   if (
@@ -308,7 +311,7 @@ function serveStatic(req, reqPath, res, enabledModules = new Set(VALID_SERVICE_M
   if (segments.some((seg) => seg.startsWith('.') || seg === '..')) {
     res.writeHead(403, {
       'Content-Type': 'text/plain; charset=utf-8',
-      ...buildSecurityHeaders(req),
+      ...buildSecurityHeaders(req, { allowCamera: isPlayPath }),
       ...extraHeaders,
     });
     res.end('Forbidden');
@@ -318,10 +321,32 @@ function serveStatic(req, reqPath, res, enabledModules = new Set(VALID_SERVICE_M
   if (!isStaticPathAllowed(normalized, enabledModules)) {
     res.writeHead(404, {
       'Content-Type': 'text/plain; charset=utf-8',
-      ...buildSecurityHeaders(req),
+      ...buildSecurityHeaders(req, { allowCamera: isPlayPath }),
       ...extraHeaders,
     });
     res.end('Not found');
+    return;
+  }
+
+  if (lowerNormalized === '/play/vendor/jsqr.js') {
+    fs.stat(JSQR_DIST_PATH, (err, stat) => {
+      if (err || !stat.isFile()) {
+        res.writeHead(404, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          ...buildSecurityHeaders(req, { allowCamera: true }),
+          ...extraHeaders,
+        });
+        res.end('Not found');
+        return;
+      }
+      res.writeHead(200, {
+        'Content-Type': 'text/javascript; charset=utf-8',
+        'Cache-Control': 'public, max-age=86400',
+        ...buildSecurityHeaders(req, { allowCamera: true }),
+        ...extraHeaders,
+      });
+      fs.createReadStream(JSQR_DIST_PATH).pipe(res);
+    });
     return;
   }
 
@@ -329,7 +354,7 @@ function serveStatic(req, reqPath, res, enabledModules = new Set(VALID_SERVICE_M
   if (filePath !== PUBLIC_DIR && !filePath.startsWith(PUBLIC_DIR + path.sep)) {
     res.writeHead(403, {
       'Content-Type': 'text/plain; charset=utf-8',
-      ...buildSecurityHeaders(req),
+      ...buildSecurityHeaders(req, { allowCamera: isPlayPath }),
       ...extraHeaders,
     });
     res.end('Forbidden');
@@ -340,7 +365,7 @@ function serveStatic(req, reqPath, res, enabledModules = new Set(VALID_SERVICE_M
     if (err || !stat.isFile()) {
       res.writeHead(404, {
         'Content-Type': 'text/plain; charset=utf-8',
-        ...buildSecurityHeaders(req),
+        ...buildSecurityHeaders(req, { allowCamera: isPlayPath }),
         ...extraHeaders,
       });
       res.end('Not found');
@@ -349,7 +374,7 @@ function serveStatic(req, reqPath, res, enabledModules = new Set(VALID_SERVICE_M
     const ext = path.extname(filePath).toLowerCase();
     res.writeHead(200, {
       'Content-Type': MIME[ext] || 'application/octet-stream',
-      ...buildSecurityHeaders(req),
+      ...buildSecurityHeaders(req, { allowCamera: isPlayPath }),
       ...extraHeaders,
     });
     fs.createReadStream(filePath).pipe(res);
@@ -455,6 +480,8 @@ export async function createAppServer({
         store,
         sendJson,
         requirePlayer: guards.requirePlayer,
+        isJsonContentType,
+        readJsonBody,
         authEnabled: true,
         unavailableMsg,
       })

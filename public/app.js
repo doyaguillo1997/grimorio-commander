@@ -19,24 +19,37 @@ import {
 import {
   API_BASE,
   addAccountMember,
+  addTournamentRegistration,
   checkBackendHealth,
   clearLocalSessionCache,
   deleteHistoryItem,
   exportHistoryJson,
   fetchAccountMembers,
   fetchInsightsData,
+  fetchOrganizationProfile,
   fetchProfile,
   fetchPublicConfig,
+  fetchStorePlayers,
+  fetchTournamentById,
+  fetchTournamentQr,
+  fetchTournamentRegistrations,
   fetchWorkspaces,
   getActiveWorkspaceUid,
   isCloudAuthRequired,
   listHistory,
+  regenerateTournamentQr,
   removeAccountMember,
+  removeTournamentRegistration,
   saveProfile,
   saveTournament,
   setActiveWorkspaceUid,
   setAuthTokenProvider,
   updateAccountMemberRole,
+  updateOrganizationProfile,
+  updateTournamentRegistration,
+  updateTournamentRules,
+  updateTournamentStatus,
+  updateTournamentVisibility,
 } from './storage.js';
 import {
   formatAuthError,
@@ -74,6 +87,7 @@ import { createSimulatorController } from './store/simulators.js';
 import { createInsightsController } from './store/insights.js';
 import { createIamPanelController } from './store/iam-panel.js';
 import { createHistoryController } from './store/history.js';
+import { createTournamentManagerController } from './store/tournament-manager.js';
 import { createExampleListsController } from './store/examples.js';
 import { createStaplesController } from './store/staples.js';
 import { createCardPickerController } from './store/card-picker.js';
@@ -485,7 +499,7 @@ function applyAuthModeUI() {
     ensureExamplePoolsLoaded();
   }
 
-  const authedOnlyViews = new Set(['cedh', 'history', 'insights', 'stock-beta', 'zone-beta']);
+  const authedOnlyViews = new Set(['cedh', 'manager', 'history', 'insights', 'stock-beta', 'zone-beta']);
   if (!authed && authedOnlyViews.has(activeView)) {
     switchView('landing');
   } else {
@@ -2003,7 +2017,7 @@ const { syncSimulatorModeUI, renderCedhSimulator } = createSimulatorController({
 
 function switchView(view) {
   const authed = isUserAuthenticated();
-  const authedOnlyViews = new Set(['cedh', 'history', 'insights', 'leagues-beta', 'stock-beta', 'zone-beta']);
+  const authedOnlyViews = new Set(['cedh', 'manager', 'history', 'insights', 'leagues-beta', 'stock-beta', 'zone-beta']);
   if (!authed && authedOnlyViews.has(view)) {
     view = 'landing';
   }
@@ -2012,7 +2026,7 @@ function switchView(view) {
   }
 
   activeView = view;
-  const isTournamentModule = ['designer', 'cedh', 'history', 'insights'].includes(view);
+  const isTournamentModule = ['designer', 'cedh', 'manager', 'history', 'insights'].includes(view);
 
   document.querySelectorAll('[data-view]').forEach((btn) => {
     const isActive = btn.dataset.view === view;
@@ -2032,6 +2046,7 @@ function switchView(view) {
     landing: els.viewLanding,
     designer: els.viewDesigner,
     cedh: els.viewCedh,
+    manager: els.viewManager,
     history: els.viewHistory,
     insights: els.viewInsights,
     'leagues-beta': els.viewLeaguesBeta,
@@ -2056,6 +2071,12 @@ function switchView(view) {
       simMode = getFormatMeta(state.format).matchMode;
     }
     renderCedhSimulator();
+  }
+  if (view === 'manager') {
+    managerCtrl.refreshManagerView();
+    managerCtrl.startPolling();
+  } else {
+    managerCtrl.stopPolling();
   }
   if (view === 'history') refreshHistoryView();
   if (view === 'insights') refreshInsightsView();
@@ -2092,6 +2113,27 @@ async function refreshHistoryCount() {
   els.historyCount.textContent = String(res.items.length);
 }
 
+// --- Tournament Manager View (QR, Code, Rules & Registrations) ---
+const managerCtrl = createTournamentManagerController({
+  els,
+  listHistory,
+  fetchTournamentById,
+  fetchTournamentQr,
+  regenerateTournamentQr,
+  fetchTournamentRegistrations,
+  addTournamentRegistration,
+  updateTournamentRegistration,
+  removeTournamentRegistration,
+  fetchStorePlayers,
+  fetchOrganizationProfile,
+  updateTournamentStatus,
+  updateTournamentRules,
+  updateTournamentVisibility,
+  onOpenOrgProfile: () => openAuthDialog(false),
+  refreshHistoryCount,
+  showToast,
+});
+
 // --- Save Tournament Dialog & History View ---
 
 const { refreshHistoryView, clearHistoryCache } = createHistoryController({
@@ -2106,6 +2148,10 @@ const { refreshHistoryView, clearHistoryCache } = createHistoryController({
   showToast,
   refreshHistoryCount,
   refreshInsightsView: () => refreshInsightsView(),
+  onManageTournament: (tournamentId) => {
+    managerCtrl.setActiveTournamentId(tournamentId);
+    switchView('manager');
+  },
   onLoadTemplate: (item) => {
     if (item.config && typeof item.config === 'object') {
       const nextFormat = String(item.format || item.config.format || 'commander').toLowerCase();
@@ -2367,6 +2413,8 @@ const { showIamStatus, refreshIamPanel } = createIamPanelController({
   getCurrentUser,
   fetchWorkspaces,
   fetchAccountMembers,
+  fetchOrganizationProfile,
+  updateOrganizationProfile,
   getActiveWorkspaceUid,
   setActiveWorkspaceUid,
   updateAccountMemberRole,
@@ -2376,6 +2424,7 @@ const { showIamStatus, refreshIamPanel } = createIamPanelController({
     refreshHistoryCount();
     if (activeView === 'history') refreshHistoryView();
     if (activeView === 'insights') refreshInsightsView();
+    if (activeView === 'manager') managerCtrl.refreshManagerView();
   },
 });
 

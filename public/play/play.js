@@ -2,6 +2,8 @@ import { createScopedAuthClient, formatAuthError } from '/auth.js';
 
 const playerAuth = createScopedAuthClient({ appName: 'topcut-player', persistence: 'session' });
 const THEME_STORAGE_KEY = 'commander-calc-theme';
+const PENDING_CODE_KEY = 'topcut_pending_join_code';
+const FORMATS = ['Todos', 'Commander', 'Modern', 'Standard', 'Pauper', 'Pioneer', 'Draft', 'Sealed'];
 
 const $ = (id) => document.getElementById(id);
 
@@ -23,6 +25,9 @@ const els = {
   tournamentsUpcoming: $('play-tournaments-upcoming'),
   tournamentsResults: $('play-tournaments-results'),
   // Explore
+  storesRefreshBtn: $('btn-play-stores-refresh'),
+  linkedStoresWrap: $('play-linked-stores-wrap'),
+  linkedStores: $('play-linked-stores'),
   storeSearch: $('play-store-search'),
   formatChips: $('play-format-chips'),
   storesList: $('play-stores-list'),
@@ -30,11 +35,20 @@ const els = {
   recordsGrid: $('play-records-grid'),
   prizesSummary: $('play-prizes-summary'),
   prizesList: $('play-prizes-list'),
-  // QR Sheet
+  // QR + Code Sheet
   qrBtn: $('btn-play-qr'),
   qrDialog: $('play-qr-dialog'),
   qrCloseBtn: $('btn-play-qr-close'),
-  qrSimBtn: $('btn-play-qr-sim'),
+  qrVideo: $('play-qr-video'),
+  qrCanvas: $('play-qr-canvas'),
+  qrScanline: $('play-qr-scanline'),
+  qrGlyph: $('play-qr-glyph'),
+  qrStatus: $('play-qr-status'),
+  qrCameraBtn: $('btn-play-qr-camera'),
+  codeForm: $('play-code-form'),
+  codeInput: $('play-code-input'),
+  codeSubmitBtn: $('btn-play-code-submit'),
+  qrPreview: $('play-qr-preview'),
   // Detail Sheet
   detailDialog: $('play-detail-dialog'),
   detailFormat: $('play-detail-format'),
@@ -44,289 +58,30 @@ const els = {
   detailPrizes: $('play-detail-prizes'),
   detailCloseBtn: $('btn-play-detail-close'),
   detailCtaBtn: $('btn-play-detail-cta'),
+  detailSecondaryBtn: $('btn-play-detail-secondary'),
   // Toast
   toast: $('play-toast'),
 };
-
-// Preview-only sample data (personal records, joined tournaments, prizes, stores & published events).
-// Deliberately excludes active leagues and per-store rankings.
-const PREVIEW_RECORDS = [
-  { label: 'Mejor puesto', value: '1º', sub: 'FNM Modern · Dic', highlight: true },
-  { label: 'Mejor racha', value: '7 V', sub: 'En partidos 1v1', highlight: true },
-  { label: 'Winrate global', value: '62%', sub: '34V · 19D · 2E' },
-  { label: 'Podios Top 4', value: '6', sub: 'En 14 torneos' },
-  { label: 'Torneos jugados', value: '14', sub: 'Temporada actual' },
-  { label: 'Formato habitual', value: 'Modern', sub: '8 participaciones' },
-];
-
-const PREVIEW_HOME_STATS = [
-  { label: 'Torneos jugados', value: '14', sub: '2 próximos inscritos' },
-  { label: 'Winrate', value: '62%', sub: '34V · 19D · 2E' },
-  { label: 'Mejor racha', value: '7 V', sub: 'Victorias seguidas', highlight: true },
-  { label: 'Premios ganados', value: '186 €', sub: 'Cartas, crédito y sobres', highlight: true },
-];
-
-const PREVIEW_UPCOMING = [
-  {
-    id: 'up-1',
-    name: 'Commander Pod Nocturno',
-    organizer: 'La Forja del Dado',
-    city: 'Madrid',
-    format: 'Commander',
-    dateLabel: 'Vie 09 Ene · 19:00',
-    entryFee: '10 €',
-    seats: '12 / 16 plazas',
-    statusLabel: 'Plaza confirmada',
-    prizes: [
-      '1º · Crédito en tienda 45 €',
-      '2º-4º · 1 sobre Collector o 15 € en crédito',
-      'Sorteo · Carta foil promocional entre todos',
-    ],
-  },
-  {
-    id: 'up-2',
-    name: 'Sábado Modern Suizo',
-    organizer: 'Nexo Juegos',
-    city: 'Barcelona',
-    format: 'Modern',
-    dateLabel: 'Sáb 17 Ene · 11:00',
-    entryFee: '15 €',
-    seats: '18 / 24 plazas',
-    statusLabel: 'Plaza confirmada',
-    prizes: [
-      '1º · Fetchland foil + 50 € crédito',
-      '2º · 40 € crédito en tienda',
-      '3º-4º · 20 € crédito en tienda',
-    ],
-  },
-];
-
-const PREVIEW_RESULTS = [
-  {
-    id: 'res-1',
-    name: 'FNM Modern Especial Invierno',
-    organizer: 'La Forja del Dado',
-    format: 'Modern',
-    dateLabel: '19 Dic 2026',
-    rank: 1,
-    rankLabel: '1º',
-    record: '4-0',
-    prizeText: 'Fetchland + 35 € crédito',
-    prizeValue: 68,
-    prizeCategory: 'Cartas + Crédito',
-  },
-  {
-    id: 'res-2',
-    name: 'Commander Mesa Abierta',
-    organizer: 'El Bastión de Cartas',
-    format: 'Commander',
-    dateLabel: '12 Dic 2026',
-    rank: 2,
-    rankLabel: '2º',
-    record: '2-1',
-    prizeText: 'Crédito en tienda 25 €',
-    prizeValue: 25,
-    prizeCategory: 'Crédito',
-  },
-  {
-    id: 'res-3',
-    name: 'Draft Nocturno de Colección',
-    organizer: 'Nexo Juegos',
-    format: 'Draft',
-    dateLabel: '05 Dic 2026',
-    rank: 3,
-    rankLabel: '3º',
-    record: '2-1',
-    prizeText: '3 sobres de Play',
-    prizeValue: 18,
-    prizeCategory: 'Sobres',
-  },
-  {
-    id: 'res-4',
-    name: 'Pauper de Domingo',
-    organizer: 'La Forja del Dado',
-    format: 'Pauper',
-    dateLabel: '29 Nov 2026',
-    rank: 5,
-    rankLabel: '5º',
-    record: '2-2',
-    prizeText: '1 sobre promocional',
-    prizeValue: 5,
-    prizeCategory: 'Sobres',
-  },
-];
-
-const PREVIEW_PRIZES = [
-  {
-    id: 'pr-1',
-    tournament: 'FNM Modern Especial Invierno',
-    organizer: 'La Forja del Dado',
-    dateLabel: '19 Dic 2026',
-    rankLabel: '1º',
-    rank: 1,
-    reward: 'Scalding Tarn (MH2)',
-    kind: 'Carta',
-    value: '33 €',
-  },
-  {
-    id: 'pr-2',
-    tournament: 'FNM Modern Especial Invierno',
-    organizer: 'La Forja del Dado',
-    dateLabel: '19 Dic 2026',
-    rankLabel: '1º',
-    rank: 1,
-    reward: 'Crédito en tienda',
-    kind: 'Crédito',
-    value: '35 €',
-  },
-  {
-    id: 'pr-3',
-    tournament: 'Commander Mesa Abierta',
-    organizer: 'El Bastión de Cartas',
-    dateLabel: '12 Dic 2026',
-    rankLabel: '2º',
-    rank: 2,
-    reward: 'Crédito en tienda',
-    kind: 'Crédito',
-    value: '25 €',
-  },
-  {
-    id: 'pr-4',
-    tournament: 'Draft Nocturno de Colección',
-    organizer: 'Nexo Juegos',
-    dateLabel: '05 Dic 2026',
-    rankLabel: '3º',
-    rank: 3,
-    reward: '3× Sobre de Play',
-    kind: 'Sobres',
-    value: '18 €',
-  },
-  {
-    id: 'pr-5',
-    tournament: 'Open Standard Otoño',
-    organizer: 'El Bastión de Cartas',
-    dateLabel: '15 Nov 2026',
-    rankLabel: '2º',
-    rank: 2,
-    reward: 'Sheoldred, the Apocalypse',
-    kind: 'Carta',
-    value: '55 €',
-  },
-  {
-    id: 'pr-6',
-    tournament: 'Showdown Commander',
-    organizer: 'Nexo Juegos',
-    dateLabel: '02 Nov 2026',
-    rankLabel: '4º',
-    rank: 4,
-    reward: 'Crédito en tienda',
-    kind: 'Crédito',
-    value: '20 €',
-  },
-];
-
-const PREVIEW_FORMATS = ['Todos', 'Commander', 'Modern', 'Standard', 'Pauper', 'Draft', 'Sealed'];
-
-const PREVIEW_STORES = [
-  {
-    id: 'st-1',
-    name: 'La Forja del Dado',
-    type: 'Tienda',
-    city: 'Madrid · Chamberí',
-    events: [
-      {
-        id: 'pub-1',
-        name: 'FNM Modern Suizo',
-        organizer: 'La Forja del Dado',
-        city: 'Madrid',
-        format: 'Modern',
-        dateLabel: 'Vie 09 Ene · 18:30',
-        entryFee: '12 €',
-        seats: '14 / 24 plazas',
-        prizes: ['1º · 60 € crédito en tienda', '2º · 35 € crédito en tienda', 'Top 4 · Sobre promo foil'],
-      },
-      {
-        id: 'pub-2',
-        name: 'Commander Casual Pods',
-        organizer: 'La Forja del Dado',
-        city: 'Madrid',
-        format: 'Commander',
-        dateLabel: 'Dom 11 Ene · 17:00',
-        entryFee: '8 €',
-        seats: '8 / 16 plazas',
-        prizes: ['Participación · 1 sobre', 'Ganadores de mesa · Carta promo'],
-      },
-    ],
-  },
-  {
-    id: 'st-2',
-    name: 'Nexo Juegos',
-    type: 'Tienda',
-    city: 'Barcelona · Eixample',
-    events: [
-      {
-        id: 'pub-3',
-        name: 'Draft de Viernes',
-        organizer: 'Nexo Juegos',
-        city: 'Barcelona',
-        format: 'Draft',
-        dateLabel: 'Vie 16 Ene · 19:00',
-        entryFee: '18 €',
-        seats: '6 / 8 plazas',
-        prizes: ['1º · 4 sobres', '2º · 2 sobres', '3º-4º · 1 sobre'],
-      },
-      {
-        id: 'pub-4',
-        name: 'Presentación Sealed',
-        organizer: 'Nexo Juegos',
-        city: 'Barcelona',
-        format: 'Sealed',
-        dateLabel: 'Sáb 24 Ene · 10:30',
-        entryFee: '32 €',
-        seats: '22 / 32 plazas',
-        prizes: ['1º-2º · Caja bundle', 'Top 8 · Sobres por victoria'],
-      },
-    ],
-  },
-  {
-    id: 'st-3',
-    name: 'El Bastión de Cartas',
-    type: 'Club',
-    city: 'Valencia · Ruzafa',
-    events: [
-      {
-        id: 'pub-5',
-        name: 'Standard Showdown',
-        organizer: 'El Bastión de Cartas',
-        city: 'Valencia',
-        format: 'Standard',
-        dateLabel: 'Sáb 17 Ene · 16:30',
-        entryFee: '10 €',
-        seats: '10 / 20 plazas',
-        prizes: ['1º · Promo Showdown + 40 € crédito', 'Top 4 · Sobres promocionales'],
-      },
-      {
-        id: 'pub-6',
-        name: 'Pauper Abierto',
-        organizer: 'El Bastión de Cartas',
-        city: 'Valencia',
-        format: 'Pauper',
-        dateLabel: 'Dom 18 Ene · 11:00',
-        entryFee: '6 €',
-        seats: '9 / 16 plazas',
-        prizes: ['1º-4º · Bote en crédito de tienda'],
-      },
-    ],
-  },
-];
 
 let activePlayer = null;
 let activeTab = 'home';
 let activeTournamentSubtab = 'upcoming';
 let activeFormatChip = 'Todos';
-let openStoreId = PREVIEW_STORES[0].id;
+let openStoreSlug = '';
 let verifyingSession = false;
 let toastTimer = null;
+
+let myActiveTournamentId = null;
+let myRegistrations = [];
+let directoryOrganizers = [];
+let linkedStoresData = [];
+let searchDebounceTimer = null;
+
+let qrStream = null;
+let qrScanActive = false;
+let qrRafId = null;
+let qrBusy = false;
+let jsqrLoadPromise = null;
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -359,7 +114,7 @@ function showToast(msg) {
   els.toast.textContent = msg;
   els.toast.classList.remove('hidden');
   if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => els.toast.classList.add('hidden'), 2800);
+  toastTimer = setTimeout(() => els.toast.classList.add('hidden'), 3200);
 }
 
 function showGateError(msg = '') {
@@ -368,12 +123,36 @@ function showGateError(msg = '') {
   els.gateError.classList.toggle('hidden', !msg);
 }
 
-function rankClass(rank) {
-  if (rank === 1) return 'is-gold';
-  if (rank === 2) return 'is-silver';
-  if (rank === 3) return 'is-bronze';
-  if (rank <= 4) return 'is-top4';
-  return '';
+function formatMoney(amount, currency = 'eur') {
+  const num = Number(amount);
+  if (!Number.isFinite(num)) return '—';
+  const symbol = currency === 'usd' ? '$' : '€';
+  return `${num.toFixed(2).replace('.', ',')} ${symbol}`;
+}
+
+function formatEventLabel(fmt) {
+  const s = String(fmt || 'commander').toLowerCase();
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function scoringModeLabel(ev) {
+  const mode = ev?.tournamentRules?.scoringMode || '';
+  if (mode === 'rcq_mtr') return 'RCQ / MTR (3-1-0)';
+  if (mode === 'simplified_1v1') return '1v1 Simplificado (3-1-0)';
+  if (mode === 'commander_custom') {
+    const p = ev?.tournamentRules?.points || { win: 5, draw: 1, loss: 0 };
+    return `Commander (${p.win}-${p.draw}-${p.loss})`;
+  }
+  if (mode === 'commander_simplified') return 'Commander Simplificado';
+  return formatEventLabel(ev?.format);
+}
+
+function seatsLabel(ev) {
+  if (ev?.registeredCount === null || ev?.registeredCount === undefined) {
+    return Number(ev?.capacity) > 0 ? `Aforo ${ev.capacity}` : 'Plazas abiertas';
+  }
+  if (Number(ev?.capacity) > 0) return `${ev.registeredCount} / ${ev.capacity} plazas`;
+  return `${ev.registeredCount} inscritos`;
 }
 
 function makeChevronSvg() {
@@ -393,6 +172,7 @@ function makeChevronSvg() {
 }
 
 function renderStatGrid(container, stats) {
+  if (!container) return;
   container.textContent = '';
   for (const s of stats) {
     const tile = el('div', `play-stat-tile${s.highlight ? ' is-highlight' : ''}`);
@@ -405,81 +185,140 @@ function renderStatGrid(container, stats) {
   }
 }
 
-function makeUpcomingCard(ev, { hero = false } = {}) {
+function makeEmptyCard(message, ctaLabel = '', onClick = null) {
+  const card = el('article', 'play-card play-empty-card');
+  card.appendChild(el('p', '', message));
+  if (ctaLabel && typeof onClick === 'function') {
+    const btn = el('button', 'mac-btn mac-btn-secondary play-btn-sm', ctaLabel);
+    btn.type = 'button';
+    btn.addEventListener('click', onClick);
+    card.appendChild(btn);
+  }
+  return card;
+}
+
+async function apiFetch(path, options = {}) {
+  const token = await playerAuth.getIdToken();
+  const headers = {
+    Accept: 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(options.headers || {}),
+  };
+  const res = await fetch(path, { ...options, headers });
+  const data = await res.json().catch(() => null);
+  return { ok: res.ok, status: res.status, data };
+}
+
+function makeRegistrationCard(item, { hero = false } = {}) {
+  const reg = item.registration || {};
+  const ev = item.tournament || {};
   const card = el('article', `play-card${hero ? ' play-card-hero' : ''}`);
   const row = el('div', 'play-card-row');
   const info = el('div');
   info.append(
-    el('span', 'play-pill play-pill-accent', ev.format),
-    el('h3', 'play-card-title', ev.name),
-    el('p', 'play-card-sub', `${ev.organizer} · ${ev.city}`)
+    el('span', 'play-pill play-pill-accent', formatEventLabel(ev.format)),
+    el('h3', 'play-card-title', ev.name || 'Torneo'),
+    el('p', 'play-card-sub', ev.organizationName || 'Organizador')
   );
-  row.append(info, el('span', 'play-pill play-pill-positive', ev.statusLabel));
+
+  const isDropped = reg.status === 'dropped';
+  const statusPillText =
+    ev.status === 'closed'
+      ? 'Finalizado'
+      : isDropped
+        ? 'Drop'
+        : reg.status === 'checked_in'
+          ? 'Check-in OK'
+          : 'Inscrito';
+  const statusPillCls =
+    ev.status === 'closed' || isDropped
+      ? 'play-pill play-pill-muted'
+      : reg.status === 'checked_in'
+        ? 'play-pill play-pill-positive'
+        : 'play-pill play-pill-accent';
+  row.append(info, el('span', statusPillCls, statusPillText));
 
   const meta = el('div', 'play-card-meta');
   meta.append(
-    el('span', '', ev.dateLabel),
-    el('span', '', ev.entryFee),
-    el('span', '', ev.seats)
+    el('span', '', ev.playedAt || '—'),
+    el('span', '', formatMoney(ev.entryFee, ev.currency)),
+    el('span', '', seatsLabel(ev))
   );
 
   const foot = el('div', 'play-card-foot');
-  foot.appendChild(el('span', 'field-hint', 'Torneo al que te has unido'));
+  const hintText =
+    ev.id && myActiveTournamentId && ev.id === myActiveTournamentId
+      ? 'Torneo activo ahora'
+      : scoringModeLabel(ev);
+  foot.appendChild(el('span', 'field-hint', hintText));
   const btn = el('button', 'mac-btn mac-btn-secondary play-btn-sm', 'Ver detalle');
   btn.type = 'button';
-  btn.addEventListener('click', () => openDetailSheet(ev, { joined: true }));
+  btn.addEventListener('click', () => openDetailSheet(ev, { registration: isDropped ? null : reg }));
   foot.appendChild(btn);
 
   card.append(row, meta, foot);
   return card;
 }
 
-function makeResultCard(res) {
-  const card = el('article', 'play-card');
-  const row = el('div', 'play-card-row');
-  const left = el('div', 'play-result-left');
-  left.appendChild(el('span', `play-rank-badge ${rankClass(res.rank)}`, res.rankLabel));
-
-  const info = el('div', 'play-result-info');
-  info.append(
-    el('h3', 'play-card-title', res.name),
-    el('p', 'play-card-sub', `${res.organizer} · ${res.format} · ${res.dateLabel}`)
-  );
-  left.appendChild(info);
-
-  row.append(left, el('span', 'play-pill play-pill-muted', res.record));
-
-  const foot = el('div', 'play-card-foot');
-  foot.append(
-    el('span', 'play-prize-line', res.prizeText),
-    el('span', 'field-hint', `${res.prizeValue} €`)
-  );
-
-  card.append(row, foot);
-  return card;
-}
-
 function renderHome() {
-  renderStatGrid(els.homeStats, PREVIEW_HOME_STATS);
+  const activeList = myRegistrations.filter(
+    (it) => it.tournament?.status !== 'closed' && it.registration?.status !== 'dropped'
+  );
+  const closedList = myRegistrations.filter((it) => it.tournament?.status === 'closed');
+  const checkedInCount = activeList.filter((it) => it.registration?.status === 'checked_in').length;
+
+  renderStatGrid(els.homeStats, [
+    { label: 'Próximos / Activos', value: String(activeList.length), sub: checkedInCount ? `${checkedInCount} con check-in` : 'Sin check-in aún', highlight: activeList.length > 0 },
+    { label: 'Tiendas vinculadas', value: String(linkedStoresData.length), sub: 'Auto-unión en 1 toque' },
+    { label: 'Torneos cerrados', value: String(closedList.length), sub: 'En tu historial' },
+    { label: 'Torneo activo', value: myActiveTournamentId ? 'Sí' : 'No', sub: myActiveTournamentId ? '1 plaza activa' : 'Libre para jugar' },
+  ]);
 
   els.homeNext.textContent = '';
-  els.homeNext.appendChild(makeUpcomingCard(PREVIEW_UPCOMING[0], { hero: true }));
+  if (activeList.length > 0) {
+    els.homeNext.appendChild(makeRegistrationCard(activeList[0], { hero: true }));
+  } else {
+    els.homeNext.appendChild(
+      makeEmptyCard('Todavía no estás inscrito en ningún torneo próximo.', 'Escanear QR / Código', openQrSheet)
+    );
+  }
 
   els.homeRecent.textContent = '';
-  for (const res of PREVIEW_RESULTS.slice(0, 2)) {
-    els.homeRecent.appendChild(makeResultCard(res));
+  if (closedList.length > 0) {
+    for (const item of closedList.slice(0, 3)) {
+      els.homeRecent.appendChild(makeRegistrationCard(item));
+    }
+  } else {
+    els.homeRecent.appendChild(
+      makeEmptyCard('Cuando cierren tus torneos aparecerán aquí.')
+    );
   }
 }
 
 function renderTournaments() {
+  const upcoming = myRegistrations.filter((it) => it.tournament?.status !== 'closed');
+  const closed = myRegistrations.filter((it) => it.tournament?.status === 'closed');
+
   els.tournamentsUpcoming.textContent = '';
-  for (const ev of PREVIEW_UPCOMING) {
-    els.tournamentsUpcoming.appendChild(makeUpcomingCard(ev));
+  if (upcoming.length > 0) {
+    for (const item of upcoming) {
+      els.tournamentsUpcoming.appendChild(makeRegistrationCard(item));
+    }
+  } else {
+    els.tournamentsUpcoming.appendChild(
+      makeEmptyCard('No tienes torneos próximos.', 'Buscar tiendas', () => setActiveTab('explore'))
+    );
   }
 
   els.tournamentsResults.textContent = '';
-  for (const res of PREVIEW_RESULTS) {
-    els.tournamentsResults.appendChild(makeResultCard(res));
+  if (closed.length > 0) {
+    for (const item of closed) {
+      els.tournamentsResults.appendChild(makeRegistrationCard(item));
+    }
+  } else {
+    els.tournamentsResults.appendChild(
+      makeEmptyCard('Aún no tienes resultados registrados en torneos cerrados.')
+    );
   }
   setTournamentSubtab(activeTournamentSubtab);
 }
@@ -497,130 +336,430 @@ function setTournamentSubtab(tab) {
 
 function renderFormatChips() {
   els.formatChips.textContent = '';
-  for (const fmt of PREVIEW_FORMATS) {
+  for (const fmt of FORMATS) {
     const chip = el('button', `play-chip${fmt === activeFormatChip ? ' is-active' : ''}`, fmt);
     chip.type = 'button';
     chip.setAttribute('aria-pressed', String(fmt === activeFormatChip));
     chip.addEventListener('click', () => {
       activeFormatChip = fmt;
       renderFormatChips();
+      loadOrganizers();
     });
     els.formatChips.appendChild(chip);
   }
 }
 
-function renderStores() {
-  els.storesList.textContent = '';
-  for (const store of PREVIEW_STORES) {
-    const isOpen = store.id === openStoreId;
-    const card = el('article', `play-card play-store-card${isOpen ? ' is-open' : ''}`);
+function buildOrganizerCard(org, { isLinkedSection = false } = {}) {
+  const slug = org.slug || '';
+  const events = Array.isArray(org.tournaments) ? org.tournaments : [];
+  const joined = Boolean(org.joinedStore || isLinkedSection);
+  const isOpen = isLinkedSection || slug === openStoreSlug;
 
-    const toggle = el('button', 'play-store-toggle');
-    toggle.type = 'button';
-    toggle.setAttribute('aria-expanded', String(isOpen));
+  const card = el('article', `play-card play-store-card${isOpen ? ' is-open' : ''}`);
+  const toggle = el('button', 'play-store-toggle');
+  toggle.type = 'button';
+  toggle.setAttribute('aria-expanded', String(isOpen));
 
-    const info = el('div', 'play-store-info');
-    info.append(
-      el('span', 'play-store-title', store.name),
-      el('span', 'play-store-meta', `${store.type} · ${store.city}`)
+  const info = el('div', 'play-store-info');
+  info.append(
+    el('span', 'play-store-title', org.name || 'Organizador'),
+    el('span', 'play-store-meta', [org.type, org.city, org.zoneCode].filter(Boolean).join(' · ') || 'Organizador')
+  );
+
+  const right = el('div', 'play-store-right');
+  right.append(
+    el('span', `play-pill ${joined ? 'play-pill-positive' : 'play-pill-accent'}`, `${events.length} publicados`),
+    makeChevronSvg()
+  );
+  toggle.append(info, right);
+  toggle.addEventListener('click', () => {
+    openStoreSlug = openStoreSlug === slug ? '' : slug;
+    renderStores();
+  });
+  card.appendChild(toggle);
+
+  if (isOpen) {
+    const list = el('div', 'play-store-events');
+
+    const storeActionRow = el('div', 'play-store-event');
+    const storeBtns = el('div', 'play-event-actions');
+    const linkBtn = el(
+      'button',
+      `mac-btn ${joined ? 'mac-btn-secondary' : 'mac-btn-primary'} play-btn-sm`,
+      joined ? 'Vinculado ✓ (salir)' : 'Unirme a tienda'
     );
+    linkBtn.type = 'button';
+    linkBtn.addEventListener('click', () => toggleStoreLink(slug, joined));
+    storeBtns.appendChild(linkBtn);
+    storeActionRow.appendChild(storeBtns);
+    list.appendChild(storeActionRow);
 
-    const right = el('div', 'play-store-right');
-    right.append(
-      el('span', 'play-pill play-pill-accent', `${store.events.length} publicados`),
-      makeChevronSvg()
-    );
-
-    toggle.append(info, right);
-    toggle.addEventListener('click', () => {
-      openStoreId = openStoreId === store.id ? '' : store.id;
-      renderStores();
-    });
-
-    card.appendChild(toggle);
-
-    if (isOpen) {
-      const list = el('div', 'play-store-events');
-      for (const ev of store.events) {
+    if (events.length === 0) {
+      const emptyRow = el('div', 'play-store-event');
+      emptyRow.appendChild(el('span', 'field-hint', 'No hay torneos publicados en este momento.'));
+      list.appendChild(emptyRow);
+    } else {
+      for (const ev of events) {
         const row = el('div', 'play-store-event');
         const head = el('div', 'play-card-row');
         const evInfo = el('div');
         evInfo.append(
-          el('strong', 'play-card-title', ev.name),
-          el('p', 'play-card-sub', ev.dateLabel)
+          el('strong', 'play-card-title', ev.name || 'Torneo'),
+          el('p', 'play-card-sub', `${ev.playedAt || '—'} · ${scoringModeLabel(ev)}`)
         );
-        head.append(evInfo, el('span', 'play-pill play-pill-muted', ev.format));
+        head.append(evInfo, el('span', 'play-pill play-pill-muted', formatEventLabel(ev.format)));
 
         const meta = el('div', 'play-card-meta');
-        meta.append(el('span', '', ev.entryFee), el('span', '', ev.seats));
+        meta.append(el('span', '', formatMoney(ev.entryFee, ev.currency)), el('span', '', seatsLabel(ev)));
 
         const actions = el('div', 'play-event-actions');
         const detailBtn = el('button', 'mac-btn mac-btn-secondary play-btn-sm', 'Detalle');
         detailBtn.type = 'button';
-        detailBtn.addEventListener('click', () => openDetailSheet(ev, { joined: false }));
+        detailBtn.addEventListener('click', () => openDetailSheet(ev, {
+          registration: ev.isRegistered ? { status: ev.myRegistrationStatus || 'registered' } : null,
+          storeJoined: joined,
+        }));
 
-        const joinBtn = el('button', 'mac-btn mac-btn-primary play-btn-sm', 'Apuntarse');
+        const joinLabel = ev.isRegistered
+          ? 'Inscrito · Ver'
+          : joined
+            ? 'Unirme automático'
+            : 'Apuntarse';
+        const joinBtn = el(
+          'button',
+          `mac-btn ${ev.isRegistered ? 'mac-btn-secondary' : 'mac-btn-primary'} play-btn-sm`,
+          joinLabel
+        );
         joinBtn.type = 'button';
         joinBtn.addEventListener('click', () => {
-          showToast('Vista previa: la inscripción estará disponible próximamente.');
+          if (ev.isRegistered) {
+            openDetailSheet(ev, { registration: { status: ev.myRegistrationStatus || 'registered' }, storeJoined: joined });
+          } else {
+            joinTournamentFromStore(ev.id, joined ? 'store_auto' : 'store_directory');
+          }
         });
         actions.append(detailBtn, joinBtn);
-
         row.append(head, meta, actions);
         list.appendChild(row);
       }
-      card.appendChild(list);
     }
+    card.appendChild(list);
+  }
+  return card;
+}
 
-    els.storesList.appendChild(card);
+function renderStores() {
+  if (els.linkedStoresWrap && els.linkedStores) {
+    els.linkedStores.textContent = '';
+    els.linkedStoresWrap.classList.toggle('hidden', linkedStoresData.length === 0);
+    for (const item of linkedStoresData) {
+      els.linkedStores.appendChild(
+        buildOrganizerCard(
+          { ...(item.organizer || {}), tournaments: item.tournaments || [], joinedStore: true },
+          { isLinkedSection: true }
+        )
+      );
+    }
+  }
+
+  els.storesList.textContent = '';
+  if (directoryOrganizers.length === 0) {
+    els.storesList.appendChild(
+      makeEmptyCard('No se encontraron tiendas públicas con ese filtro.')
+    );
+    return;
+  }
+  for (const org of directoryOrganizers) {
+    els.storesList.appendChild(buildOrganizerCard(org));
   }
 }
 
 function renderPrizes() {
-  renderStatGrid(els.recordsGrid, PREVIEW_RECORDS);
+  const closedCount = myRegistrations.filter((it) => it.tournament?.status === 'closed').length;
+  renderStatGrid(els.recordsGrid, [
+    { label: 'Torneos inscritos', value: String(myRegistrations.length), sub: 'Total histórico', highlight: myRegistrations.length > 0 },
+    { label: 'Finalizados', value: String(closedCount), sub: 'Completados' },
+    { label: 'Tiendas seguidas', value: String(linkedStoresData.length), sub: 'Con auto-unión' },
+    { label: 'Estado actual', value: myActiveTournamentId ? 'Jugando' : 'Libre', sub: myActiveTournamentId ? 'Torneo activo' : 'Disponible' },
+  ]);
 
   els.prizesSummary.textContent = '';
   const summaryCard = el('article', 'play-card play-prize-hero');
   summaryCard.append(
-    el('span', 'play-stat-label', 'Total en premios (vista previa)'),
-    el('strong', 'play-prize-total', '186 €')
+    el('span', 'play-stat-label', 'Resumen de premios'),
+    el('strong', 'play-prize-total', '0,00 €'),
+    el('p', 'play-card-sub', 'Los premios se acumularán al cerrar tus torneos.')
   );
-  const breakdown = el('div', 'play-breakdown-row');
-  for (const [label, val] of [
-    ['Cartas', '88 €'],
-    ['Crédito tienda', '80 €'],
-    ['Sobres', '18 €'],
-  ]) {
-    const chip = el('span', 'play-breakdown-chip');
-    chip.append(document.createTextNode(`${label} `), el('strong', '', val));
-    breakdown.appendChild(chip);
-  }
-  summaryCard.appendChild(breakdown);
   els.prizesSummary.appendChild(summaryCard);
 
   els.prizesList.textContent = '';
-  for (const p of PREVIEW_PRIZES) {
-    const card = el('article', 'play-card');
-    const row = el('div', 'play-card-row');
-    const left = el('div', 'play-result-left');
-    left.appendChild(el('span', `play-rank-badge ${rankClass(p.rank)}`, p.rankLabel));
+  els.prizesList.appendChild(makeEmptyCard('Aún no hay premios liquidados en tu historial.'));
+}
 
-    const info = el('div', 'play-result-info');
-    info.append(
-      el('h3', 'play-card-title', p.reward),
-      el('p', 'play-card-sub', `${p.tournament} · ${p.dateLabel}`)
-    );
-    left.appendChild(info);
+async function loadRegistrations() {
+  const { ok, data } = await apiFetch('/api/player/registrations');
+  if (!ok || !data?.ok) return;
+  myActiveTournamentId = data.activeTournamentId || null;
+  myRegistrations = Array.isArray(data.items) ? data.items : [];
+  renderHome();
+  renderTournaments();
+  renderPrizes();
+}
 
-    const right = el('div');
-    right.style.textAlign = 'right';
-    right.append(
-      el('strong', 'play-card-title', p.value),
-      el('p', 'play-card-sub', p.kind)
-    );
-    row.append(left, right);
-    card.appendChild(row);
-    els.prizesList.appendChild(card);
+async function loadOrganizers() {
+  const params = new URLSearchParams();
+  const q = String(els.storeSearch?.value || '').trim();
+  if (q) params.set('q', q);
+  if (activeFormatChip && activeFormatChip !== 'Todos') {
+    params.set('format', activeFormatChip.toLowerCase());
+  }
+  const qs = params.toString();
+  const { ok, data } = await apiFetch(`/api/player/organizers${qs ? `?${qs}` : ''}`);
+  if (!ok || !data?.ok) return;
+  linkedStoresData = Array.isArray(data.linkedStores) ? data.linkedStores : [];
+  directoryOrganizers = Array.isArray(data.organizers) ? data.organizers : [];
+  if (!openStoreSlug && directoryOrganizers.length > 0) {
+    openStoreSlug = directoryOrganizers[0].slug || '';
+  }
+  renderHome();
+  renderStores();
+  renderPrizes();
+}
+
+async function toggleStoreLink(slug, currentlyJoined) {
+  if (!slug) return;
+  const { ok, data } = await apiFetch(`/api/player/organizers/${encodeURIComponent(slug)}/join`, {
+    method: currentlyJoined ? 'DELETE' : 'POST',
+  });
+  if (!ok) {
+    showToast(data?.error || 'No se pudo actualizar la vinculación con la tienda.');
+    return;
+  }
+  showToast(
+    currentlyJoined
+      ? 'Has salido de esta tienda.'
+      : 'Vinculado a la tienda. Ya puedes unirte en un toque.'
+  );
+  await loadOrganizers();
+}
+
+async function joinTournamentFromStore(tournamentId, source = 'store_directory') {
+  const { ok, data } = await apiFetch(`/api/player/tournaments/${encodeURIComponent(tournamentId)}/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ source }),
+  });
+  if (!ok) {
+    showToast(data?.error || 'No se pudo completar la inscripción.');
+    return;
+  }
+  showToast(
+    data.alreadyJoined
+      ? 'Ya estabas inscrito en este torneo.'
+      : data.autoJoined
+        ? 'Unido automáticamente desde tu tienda.'
+        : 'Plaza confirmada en el torneo.'
+  );
+  await Promise.all([loadRegistrations(), loadOrganizers()]);
+}
+
+async function checkInTournament(tournamentId) {
+  const { ok, data } = await apiFetch(`/api/player/tournaments/${encodeURIComponent(tournamentId)}/check-in`, {
+    method: 'POST',
+  });
+  if (!ok) {
+    showToast(data?.error || 'No se pudo completar el check-in.');
+    return;
+  }
+  showToast(data.alreadyCheckedIn ? 'Ya tenías check-in confirmado.' : 'Check-in confirmado. ¡Suerte en las rondas!');
+  closeDetailSheet();
+  await Promise.all([loadRegistrations(), loadOrganizers()]);
+}
+
+async function leaveTournament(tournamentId) {
+  const { ok, data } = await apiFetch(`/api/player/tournaments/${encodeURIComponent(tournamentId)}/register`, {
+    method: 'DELETE',
+  });
+  if (!ok) {
+    showToast(data?.error || 'No se pudo salir del torneo.');
+    return;
+  }
+  showToast(data.dropped ? 'Te has retirado (drop) del torneo.' : 'Has liberado tu plaza.');
+  closeDetailSheet();
+  await Promise.all([loadRegistrations(), loadOrganizers()]);
+}
+
+function setQrPreview(msg = '', kind = '') {
+  if (!els.qrPreview) return;
+  if (!msg) {
+    els.qrPreview.textContent = '';
+    els.qrPreview.classList.add('hidden');
+    return;
+  }
+  els.qrPreview.textContent = msg;
+  els.qrPreview.className = `play-qr-preview${kind ? ` is-${kind}` : ''}`;
+}
+
+function loadJsQr() {
+  if (typeof window.jsQR === 'function') return Promise.resolve(window.jsQR);
+  if (jsqrLoadPromise) return jsqrLoadPromise;
+  jsqrLoadPromise = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = '/play/vendor/jsqr.js';
+    s.async = true;
+    s.onload = () => {
+      if (typeof window.jsQR === 'function') resolve(window.jsQR);
+      else reject(new Error('jsQR no disponible'));
+    };
+    s.onerror = () => reject(new Error('No se pudo cargar el lector QR local'));
+    document.head.appendChild(s);
+  });
+  return jsqrLoadPromise;
+}
+
+function stopCamera() {
+  qrScanActive = false;
+  if (qrRafId) {
+    cancelAnimationFrame(qrRafId);
+    qrRafId = null;
+  }
+  if (qrStream) {
+    for (const track of qrStream.getTracks()) {
+      track.stop();
+    }
+    qrStream = null;
+  }
+  if (els.qrVideo) {
+    els.qrVideo.srcObject = null;
+    els.qrVideo.classList.add('hidden');
+  }
+  els.qrScanline?.classList.add('hidden');
+  els.qrGlyph?.classList.remove('hidden');
+  if (els.qrCameraBtn) els.qrCameraBtn.textContent = 'Activar cámara';
+}
+
+async function handleJoinByCode(rawCode, source = 'code') {
+  const code = String(rawCode || '').trim();
+  if (!code || qrBusy) return;
+  qrBusy = true;
+  setQrPreview('Buscando torneo…', '');
+  try {
+    const { ok, data } = await apiFetch('/api/player/join-by-code', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, source }),
+    });
+    if (!ok || !data?.ok) {
+      setQrPreview(data?.error || 'Código inválido o torneo no disponible.', 'error');
+      return;
+    }
+    stopCamera();
+    if (els.codeInput) els.codeInput.value = '';
+    const msg = data.alreadyJoined
+      ? `Ya estabas inscrito en ${data.tournament?.name || 'el torneo'}.`
+      : `Te has unido a ${data.tournament?.name || 'el torneo'} (${data.codeFormatted || data.code}).`;
+    setQrPreview(msg, 'ok');
+    showToast(msg);
+    await Promise.all([loadRegistrations(), loadOrganizers()]);
+    closeQrSheet();
+    setActiveTab('tournaments');
+    setTournamentSubtab('upcoming');
+    if (data.tournament) {
+      openDetailSheet(data.tournament, { registration: data.registration || { status: 'registered' } });
+    }
+  } finally {
+    qrBusy = false;
+  }
+}
+
+async function startCameraScanner() {
+  if (qrScanActive) {
+    stopCamera();
+    return;
+  }
+  setQrPreview('');
+  if (!navigator.mediaDevices?.getUserMedia) {
+    if (els.qrStatus) {
+      els.qrStatus.textContent = 'Tu navegador no permite usar la cámara aquí. Introduce el código único debajo.';
+    }
+    return;
+  }
+  try {
+    qrStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' } },
+      audio: false,
+    });
+    if (els.qrVideo) {
+      els.qrVideo.srcObject = qrStream;
+      await els.qrVideo.play();
+      els.qrVideo.classList.remove('hidden');
+    }
+    els.qrGlyph?.classList.add('hidden');
+    els.qrScanline?.classList.remove('hidden');
+    if (els.qrCameraBtn) els.qrCameraBtn.textContent = 'Detener cámara';
+    if (els.qrStatus) els.qrStatus.textContent = 'Apunta al código QR del torneo…';
+    qrScanActive = true;
+
+    let detector = null;
+    if ('BarcodeDetector' in window) {
+      try {
+        detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+      } catch {
+        detector = null;
+      }
+    }
+    let jsqrFn = null;
+    if (!detector) {
+      try {
+        jsqrFn = await loadJsQr();
+      } catch {
+        stopCamera();
+        if (els.qrStatus) {
+          els.qrStatus.textContent = 'No se pudo iniciar el lector QR. Escribe el código de 6 caracteres.';
+        }
+        return;
+      }
+    }
+
+    const canvas = els.qrCanvas;
+    const ctx = canvas ? canvas.getContext('2d', { willReadFrequently: true }) : null;
+
+    const scanFrame = async () => {
+      if (!qrScanActive || !els.qrVideo) return;
+      if (els.qrVideo.readyState >= 2) {
+        try {
+          let detected = '';
+          if (detector) {
+            const barcodes = await detector.detect(els.qrVideo);
+            if (barcodes && barcodes.length > 0) detected = barcodes[0].rawValue || '';
+          } else if (jsqrFn && canvas && ctx) {
+            const w = els.qrVideo.videoWidth;
+            const h = els.qrVideo.videoHeight;
+            if (w > 0 && h > 0) {
+              canvas.width = w;
+              canvas.height = h;
+              ctx.drawImage(els.qrVideo, 0, 0, w, h);
+              const imgData = ctx.getImageData(0, 0, w, h);
+              const hit = jsqrFn(imgData.data, w, h, { inversionAttempts: 'dontInvert' });
+              if (hit?.data) detected = hit.data;
+            }
+          }
+          if (detected) {
+            await handleJoinByCode(detected, 'qr');
+            return;
+          }
+        } catch {
+          // continue scanning next frame
+        }
+      }
+      qrRafId = requestAnimationFrame(scanFrame);
+    };
+    qrRafId = requestAnimationFrame(scanFrame);
+  } catch {
+    stopCamera();
+    if (els.qrStatus) {
+      els.qrStatus.textContent = 'Permiso de cámara denegado. Usa el código único de 6 caracteres debajo.';
+    }
   }
 }
 
@@ -642,6 +781,7 @@ function setActiveTab(tab) {
 
 function openQrSheet() {
   if (!els.qrDialog) return;
+  setQrPreview('');
   if (typeof els.qrDialog.showModal === 'function') {
     if (!els.qrDialog.open) els.qrDialog.showModal();
   } else {
@@ -650,6 +790,7 @@ function openQrSheet() {
 }
 
 function closeQrSheet() {
+  stopCamera();
   if (!els.qrDialog) return;
   if (typeof els.qrDialog.close === 'function' && els.qrDialog.open) {
     els.qrDialog.close();
@@ -658,18 +799,31 @@ function closeQrSheet() {
   }
 }
 
-function openDetailSheet(ev, { joined = false } = {}) {
-  if (!els.detailDialog) return;
-  els.detailFormat.textContent = ev.format;
-  els.detailTitle.textContent = ev.name;
-  els.detailOrganizer.textContent = `${ev.organizer}${ev.city ? ` · ${ev.city}` : ''}`;
+function openDetailSheet(ev, { registration = null, storeJoined = false } = {}) {
+  if (!els.detailDialog || !ev) return;
+  els.detailFormat.textContent = formatEventLabel(ev.format);
+  els.detailTitle.textContent = ev.name || 'Detalle del torneo';
+  els.detailOrganizer.textContent = [ev.organizationName, ev.zoneCode].filter(Boolean).join(' · ');
 
   els.detailMeta.textContent = '';
+  const stateLabel =
+    ev.status === 'closed'
+      ? 'Finalizado'
+      : registration?.status === 'checked_in'
+        ? 'Check-in OK'
+        : registration
+          ? 'Plaza confirmada'
+          : ev.status === 'in_progress'
+            ? 'En curso'
+            : 'Publicado';
+
   for (const [k, v] of [
-    ['Fecha y hora', ev.dateLabel],
-    ['Inscripción', ev.entryFee],
-    ['Plazas', ev.seats],
-    ['Estado', joined ? 'Plaza confirmada' : 'Publicado'],
+    ['Fecha', ev.playedAt || '—'],
+    ['Inscripción', formatMoney(ev.entryFee, ev.currency)],
+    ['Plazas', seatsLabel(ev)],
+    ['Sistema', scoringModeLabel(ev)],
+    ['Estado', stateLabel],
+    ['Ronda actual', ev.currentRound ? `Ronda ${ev.currentRound}` : 'Previa'],
   ]) {
     const cell = el('div', 'play-detail-cell');
     cell.append(el('span', '', k), el('strong', '', v));
@@ -677,20 +831,41 @@ function openDetailSheet(ev, { joined = false } = {}) {
   }
 
   els.detailPrizes.textContent = '';
-  for (const line of ev.prizes || []) {
-    els.detailPrizes.appendChild(el('div', 'play-detail-prize-row', line));
+  const prizes = Array.isArray(ev.publicPrizes) ? ev.publicPrizes : [];
+  if (prizes.length === 0) {
+    els.detailPrizes.appendChild(el('div', 'play-detail-prize-row', 'Premios por anunciar por la tienda.'));
+  } else {
+    for (const p of prizes) {
+      const label = [p.place, p.qty > 1 ? `${p.qty}×` : '', p.name || p.kind].filter(Boolean).join(' ');
+      els.detailPrizes.appendChild(el('div', 'play-detail-prize-row', label));
+    }
   }
 
-  els.detailCtaBtn.textContent = joined
-    ? 'Plaza confirmada (vista previa)'
-    : 'Apuntarse (vista previa)';
-  els.detailCtaBtn.onclick = () => {
-    showToast(
-      joined
-        ? 'Vista previa: la gestión de inscripciones llegará pronto.'
-        : 'Vista previa: la inscripción estará disponible próximamente.'
-    );
-  };
+  els.detailSecondaryBtn.classList.add('hidden');
+  els.detailSecondaryBtn.onclick = null;
+
+  if (ev.status === 'closed') {
+    els.detailCtaBtn.textContent = 'Torneo finalizado';
+    els.detailCtaBtn.disabled = true;
+    els.detailCtaBtn.onclick = null;
+  } else if (registration) {
+    els.detailCtaBtn.disabled = registration.status === 'checked_in';
+    els.detailCtaBtn.textContent =
+      registration.status === 'checked_in' ? 'Check-in confirmado ✓' : 'Hacer check-in';
+    els.detailCtaBtn.onclick =
+      registration.status === 'checked_in' ? null : () => checkInTournament(ev.id);
+
+    els.detailSecondaryBtn.textContent = ev.status === 'in_progress' ? 'Retirarme (drop)' : 'Liberar plaza';
+    els.detailSecondaryBtn.classList.remove('hidden');
+    els.detailSecondaryBtn.onclick = () => leaveTournament(ev.id);
+  } else {
+    els.detailCtaBtn.disabled = false;
+    els.detailCtaBtn.textContent = storeJoined ? 'Unirme automático' : 'Apuntarse al torneo';
+    els.detailCtaBtn.onclick = async () => {
+      closeDetailSheet();
+      await joinTournamentFromStore(ev.id, storeJoined ? 'store_auto' : 'store_directory');
+    };
+  }
 
   if (typeof els.detailDialog.showModal === 'function') {
     if (!els.detailDialog.open) els.detailDialog.showModal();
@@ -709,34 +884,39 @@ function closeDetailSheet() {
 }
 
 function showGate() {
+  stopCamera();
   activePlayer = null;
   els.shell.classList.add('hidden');
   els.gate.classList.remove('hidden');
 }
 
-function showShell(player) {
+async function showShell(player) {
   activePlayer = player;
+  myActiveTournamentId = player.activeTournamentId || null;
   els.userName.textContent = player.displayName || player.email || 'Jugador';
   els.gate.classList.add('hidden');
   els.shell.classList.remove('hidden');
-  renderHome();
-  renderTournaments();
   renderFormatChips();
-  renderStores();
-  renderPrizes();
   setActiveTab(activeTab);
+  await Promise.all([loadRegistrations(), loadOrganizers()]);
+
+  // Auto-resolve pending QR deep link (?code=XXXXXX) saved before Google sign-in
+  let pendingCode = '';
+  try {
+    pendingCode = sessionStorage.getItem(PENDING_CODE_KEY) || '';
+    if (pendingCode) sessionStorage.removeItem(PENDING_CODE_KEY);
+  } catch {
+    pendingCode = '';
+  }
+  if (pendingCode) {
+    openQrSheet();
+    if (els.codeInput) els.codeInput.value = pendingCode;
+    await handleJoinByCode(pendingCode, 'qr');
+  }
 }
 
 async function apiGetMe() {
-  const token = await playerAuth.getIdToken();
-  const res = await fetch('/api/player/me', {
-    headers: {
-      Accept: 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-  });
-  const data = await res.json().catch(() => null);
-  return { ok: res.ok, status: res.status, data };
+  return apiFetch('/api/player/me');
 }
 
 async function verifyPlayerSession() {
@@ -758,7 +938,7 @@ async function verifyPlayerSession() {
       return;
     }
     showGateError('');
-    showShell(data.player);
+    await showShell(data.player);
   } finally {
     verifyingSession = false;
   }
@@ -770,7 +950,25 @@ function bindDialogBackdropDismiss(dialogEl, closeFn) {
   });
 }
 
+function captureDeepLinkCode() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code') || params.get('join') || '';
+    if (code) {
+      sessionStorage.setItem(PENDING_CODE_KEY, code.trim());
+      params.delete('code');
+      params.delete('join');
+      const nextQs = params.toString();
+      const nextUrl = `${window.location.pathname}${nextQs ? `?${nextQs}` : ''}${window.location.hash}`;
+      window.history.replaceState(null, '', nextUrl);
+    }
+  } catch {
+    // ignore storage/history errors
+  }
+}
+
 async function boot() {
+  captureDeepLinkCode();
   try {
     applyTheme(localStorage.getItem(THEME_STORAGE_KEY) || 'chaos');
   } catch {
@@ -798,15 +996,28 @@ async function boot() {
     btn.addEventListener('click', () => setTournamentSubtab(btn.getAttribute('data-tournaments-tab')));
   }
 
+  els.storesRefreshBtn?.addEventListener('click', () => loadOrganizers());
+  els.storeSearch?.addEventListener('input', () => {
+    if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = setTimeout(() => loadOrganizers(), 250);
+  });
+
   els.qrBtn?.addEventListener('click', openQrSheet);
   els.quickQrBtn?.addEventListener('click', openQrSheet);
   els.qrCloseBtn?.addEventListener('click', closeQrSheet);
-  els.qrSimBtn?.addEventListener('click', () => {
-    showToast('Vista previa: el escáner QR se activará próximamente.');
+  els.qrDialog?.addEventListener('close', stopCamera);
+  els.qrCameraBtn?.addEventListener('click', startCameraScanner);
+  els.codeForm?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    handleJoinByCode(els.codeInput?.value || '', 'code');
   });
+
   els.detailCloseBtn?.addEventListener('click', closeDetailSheet);
   bindDialogBackdropDismiss(els.qrDialog, closeQrSheet);
   bindDialogBackdropDismiss(els.detailDialog, closeDetailSheet);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) stopCamera();
+  });
 
   els.logoutBtn?.addEventListener('click', async () => {
     await playerAuth.signOutUser();

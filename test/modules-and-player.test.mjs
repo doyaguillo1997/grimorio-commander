@@ -387,12 +387,14 @@ describe('Multi-Portal Runtime, /play Coming-Soon & /api/player/* Contracts', ()
       assert.equal(res.status, 200, `${route} must return 200`);
       assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow');
       assert.ok(res.headers.get('content-security-policy')?.includes("object-src 'none'"));
+      assert.ok(res.headers.get('permissions-policy')?.includes('camera=(self)'), `${route} must allow same-origin camera for QR scanner`);
       const html = await res.text();
       assert.ok(html.includes('viewport-fit=cover'), `${route} must set viewport-fit=cover`);
       assert.ok(html.includes('/play/play.js'), `${route} must load /play/play.js`);
       assert.ok(html.includes('Identificarse con Google'), `${route} must offer Google Sign-In`);
       assert.ok(html.includes('play-bottom-nav'), `${route} must include mobile bottom navigation`);
       assert.ok(html.includes('play-qr-dialog'), `${route} must include QR scanner dialog`);
+      assert.ok(html.includes('play-code-form'), `${route} must include unique tournament code form`);
       assert.ok(html.includes('play-store-search'), `${route} must include organizer search UI`);
       assert.ok(html.includes('play-records-grid'), `${route} must include personal records grid`);
       assert.ok(html.includes('play-prizes-list'), `${route} must include prizes list`);
@@ -402,6 +404,18 @@ describe('Multi-Portal Runtime, /play Coming-Soon & /api/player/* Contracts', ()
       assert.equal(/href=["']\/["']/.test(html), false);
       assert.equal(/<script(?![^>]*src=)/i.test(html), false);
     }
+
+    // Store & admin routes keep camera=() disabled
+    const storeHome = await fetch(`${baseUrl}/`);
+    assert.ok(storeHome.headers.get('permissions-policy')?.includes('camera=()'));
+    const adminHome = await fetch(`${baseUrl}/admin`);
+    assert.ok(adminHome.headers.get('permissions-policy')?.includes('camera=()'));
+
+    // Local jsQR vendor bundle is served under /play/vendor/jsqr.js with noindex and camera=(self)
+    const jsqrRes = await fetch(`${baseUrl}/play/vendor/jsqr.js`);
+    assert.equal(jsqrRes.status, 200);
+    assert.equal(jsqrRes.headers.get('x-robots-tag'), 'noindex, nofollow');
+    assert.ok(jsqrRes.headers.get('content-type')?.includes('javascript'));
 
     for (const storeRoute of ['/store', '/store/']) {
       const res = await fetch(`${baseUrl}${storeRoute}`);
@@ -428,16 +442,19 @@ describe('Multi-Portal Runtime, /play Coming-Soon & /api/player/* Contracts', ()
     assert.equal(await rawStatus('/play/%2e%2e/index.html'), 403);
     assert.equal(await rawStatus('/admin/%2e%2e/index.html'), 403);
 
-    // Frontend hygiene, no camera calls, no leagues/per-store rankings, and no cross-links
+    // Frontend hygiene, camera only in /play/play.js, no leagues/per-store rankings, no innerHTML, and no cross-links
     for (const file of ['public/play/index.html', 'public/play/play.css', 'public/play/play.js']) {
       const content = fs.readFileSync(file, 'utf8');
       assert.equal(/% margen/i.test(content), false, `Forbidden "% margen" in ${file}`);
       assert.equal(/eldar/i.test(content), false, `Forbidden "eldar" in ${file}`);
       assert.equal(/<input[^>]*type=["']date["']/i.test(content), false, `Forbidden type="date" in ${file}`);
       assert.equal(content.includes('/admin'), false, `Play file ${file} must not link to /admin`);
-      assert.equal(/getUserMedia|mediaDevices/i.test(content), false, `Play file ${file} must not access camera`);
       assert.equal(/ligas?\s+activas?|clasificaci[oó]n\s+en\s+cada\s+tienda/i.test(content), false, `Play file ${file} must exclude leagues/store rankings`);
       assert.equal(/innerHTML/i.test(content), false, `Play file ${file} must avoid innerHTML`);
+    }
+    for (const file of ['public/index.html', 'public/app.js', 'public/admin/index.html', 'public/admin/admin.js']) {
+      const content = fs.readFileSync(file, 'utf8');
+      assert.equal(/getUserMedia|mediaDevices/i.test(content), false, `Non-play file ${file} must not access camera`);
     }
 
     const playJs = fs.readFileSync('public/play/play.js', 'utf8');
@@ -549,7 +566,7 @@ describe('Multi-Portal Runtime, /play Coming-Soon & /api/player/* Contracts', ()
     }
   });
 
-  it('exposes honest /api/player/* contracts with 200 status, 401/200 me, 501 coming-soon, 405 methods & 404 unknown', async () => {
+  it('exposes Fase 1 /api/player/* contracts with 200 status, 401/200 auth gates, 405 methods & 404 unknown', async () => {
     const statusRes = await fetch(`${baseUrl}/api/player/status`);
     assert.equal(statusRes.status, 200);
     assert.equal(statusRes.headers.get('x-robots-tag'), 'noindex, nofollow');
@@ -561,25 +578,29 @@ describe('Multi-Portal Runtime, /play Coming-Soon & /api/player/* Contracts', ()
     assert.equal(statusBody.enabled, true);
     assert.equal(statusBody.authEnabled, true);
     assert.equal(statusBody.registrationAllowed, false);
-    assert.ok(Array.isArray(statusBody.endpoints) && statusBody.endpoints.length >= 6);
+    assert.ok(Array.isArray(statusBody.endpoints) && statusBody.endpoints.length >= 10);
     assert.equal(statusBody.endpoints.find((e) => e.path === '/api/player/me')?.status, 'active');
+    assert.equal(statusBody.endpoints.find((e) => e.path === '/api/player/join-by-code')?.status, 'active');
 
-    const comingSoonChecks = [
-      ['GET', '/api/player/profile', 'player_auth_disabled'],
-      ['PUT', '/api/player/profile', 'player_auth_disabled'],
-      ['GET', '/api/player/tournaments', 'player_module_coming_soon'],
-      ['GET', '/api/player/tournaments/event-123', 'player_module_coming_soon'],
-      ['GET', '/api/player/registrations', 'player_auth_disabled'],
-      ['POST', '/api/player/tournaments/event-123/register', 'player_auth_disabled'],
-      ['DELETE', '/api/player/tournaments/event-123/register', 'player_auth_disabled'],
+    const authProtectedChecks = [
+      ['GET', '/api/player/profile'],
+      ['PUT', '/api/player/profile'],
+      ['GET', '/api/player/organizers'],
+      ['POST', '/api/player/organizers/la-forja/join'],
+      ['GET', '/api/player/tournaments'],
+      ['GET', '/api/player/tournaments/event-123'],
+      ['GET', '/api/player/join-code/K7M9P2'],
+      ['POST', '/api/player/join-by-code'],
+      ['GET', '/api/player/registrations'],
+      ['POST', '/api/player/tournaments/event-123/register'],
+      ['POST', '/api/player/tournaments/event-123/check-in'],
+      ['DELETE', '/api/player/tournaments/event-123/register'],
     ];
-    for (const [method, path, expectedCode] of comingSoonChecks) {
+    for (const [method, path] of authProtectedChecks) {
       const res = await fetch(`${baseUrl}${path}`, { method });
-      assert.equal(res.status, 501, `${method} ${path} must return 501`);
+      assert.equal(res.status, 401, `${method} ${path} must return 401 without token`);
       const body = await res.json();
       assert.equal(body.ok, false);
-      assert.equal(body.module, 'player');
-      assert.equal(body.code, expectedCode);
     }
 
     const methodChecks = [
@@ -589,6 +610,8 @@ describe('Multi-Portal Runtime, /play Coming-Soon & /api/player/* Contracts', ()
       ['DELETE', '/api/player/tournaments', 'GET'],
       ['POST', '/api/player/tournaments/event-123', 'GET'],
       ['GET', '/api/player/tournaments/event-123/register', 'POST, DELETE'],
+      ['GET', '/api/player/tournaments/event-123/check-in', 'POST'],
+      ['GET', '/api/player/join-by-code', 'POST'],
     ];
     for (const [method, path, allow] of methodChecks) {
       const res = await fetch(`${baseUrl}${path}`, { method });
@@ -811,6 +834,7 @@ describe('Module Isolation: SERVICE_MODULES, players/{uid} Guard & Scoped Auth C
       assert.equal(playPage.status, 404);
       assert.equal(playPage.headers.get('x-robots-tag'), 'noindex, nofollow');
       assert.equal((await fetch(`${url}/play/play.js`)).status, 404);
+      assert.equal((await fetch(`${url}/play/vendor/jsqr.js`)).status, 404);
       assert.equal((await fetch(`${url}/api/player/status`)).status, 404);
       assert.equal((await fetch(`${url}/api/tournaments`)).status, 404);
     } finally {
