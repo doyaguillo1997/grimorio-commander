@@ -1,6 +1,6 @@
 import { getIdToken, initFirebaseAuth } from './auth.js';
+import { fetchPublicConfig, getCachedPublicConfig } from './storage.js';
 
-const PUBLIC_CONFIG_CACHE_KEY = 'topcut:public-config:v1';
 const POLL_INTERVAL_MS = 15_000;
 
 const titleEl = document.getElementById('qr-display-title');
@@ -59,33 +59,6 @@ function stopPolling() {
     clearInterval(pollTimer);
     pollTimer = null;
   }
-}
-
-function readCachedConfig() {
-  try {
-    const raw = localStorage.getItem(PUBLIC_CONFIG_CACHE_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-}
-
-function saveCachedConfig(cfg) {
-  try {
-    if (cfg && typeof cfg === 'object') {
-      localStorage.setItem(PUBLIC_CONFIG_CACHE_KEY, JSON.stringify(cfg));
-    }
-  } catch {
-    // ignore storage errors
-  }
-}
-
-async function fetchPublicConfig() {
-  const res = await fetch('/api/config', { cache: 'no-store' });
-  if (!res.ok) return null;
-  const data = await res.json();
-  saveCachedConfig(data);
-  return data;
 }
 
 async function loadQr() {
@@ -176,13 +149,13 @@ const bootFailSafe = setTimeout(finishAuthBoot, 8000);
     return;
   }
 
-  const cached = readCachedConfig();
+  const cached = getCachedPublicConfig();
   const configPromise = fetchPublicConfig().catch(() => null);
-  const cfg = cached?.firebaseConfig ? cached : await configPromise;
-  if (cached?.firebaseConfig) configPromise.catch(() => null);
+  const cfg = cached?.firebase ? cached : await configPromise;
+  if (cached?.firebase) configPromise.catch(() => null);
 
-  if (cfg?.firebaseConfig) {
-    await initFirebaseAuth(cfg.firebaseConfig).catch(() => null);
+  if (cfg?.firebase) {
+    await initFirebaseAuth(cfg.firebase).catch(() => null);
   }
   clearTimeout(bootFailSafe);
   finishAuthBoot();
