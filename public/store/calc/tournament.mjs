@@ -11,6 +11,7 @@ import {
   normalizeProfitMode,
   getPlaceMultiplier,
   formatMoney,
+  resolveActiveTierCutoff,
 } from "./primitives.mjs";
 import {
   calcPayouts,
@@ -74,12 +75,14 @@ export function calcTournament(input = {}) {
     return 'other';
   };
 
+  const activeTierCutoff = resolveActiveTierCutoff(rawPrizes, players);
+
   const prizeItems = rawPrizes.map((prize) => {
     const qty = Math.max(1, Math.floor(toNum(prize?.qty) ?? 1));
     const placeMultiplier = getPlaceMultiplier(prize?.place, players);
     const totalQty = qty * placeMultiplier;
     const minPlayers = Math.max(0, Math.floor(toNum(prize?.minPlayers) ?? 0));
-    const active = minPlayers <= 0 || players >= minPlayers;
+    const active = minPlayers === activeTierCutoff;
     const { unitPrice, priceSource, priceKey, marketPrice } = calcPrizeUnitPrice(prize, currency);
     const lineTotal = round2(unitPrice * totalQty);
     const marketUnit = marketPrice;
@@ -188,6 +191,7 @@ export function calcTournament(input = {}) {
   const tierScenarios = [];
   if (!input._skipTiers && tierCutoffs.length > 0) {
     let prevPlayers = basePlayers;
+    let prevTierTotalCost = baseTotalCost;
     for (const n of tierCutoffs) {
       const added = prizeItems.filter((i) => i.minPlayers === n);
       const itemQtyAtN = (i) => i.qty * getPlaceMultiplier(i.place, n);
@@ -196,21 +200,22 @@ export function calcTournament(input = {}) {
       const addedItems = added.reduce((s, i) => s + itemQtyAtN(i), 0);
       const addedCost = round2(added.reduce((s, i) => s + itemCostAtN(i), 0));
       const addedMarket = round2(added.reduce((s, i) => s + itemMarketAtN(i), 0));
-      const activeAtN = prizeItems.filter((i) => i.minPlayers <= n);
+      const effectiveCutoffAtN = resolveActiveTierCutoff(prizeItems, n);
+      const activeAtN = prizeItems.filter((i) => i.minPlayers === effectiveCutoffAtN);
       const tierPrizeCost = round2(activeAtN.reduce((s, i) => s + itemCostAtN(i), 0));
       const tierPrizeMarket = round2(activeAtN.reduce((s, i) => s + itemMarketAtN(i), 0));
       const tierLimitedCost = round2(limitedMaterialPerPlayer * n);
       const tierTotalCost = round2(tierPrizeCost + extraCosts + tierLimitedCost);
       const deltaPlayers = Math.max(0, n - prevPlayers);
-      const addedLimitedCost = round2(limitedMaterialPerPlayer * deltaPlayers);
+      const deltaTotalCost = round2(tierTotalCost - prevTierTotalCost);
       const incrementalRevenue = round2(deltaPlayers * entryFee);
-      const incrementalBalance = round2(incrementalRevenue - addedCost - addedLimitedCost);
+      const incrementalBalance = round2(incrementalRevenue - deltaTotalCost);
       const totalRevenue = round2(n * entryFee);
       const netProfit = round2(totalRevenue - tierTotalCost);
       const coveredByIncrement =
         n > prevPlayers
-          ? addedCost + addedLimitedCost <= incrementalRevenue + 1e-9
-          : addedCost + addedLimitedCost <= 1e-9;
+          ? deltaTotalCost <= incrementalRevenue + 1e-9
+          : deltaTotalCost <= 1e-9;
       const coversTotalCost = netProfit >= -1e-9;
       const isCovered = coversTotalCost && coveredByIncrement;
 
@@ -234,6 +239,7 @@ export function calcTournament(input = {}) {
         isCovered,
       });
       prevPlayers = Math.max(prevPlayers, n);
+      prevTierTotalCost = tierTotalCost;
     }
   }
 
@@ -324,6 +330,7 @@ export function calcTournament(input = {}) {
     feelGoodPct,
     estimatedWinners,
     payouts,
+    activeTierCutoff,
     tierCutoffs,
     tierScenarios,
     profitAdvice,
@@ -411,6 +418,17 @@ export function buildTournamentRecord(payload = {}) {
           limitedExtraPerPlayer: toNum(rawConfig.limitedExtraPerPlayer) ?? 0,
         }
       : {}),
+    ...(Array.isArray(rawConfig.tierTargets) && rawConfig.tierTargets.length > 0
+      ? {
+          tierTargets: [
+            ...new Set(
+              rawConfig.tierTargets
+                .map((n) => Math.floor(toNum(n) ?? 0))
+                .filter((n) => n > 0)
+            ),
+          ].sort((a, b) => a - b),
+        }
+      : {}),
     prizes,
   };
 
@@ -439,6 +457,10 @@ export function buildTournamentRecord(payload = {}) {
     estimatedWinners: res.estimatedWinners,
     raffleUnits: res.payouts.raffleUnits,
     costMix: res.costMix,
+    hasTiers: res.tierCutoffs.length > 0,
+    tierCutoffs: res.tierCutoffs,
+    activeTierCutoff: res.activeTierCutoff,
+    reachedTier: res.activeTierCutoff > 0,
   };
 
   return {
@@ -505,6 +527,13 @@ export function calcTemporalInsights(records = [], currency = 'eur') {
   let sumFeelGoodPct = 0;
   let underBreakEvenCount = 0;
   let sumAttendanceDelta = 0;
+  let withTiersCount = 0;
+  let withoutTiersCount = 0;
+  let reachedTierCount = 0;
+  let playersWithTiers = 0;
+  let playersWithoutTiers = 0;
+  let deltaWithTiers = 0;
+  let deltaWithoutTiers = 0;
 
   for (const rec of matching) {
     const metrics = rec.metrics || calcTournament(rec.config || rec);
@@ -514,6 +543,34 @@ export function calcTemporalInsights(records = [], currency = 'eur') {
       Math.floor(toNum(rec.plannedPlayers) ?? toNum(rec.config?.players) ?? players)
     );
     const attendanceDelta = players - plannedPlayers;
+    const recPrizes = Array.isArray(rec.config?.prizes) ? rec.config.prizes : [];
+    const recTierCutoffs = Array.isArray(metrics.tierCutoffs)
+      ? metrics.tierCutoffs
+      : [
+          ...new Set(
+            [
+              ...recPrizes.map((p) => Math.max(0, Math.floor(toNum(p?.minPlayers) ?? 0))),
+              ...(Array.isArray(rec.config?.tierTargets)
+                ? rec.config.tierTargets.map((n) => Math.floor(toNum(n) ?? 0))
+                : []),
+            ].filter((n) => n > 0)
+          ),
+        ].sort((a, b) => a - b);
+    const hasTiers = typeof metrics.hasTiers === 'boolean' ? metrics.hasTiers : recTierCutoffs.length > 0;
+    const activeTierCutoff = Number.isFinite(metrics.activeTierCutoff)
+      ? metrics.activeTierCutoff
+      : resolveActiveTierCutoff(recPrizes, players);
+    const reachedTier = hasTiers && activeTierCutoff > 0;
+    if (hasTiers) {
+      withTiersCount += 1;
+      playersWithTiers += players;
+      deltaWithTiers += attendanceDelta;
+      if (reachedTier) reachedTierCount += 1;
+    } else {
+      withoutTiersCount += 1;
+      playersWithoutTiers += players;
+      deltaWithoutTiers += attendanceDelta;
+    }
     const playedAt = String(rec.playedAt ?? '');
     const month = playedAt.slice(0, 7);
     const format = String(rec.format ?? rec.config?.format ?? 'other').toLowerCase();
@@ -598,6 +655,10 @@ export function calcTemporalInsights(records = [], currency = 'eur') {
       playerReturnPct: round2(playerReturnPct),
       feelGoodPct: round2(feelGoodPct),
       savings: round2(savings),
+      hasTiers,
+      tierCutoffs: recTierCutoffs,
+      activeTierCutoff,
+      reachedTier,
     });
 
     if (!monthMap.has(month)) {
@@ -710,8 +771,37 @@ export function calcTemporalInsights(records = [], currency = 'eur') {
     }))
     .sort((a, b) => b.totalNetProfit - a.totalNetProfit);
 
+  const avgPlayersWithTiers = withTiersCount > 0 ? round2(playersWithTiers / withTiersCount) : 0;
+  const avgPlayersWithoutTiers =
+    withoutTiersCount > 0 ? round2(playersWithoutTiers / withoutTiersCount) : 0;
+  const tierImpact = {
+    withTiersCount,
+    withoutTiersCount,
+    reachedTierCount,
+    avgPlayersWithTiers,
+    avgPlayersWithoutTiers,
+    liftPlayers:
+      withTiersCount > 0 && withoutTiersCount > 0
+        ? round2(avgPlayersWithTiers - avgPlayersWithoutTiers)
+        : null,
+    avgDeltaWithTiers: withTiersCount > 0 ? round2(deltaWithTiers / withTiersCount) : 0,
+    avgDeltaWithoutTiers: withoutTiersCount > 0 ? round2(deltaWithoutTiers / withoutTiersCount) : 0,
+  };
+
   const recommendations = [];
   if (tournamentCount > 0) {
+    if (withTiersCount > 0) {
+      if (tierImpact.liftPlayers !== null) {
+        const sign = tierImpact.liftPlayers > 0 ? '+' : '';
+        recommendations.push(
+          `Tramos de premios: ${withTiersCount} torneo(s) con tramos promedian ${avgPlayersWithTiers} jug. (${sign}${tierImpact.liftPlayers} vs sin tramos) y ${reachedTierCount}/${withTiersCount} alcanzaron un tramo.`
+        );
+      } else {
+        recommendations.push(
+          `Tramos de premios: ${reachedTierCount} de ${withTiersCount} torneo(s) con tramos alcanzaron un tramo superior (media: ${avgPlayersWithTiers} jug.).`
+        );
+      }
+    }
     const bestByPlayer = [...byFormat].sort((a, b) => b.profitPerPlayer - a.profitPerPlayer)[0];
     if (bestByPlayer) {
       recommendations.push(
@@ -764,6 +854,7 @@ export function calcTemporalInsights(records = [], currency = 'eur') {
     byMonth,
     byFormat,
     prizeMix,
+    tierImpact,
     recommendations: recommendations.slice(0, 5),
   };
 }

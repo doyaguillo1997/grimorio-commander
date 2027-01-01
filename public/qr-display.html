@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Acceso al torneo · TopCut</title>
+    <link rel="preconnect" href="https://www.gstatic.com" crossorigin />
+    <script src="/boot-guard.js"></script>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body class="qr-display-body">
+    <main class="surface-card qr-display-shell" aria-label="Pantalla de acceso al torneo">
+      <div class="qr-display-head">
+        <span class="app-hero-eyebrow">TopCut · Únete al torneo</span>
+        <h1 id="qr-display-title" class="qr-display-title">Cargando…</h1>
+        <span id="qr-display-meta" class="qr-display-meta"></span>
+      </div>
+
+      <p id="qr-display-status" class="qr-display-status hidden" role="status" aria-live="polite"></p>
+
+      <div id="qr-display-stage" class="qr-fs-stage hidden">
+        <div class="qr-display-qr-frame">
+          <div id="qr-display-svg" class="qr-display-qr-svg" aria-label="Código QR para unirse al torneo"></div>
+        </div>
+        <div class="qr-display-code-box">
+          <span class="field-hint">Código único</span>
+          <strong id="qr-display-code" class="qr-display-code">------</strong>
+        </div>
+      </div>
+
+      <div class="qr-display-actions">
+        <button type="button" id="qr-display-fs-btn" class="mac-btn mac-btn-primary">Pantalla completa</button>
+        <button type="button" id="qr-display-refresh-btn" class="mac-btn mac-btn-secondary">Actualizar</button>
+      </div>
+    </main>
+    <script type="module" src="/qr-display.js"></script>
+  </body>
+</html>

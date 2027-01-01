@@ -6,6 +6,7 @@ import {
   normalizeProfitMode,
   getPlaceMultiplier,
   formatMoney,
+  resolveActiveTierCutoff,
 } from "./primitives.mjs";
 
 export function calcCreditPotAvailable({
@@ -27,10 +28,11 @@ export function calcCreditPotAvailable({
   if (explicitNonVoucher !== null) {
     nonVoucherMarket = explicitNonVoucher;
   } else if (Array.isArray(prizes)) {
+    const activeCutoff = resolveActiveTierCutoff(prizes, nPlayers);
     for (const p of prizes) {
       if (!p || p.kind === 'voucher') continue;
       const mp = Math.max(0, Math.floor(toNum(p.minPlayers) ?? 0));
-      if (mp > nPlayers) continue;
+      if (mp !== activeCutoff) continue;
       const qty = Math.max(1, Math.floor(toNum(p.qty) ?? 1));
       const mult = getPlaceMultiplier(p.place, nPlayers);
       const { marketPrice } = calcPrizeUnitPrice(p, safeCurrency);

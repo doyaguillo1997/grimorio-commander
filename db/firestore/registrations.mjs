@@ -132,6 +132,9 @@ export function createRegistrationsRepo({ getDb, assertConnected, getOrganizatio
       if (!tSnap.exists) return null;
       const ev = normalizeDoc(tSnap.id, tSnap.data());
       if (String(ev.organizationId || '') !== orgId) return null;
+      if (normalizeTournamentStatus(ev.status, 'draft') === 'closed') {
+        throw makeHttpError(400, 'Un torneo finalizado no dispone de código de acceso.');
+      }
 
       const existingCode = normalizeJoinCode(ev.joinCode || '');
       if (existingCode) {
@@ -192,6 +195,8 @@ export function createRegistrationsRepo({ getDb, assertConnected, getOrganizatio
       }
 
       const prevCode = normalizeJoinCode(ev.joinCode || '');
+      const prevRef = prevCode ? getJoinCodeRef(prevCode) : null;
+      const prevSnap = prevRef ? await readDoc(prevRef) : null;
       const now = new Date().toISOString();
       const newCode = await reserveUniqueJoinCodeInTx(tx, db, {
         tournamentId: ev.id,
@@ -199,12 +204,13 @@ export function createRegistrationsRepo({ getDb, assertConnected, getOrganizatio
         now,
       });
 
-      if (prevCode && prevCode !== newCode) {
-        const prevRef = getJoinCodeRef(prevCode);
-        const prevSnap = await readDoc(prevRef);
-        if (prevSnap.exists && String(prevSnap.data()?.tournamentId || '') === ev.id) {
-          await deleteDoc(prevRef);
-        }
+      if (
+        prevRef &&
+        prevCode !== newCode &&
+        prevSnap?.exists &&
+        String(prevSnap.data()?.tournamentId || '') === ev.id
+      ) {
+        await deleteDoc(prevRef);
       }
 
       await writeDoc(tRef, { joinCode: newCode, updatedAt: now }, { merge: true });

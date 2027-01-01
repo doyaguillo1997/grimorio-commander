@@ -540,6 +540,15 @@ export function createTournamentsRepo({
       throw err;
     }
 
+    if (currentStatus === 'in_progress' && targetStatus === 'draft') {
+      const curRound = Math.max(0, Math.trunc(Number(eventDoc.currentRound) || 0));
+      if (curRound > 1) {
+        const err = new Error('Solo se puede volver a borrador durante la primera ronda.');
+        err.statusCode = 400;
+        throw err;
+      }
+    }
+
     const now = new Date().toISOString();
     const patch = {
       status: targetStatus,
@@ -547,7 +556,14 @@ export function createTournamentsRepo({
     };
     if (targetStatus === 'published' && !eventDoc.publishedAt) patch.publishedAt = now;
     if (targetStatus === 'in_progress' && !eventDoc.startedAt) patch.startedAt = now;
-    if (targetStatus === 'closed' && !eventDoc.closedAt) patch.closedAt = now;
+    if (currentStatus === 'in_progress' && targetStatus === 'draft') {
+      patch.currentRound = 0;
+      patch.startedAt = null;
+    }
+    if (targetStatus === 'closed') {
+      if (!eventDoc.closedAt) patch.closedAt = now;
+      patch.joinCode = null;
+    }
 
     if (currentRound !== undefined && currentRound !== null) {
       const parsedRound = Math.trunc(Number(currentRound));
@@ -562,6 +578,16 @@ export function createTournamentsRepo({
     await eventRef.set(patch, { merge: true });
 
     if (targetStatus === 'closed') {
+      const codeToDelete = normalizeJoinCode(eventDoc.joinCode || '');
+      if (codeToDelete) {
+        const codeRef = getDb().collection(TOURNAMENT_JOIN_CODES_COLLECTION).doc(codeToDelete);
+        const codeSnap = await codeRef.get();
+        if (codeSnap.exists && String(codeSnap.data()?.tournamentId || '') === String(eventDoc.id)) {
+          await codeRef.delete();
+        }
+      }
+      await clearActiveTournamentForParticipants(id, now);
+    } else if (currentStatus === 'in_progress' && targetStatus === 'draft') {
       await clearActiveTournamentForParticipants(id, now);
     }
 

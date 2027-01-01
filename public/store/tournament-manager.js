@@ -62,6 +62,7 @@ export function createTournamentManagerController({
   updateTournamentStatus,
   updateTournamentRules,
   updateTournamentVisibility,
+  getActiveWorkspaceUid = () => '',
   isStoreActivated = () => true,
   onEditTournamentInCreator,
   onOpenOrgProfile,
@@ -76,6 +77,51 @@ export function createTournamentManagerController({
   let storePlayers = [];
   let editPrizes = [];
   let pollTimer = null;
+  let activeSubtab = 'manage';
+
+  function clearQrState() {
+    activeQr = null;
+    if (els.mgrQrSvg) els.mgrQrSvg.textContent = '';
+    if (els.mgrJoinCode) els.mgrJoinCode.textContent = '------';
+    if (els.qrFsSvg) els.qrFsSvg.textContent = '';
+    if (els.qrFsCode) els.qrFsCode.textContent = '------';
+  }
+
+  function renderStepper(status) {
+    if (!els.mgrStepper) return;
+    const order = ['published', 'in_progress', 'closed'];
+    const currentIdx = order.indexOf(String(status || '').toLowerCase());
+    els.mgrStepper.querySelectorAll('.mgr-step').forEach((li, idx) => {
+      li.classList.toggle('is-done', currentIdx >= 0 && idx < currentIdx);
+      li.classList.toggle('is-current', idx === currentIdx);
+      li.classList.toggle('is-upcoming', currentIdx < 0 || idx > currentIdx);
+      if (idx === currentIdx) li.setAttribute('aria-current', 'step');
+      else li.removeAttribute('aria-current');
+    });
+  }
+
+  async function setManagerSubtab(nextTab) {
+    const tab = nextTab === 'join' ? 'join' : 'manage';
+    activeSubtab = tab;
+    els.mgrSubtabs?.querySelectorAll('[data-mgr-tab]').forEach((btn) => {
+      const isActive = btn.dataset.mgrTab === tab;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+    });
+    els.mgrPanelManage?.classList.toggle('hidden', tab !== 'manage');
+    els.mgrPanelJoin?.classList.toggle('hidden', tab !== 'join');
+    if (tab === 'join') {
+      if (activeId && activeTournament && activeTournament.status !== 'closed') {
+        const qrRes = await fetchTournamentQr(activeId);
+        if (activeSubtab !== 'join') return;
+        if (qrRes?.ok) activeQr = qrRes;
+        else showToast(qrRes?.error || 'No se pudo cargar el código QR.');
+        renderHeaderAndQr();
+      }
+    } else {
+      clearQrState();
+    }
+  }
 
   function setActiveTournamentId(id) {
     activeId = String(id || '').trim();
@@ -106,7 +152,8 @@ export function createTournamentManagerController({
     return [];
   }
 
-  function serializeEditablePrizes(rows) {
+  function serializeEditablePrizes(rows, currency = 'eur') {
+    const cur = String(currency || 'eur').toLowerCase() === 'usd' ? 'usd' : 'eur';
     return rows
       .filter((r) => String(r.name || '').trim() || String(r.place || '').trim())
       .map((r) => {
@@ -125,13 +172,18 @@ export function createTournamentManagerController({
           base.storeMarginPct =
             market > 0 ? Math.max(0, Math.min(95, Math.round((1 - cost / market) * 1000) / 10)) : 0;
         } else if (base.kind === 'card') {
+          const priceKey = base.finish === 'foil' ? `${cur}_foil` : cur;
           base.manualPrice = cost;
-          if (!base.prices) {
-            base.prices = { eur: market || null, eur_foil: null, usd: market || null, usd_foil: null };
-          }
+          base.marketValue = market;
+          base.prices =
+            base.prices && typeof base.prices === 'object'
+              ? { ...base.prices }
+              : { eur: null, eur_foil: null, usd: null, usd_foil: null };
+          base.prices[priceKey] = market;
         } else {
           base.marketValue = market;
           base.manualCost = cost;
+          base.manualPrice = cost;
         }
         return base;
       });
@@ -172,9 +224,11 @@ export function createTournamentManagerController({
       card.addEventListener('click', async () => {
         if (activeId === t.id) return;
         activeId = t.id;
+        clearQrState();
+        if (activeSubtab !== 'manage') await setManagerSubtab('manage');
         renderActiveList();
         renderSelector();
-        await loadActiveDetails({ includeQr: true });
+        await loadActiveDetails({ includeQr: false });
       });
       els.mgrActiveList.appendChild(card);
     }
@@ -303,7 +357,7 @@ export function createTournamentManagerController({
 
       const tdMarket = document.createElement('td');
       tdMarket.className = 'num';
-      const marketInp = makeInput('number', row._market, { cls: 'w-money', min: 0, step: 0.5 });
+      const marketInp = makeInput('number', row._market, { cls: 'w-money', min: 0, step: 'any' });
       marketInp.addEventListener('input', () => {
         row._market = Math.max(0, Number(marketInp.value) || 0);
         renderKpis();
@@ -312,7 +366,7 @@ export function createTournamentManagerController({
 
       const tdCost = document.createElement('td');
       tdCost.className = 'num';
-      const costInp = makeInput('number', row._cost, { cls: 'w-money', min: 0, step: 0.5 });
+      const costInp = makeInput('number', row._cost, { cls: 'w-money', min: 0, step: 'any' });
       costInp.addEventListener('input', () => {
         row._cost = Math.max(0, Number(costInp.value) || 0);
         renderKpis();
@@ -409,11 +463,22 @@ export function createTournamentManagerController({
       els.mgrStatusBadge.textContent = st.label;
     }
 
+    renderStepper(t.status);
+
+    const canRevertToDraft =
+      t.status === 'published' ||
+      (t.status === 'in_progress' && (Number(t.currentRound) || 0) <= 1);
     els.btnMgrPublish?.classList.toggle('hidden', t.status !== 'draft');
-    els.btnMgrDraft?.classList.toggle('hidden', t.status !== 'published');
+    els.btnMgrDraft?.classList.toggle('hidden', !canRevertToDraft);
     els.btnMgrStart?.classList.toggle('hidden', t.status !== 'published' && t.status !== 'draft');
     els.btnMgrClose?.classList.toggle('hidden', t.status === 'closed');
     if (els.btnMgrRegenQr) els.btnMgrRegenQr.disabled = t.status === 'closed';
+    if (els.btnMgrFullscreenQr) els.btnMgrFullscreenQr.disabled = t.status === 'closed';
+
+    if (els.mgrJoinTitle) els.mgrJoinTitle.textContent = t.name || 'Únete al torneo';
+    if (els.mgrJoinMeta) {
+      els.mgrJoinMeta.textContent = `${String(t.format || 'commander').toUpperCase()} · ${t.playedAt || ''}`;
+    }
 
     if (els.mgrEventTitle) els.mgrEventTitle.textContent = t.name || 'Jugadores inscritos';
     if (els.mgrEventMeta) {
@@ -421,7 +486,7 @@ export function createTournamentManagerController({
       els.mgrEventMeta.textContent = `${String(t.format || 'commander').toUpperCase()} · ${t.playedAt || ''} · ${capLabel}`;
     }
 
-    if (activeQr?.qrSvg) {
+    if (activeSubtab === 'join' && activeQr?.qrSvg) {
       renderSafeSvg(els.mgrQrSvg, activeQr.qrSvg);
       if (els.mgrJoinCode) els.mgrJoinCode.textContent = activeQr.joinCodeFormatted || activeQr.joinCode || '------';
     } else {
@@ -575,20 +640,21 @@ export function createTournamentManagerController({
     }
   }
 
-  async function loadActiveDetails({ includeQr = true } = {}) {
+  async function loadActiveDetails({ includeQr = false } = {}) {
     if (!activeId) return;
+    const shouldFetchQr = includeQr && activeSubtab === 'join';
     const tasks = [
       fetchTournamentById(activeId),
       fetchTournamentRegistrations(activeId),
       fetchStorePlayers(),
     ];
-    if (includeQr) tasks.push(fetchTournamentQr(activeId));
+    if (shouldFetchQr) tasks.push(fetchTournamentQr(activeId));
     const [tRes, rRes, spRes, qrRes] = await Promise.all(tasks);
 
     if (tRes?.ok && tRes.item) activeTournament = tRes.item;
     if (rRes?.ok) activeRegistrations = rRes.registrations || [];
     if (spRes?.ok) storePlayers = spRes.players || [];
-    if (includeQr && qrRes?.ok) activeQr = qrRes;
+    if (shouldFetchQr && qrRes?.ok) activeQr = qrRes;
 
     renderHeaderAndQr();
     renderStorePlayersSelect();
@@ -600,7 +666,9 @@ export function createTournamentManagerController({
   async function refreshManagerView({ preferredId = '' } = {}) {
     if (preferredId) activeId = String(preferredId).trim();
     const [listRes, org] = await Promise.all([listHistory({}), fetchOrganizationProfile()]);
-    tournaments = (listRes?.items || []).filter((t) => t.status !== 'closed');
+    tournaments = (listRes?.items || []).filter(
+      (t) => t.status === 'published' || t.status === 'in_progress'
+    );
 
     els.mgrUnlistBanner?.classList.toggle('hidden', Boolean(org?.listed && org?.slug));
 
@@ -609,7 +677,7 @@ export function createTournamentManagerController({
     els.mgrBody?.classList.toggle('hidden', !hasItems);
     if (!hasItems) {
       activeTournament = null;
-      activeQr = null;
+      clearQrState();
       activeRegistrations = [];
       editPrizes = [];
       renderActiveList();
@@ -618,19 +686,24 @@ export function createTournamentManagerController({
     }
 
     if (!activeId || !tournaments.some((t) => t.id === activeId)) {
-      const preferred = tournaments.find((t) => t.status === 'published' || t.status === 'in_progress');
-      activeId = (preferred || tournaments[0]).id;
+      activeId = tournaments[0].id;
+      clearQrState();
+      if (activeSubtab !== 'manage') await setManagerSubtab('manage');
     }
 
     renderActiveList();
     renderSelector();
-    await loadActiveDetails({ includeQr: true });
+    await loadActiveDetails({ includeQr: activeSubtab === 'join' });
   }
 
   async function changeStatus(nextStatus) {
     if (!activeId) return;
     const res = await updateTournamentStatus(activeId, nextStatus);
     if (!res.ok) return showToast(res.error);
+    if (nextStatus === 'closed' || nextStatus === 'draft') {
+      clearQrState();
+      await setManagerSubtab('manage');
+    }
     showToast(`Estado actualizado a ${STATUS_META[nextStatus]?.label || nextStatus}.`);
     await refreshManagerView({ preferredId: activeId });
     refreshHistoryCount?.();
@@ -651,13 +724,32 @@ export function createTournamentManagerController({
       clearInterval(pollTimer);
       pollTimer = null;
     }
+    clearQrState();
+    if (activeSubtab !== 'manage') {
+      activeSubtab = 'manage';
+      els.mgrSubtabs?.querySelectorAll('[data-mgr-tab]').forEach((btn) => {
+        const isActive = btn.dataset.mgrTab === 'manage';
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      });
+      els.mgrPanelManage?.classList.remove('hidden');
+      els.mgrPanelJoin?.classList.add('hidden');
+    }
   }
 
   // Event bindings
+  els.mgrSubtabs?.querySelectorAll('[data-mgr-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setManagerSubtab(btn.dataset.mgrTab);
+    });
+  });
+
   els.mgrTournamentSelect?.addEventListener('change', async () => {
     activeId = els.mgrTournamentSelect.value;
+    clearQrState();
+    if (activeSubtab !== 'manage') await setManagerSubtab('manage');
     renderActiveList();
-    await loadActiveDetails({ includeQr: true });
+    await loadActiveDetails({ includeQr: false });
   });
   els.mgrEditEntry?.addEventListener('input', renderKpis);
   els.mgrEditCapacity?.addEventListener('input', renderKpis);
@@ -696,7 +788,7 @@ export function createTournamentManagerController({
     if (!activeId || !activeTournament) return;
     const entryFee = Math.max(0, Number(els.mgrEditEntry?.value) || 0);
     const capacity = Math.max(0, Math.floor(Number(els.mgrEditCapacity?.value) || 0));
-    const prizes = serializeEditablePrizes(editPrizes);
+    const prizes = serializeEditablePrizes(editPrizes, activeTournament?.currency || 'eur');
     const btn = els.btnMgrSaveEdits;
     if (btn) {
       btn.disabled = true;
@@ -742,16 +834,10 @@ export function createTournamentManagerController({
   });
 
   els.btnMgrFullscreenQr?.addEventListener('click', () => {
-    if (!els.qrFullscreenDialog || !activeQr?.qrSvg) return;
-    if (els.qrFsTitle) els.qrFsTitle.textContent = activeTournament?.name || 'Únete al torneo';
-    if (els.qrFsMeta) {
-      els.qrFsMeta.textContent = `${String(activeTournament?.format || '').toUpperCase()} · ${activeTournament?.playedAt || ''}`;
-    }
-    if (els.qrFsCode) els.qrFsCode.textContent = activeQr.joinCodeFormatted || activeQr.joinCode;
-    renderSafeSvg(els.qrFsSvg, activeQr.qrSvg);
-    if (typeof els.qrFullscreenDialog.showModal === 'function') {
-      els.qrFullscreenDialog.showModal();
-    }
+    if (!activeId || activeTournament?.status === 'closed') return;
+    const wsId = String(getActiveWorkspaceUid?.() || '').trim();
+    const url = `/qr-display.html?id=${encodeURIComponent(activeId)}${wsId ? `&org=${encodeURIComponent(wsId)}` : ''}`;
+    window.open(url, '_blank', 'noopener');
   });
   els.qrFsClose?.addEventListener('click', () => els.qrFullscreenDialog?.close());
   els.qrFullscreenDialog?.addEventListener('click', (e) => {
@@ -863,5 +949,6 @@ export function createTournamentManagerController({
     refreshManagerView,
     startPolling,
     stopPolling,
+    clearQrState,
   };
 }

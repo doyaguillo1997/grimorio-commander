@@ -75,6 +75,21 @@ export function createInsightsController({
     renderFormatRanking(els.insightsFormatRanking, insights.byFormat || [], cur);
     renderPrizeMixChart(els.insightsPrizeMix, insights.prizeMix || {}, cur);
 
+    if (els.insightsTierImpact) {
+      const ti = insights.tierImpact || {};
+      if ((ti.withTiersCount || 0) === 0) {
+        els.insightsTierImpact.textContent =
+          'Sin torneos con tramos todavía. Añade tramos de premios en el creador para medir si atraen más inscritos.';
+      } else {
+        const liftTxt =
+          ti.liftPlayers !== null && ti.liftPlayers !== undefined
+            ? ` · Diferencia: ${ti.liftPlayers > 0 ? '+' : ''}${ti.liftPlayers} jug./torneo vs sin tramos (${ti.avgPlayersWithoutTiers} jug. en ${ti.withoutTiersCount})`
+            : '';
+        els.insightsTierImpact.textContent =
+          `Con tramos (${ti.withTiersCount}): ${ti.avgPlayersWithTiers} jug. de media · ${ti.reachedTierCount}/${ti.withTiersCount} alcanzaron un tramo superior${liftTxt}`;
+      }
+    }
+
     els.insightsRecommendations.textContent = '';
     const recs = Array.isArray(insights.recommendations) ? insights.recommendations : [];
     if (recs.length === 0) {

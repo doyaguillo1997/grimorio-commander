@@ -493,7 +493,7 @@ test('buildTournamentRecord and calcTournament preserve card condition, collecto
   assert.equal(rec.config.prizes[0].releasedAt, '1994-01-01');
 });
 
-test('calcTournament applies minPlayers tier cutoffs and stepped calcCostAtPlayers', () => {
+test('calcTournament applies minPlayers tier cutoffs (replacement) and stepped calcCostAtPlayers', () => {
   const prizes = [
     { id: 'base', kind: 'card', name: 'Base', qty: 1, prices: { eur: '20' } },
     { id: 't16', kind: 'card', name: 'Cut 16', qty: 1, minPlayers: 16, prices: { eur: '50' } },
@@ -501,6 +501,7 @@ test('calcTournament applies minPlayers tier cutoffs and stepped calcCostAtPlaye
   ];
   const r8 = calcTournament({ players: 8, currency: 'eur', profitMode: 'fixed', targetProfit: 20, extraCosts: 10, prizes });
   assert.equal(r8.prizeTotal, 20);
+  assert.equal(r8.activeTierCutoff, 0);
   assert.deepEqual(r8.tierCutoffs, [16, 32]);
   assert.equal(r8.tierScenarios.length, 2);
   assert.equal(r8.prizeItems[0].active, true);
@@ -508,17 +509,22 @@ test('calcTournament applies minPlayers tier cutoffs and stepped calcCostAtPlaye
   assert.equal(r8.prizeItems[2].active, false);
 
   const r16 = calcTournament({ players: 16, currency: 'eur', profitMode: 'fixed', targetProfit: 20, extraCosts: 10, prizes });
-  assert.equal(r16.prizeTotal, 70);
+  assert.equal(r16.prizeTotal, 50);
+  assert.equal(r16.activeTierCutoff, 16);
+  assert.equal(r16.prizeItems[0].active, false);
   assert.equal(r16.prizeItems[1].active, true);
   assert.equal(r16.prizeItems[2].active, false);
 
   const r32 = calcTournament({ players: 32, currency: 'eur', profitMode: 'fixed', targetProfit: 20, extraCosts: 10, prizes });
-  assert.equal(r32.prizeTotal, 170);
+  assert.equal(r32.prizeTotal, 100);
+  assert.equal(r32.activeTierCutoff, 32);
+  assert.equal(r32.prizeItems[0].active, false);
+  assert.equal(r32.prizeItems[1].active, false);
   assert.equal(r32.prizeItems[2].active, true);
 
   assert.equal(calcCostAtPlayers(r8.prizeItems, 10, 8), 30);
-  assert.equal(calcCostAtPlayers(r8.prizeItems, 10, 16), 80);
-  assert.equal(calcCostAtPlayers(r8.prizeItems, 10, 32), 180);
+  assert.equal(calcCostAtPlayers(r8.prizeItems, 10, 16), 60);
+  assert.equal(calcCostAtPlayers(r8.prizeItems, 10, 32), 110);
 });
 
 test('calcProfitTargetAdvice flags unrealistic profit target and ok target', () => {
@@ -738,8 +744,8 @@ test('buildCommanderExampleLists respects 100/85/75% budgets and RL toggle with 
 test('calcTournament keeps entryFee invariant across tiers and checks chained incremental coverage', () => {
   const prizes = [
     { id: 'base', kind: 'card', name: 'Base Prize', qty: 1, prices: { eur: '120' } },
-    { id: 't32', kind: 'card', name: 'Tier 32 Prize', qty: 1, minPlayers: 32, prices: { eur: '140' } },
-    { id: 't48', kind: 'card', name: 'Tier 48 Prize', qty: 1, minPlayers: 48, prices: { eur: '300' } },
+    { id: 't32', kind: 'card', name: 'Tier 32 Prize', qty: 1, minPlayers: 32, prices: { eur: '260' } },
+    { id: 't48', kind: 'card', name: 'Tier 48 Prize', qty: 1, minPlayers: 48, prices: { eur: '560' } },
   ];
 
   // Base 16 players, targetProfit 40, baseCost 120 => required 160 => entry 10 €
@@ -779,7 +785,7 @@ test('calcTournament keeps entryFee invariant across tiers and checks chained in
   assert.equal(s32.prevPlayers, 16);
   assert.equal(s32.deltaPlayers, 16);
   assert.equal(s32.incrementalRevenue, 160);
-  assert.equal(s32.addedCost, 140);
+  assert.equal(s32.prizeCost, 260);
   assert.equal(s32.incrementalBalance, 20);
   assert.equal(s32.isCovered, true);
 
@@ -787,7 +793,7 @@ test('calcTournament keeps entryFee invariant across tiers and checks chained in
   assert.equal(s48.prevPlayers, 32);
   assert.equal(s48.deltaPlayers, 16);
   assert.equal(s48.incrementalRevenue, 160);
-  assert.equal(s48.addedCost, 300);
+  assert.equal(s48.prizeCost, 560);
   assert.equal(s48.incrementalBalance, -140);
   assert.equal(s48.isCovered, false);
 });
@@ -1175,15 +1181,15 @@ test('R3: Participación scales getPlaceMultiplier, calcTournament, calcCostAtPl
   assert.equal(res.basePrizeTotal, 44);
   assert.equal(res.entryFee, 6);
 
-  // Tier scenario at 16 players: Sobre Promo scales to 16*3=48, Token Tier adds 16*1=16
+  // Tier scenario at 16 players replaces Base with Tier 16 (Token Tier: 16 * 1 = 16)
   const s16 = res.tierScenarios[0];
   assert.equal(s16.addedItems, 16);
   assert.equal(s16.addedCost, 16);
-  assert.equal(s16.prizeCost, 20 + 48 + 16);
+  assert.equal(s16.prizeCost, 16);
 
   // calcCostAtPlayers scales Participación both with precomputed prizeItems and raw items
   assert.equal(calcCostAtPlayers(res.prizeItems, 4, 10), 20 + 30 + 4);
-  assert.equal(calcCostAtPlayers(res.prizeItems, 4, 16), 20 + 48 + 16 + 4);
+  assert.equal(calcCostAtPlayers(res.prizeItems, 4, 16), 16 + 4);
   assert.equal(
     calcCostAtPlayers(
       [
@@ -1508,6 +1514,50 @@ test('Limited formats account for per-player material cost in calcTournament, br
   assert.equal(modern.isLimited, false);
   assert.equal(modern.limitedMaterialPerPlayer, 0);
   assert.equal(modern.limitedMaterialTotal, 0);
+
+  // Custom prize manualCost/marketValue never falls back to 0 and tierImpact measures attendance lift
+  const customUnit = calcPrizeUnitPrice({ kind: 'custom', manualCost: 8.5, marketValue: 12.37 }, 'eur');
+  assert.equal(customUnit.unitPrice, 8.5);
+  assert.equal(customUnit.marketPrice, 12.37);
+
+  const recWithTiers = buildTournamentRecord({
+    name: 'Con tramos',
+    playedAt: '2026-05-01',
+    format: 'modern',
+    plannedPlayers: 12,
+    actualPlayers: 20,
+    config: {
+      currency: 'eur',
+      profitMode: 'entry',
+      fixedEntryFee: 10,
+      prizes: [
+        { id: 'b', kind: 'custom', name: 'Base', qty: 1, minPlayers: 0, manualCost: 40, marketValue: 60 },
+        { id: 't16', kind: 'custom', name: 'Tramo 16', qty: 1, minPlayers: 16, manualCost: 80, marketValue: 120 },
+      ],
+    },
+  });
+  assert.equal(recWithTiers.metrics.prizeCost, 80);
+  assert.equal(recWithTiers.metrics.hasTiers, true);
+  assert.equal(recWithTiers.metrics.activeTierCutoff, 16);
+
+  const recNoTiers = buildTournamentRecord({
+    name: 'Sin tramos',
+    playedAt: '2026-05-02',
+    format: 'modern',
+    plannedPlayers: 12,
+    actualPlayers: 12,
+    config: {
+      currency: 'eur',
+      profitMode: 'entry',
+      fixedEntryFee: 10,
+      prizes: [{ id: 'b', kind: 'custom', name: 'Base', qty: 1, manualCost: 40, marketValue: 60 }],
+    },
+  });
+  const ins = calcTemporalInsights([recWithTiers, recNoTiers], 'eur');
+  assert.equal(ins.tierImpact.withTiersCount, 1);
+  assert.equal(ins.tierImpact.withoutTiersCount, 1);
+  assert.equal(ins.tierImpact.reachedTierCount, 1);
+  assert.equal(ins.tierImpact.liftPlayers, 8);
 
   // Record preserves limited config & metrics
   const rec = buildTournamentRecord({

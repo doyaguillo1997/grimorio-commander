@@ -505,13 +505,31 @@ describe('Fase 1 Tournament Joining E2E (QR, Unique Code, Store Auto-Join, Staff
     assert.equal(ci2Conflict.status, 409);
     assert.equal((await ci2Conflict.json()).code, 'active_tournament_conflict');
 
-    // Closing t1 releases P1's activeTournamentId so check-in to t2 succeeds!
+    // Closing t1 releases P1's activeTournamentId AND releases t1's joinCode!
     const closeT1 = await fetch(`${baseUrl}/api/tournaments/${t1.id}/status`, {
       method: 'PATCH',
       headers: storeH,
       body: JSON.stringify({ status: 'closed' }),
     });
     assert.equal(closeT1.status, 200);
+    const closedT1Body = await closeT1.json();
+    assert.equal(closedT1Body.item.joinCode, null);
+    assert.equal(
+      (await fetch(`${baseUrl}/api/tournaments/${t1.id}/qr`, { headers: storeH })).status,
+      400
+    );
+    assert.equal(
+      (await fetch(`${baseUrl}/api/player/join-code/${qrRegen.joinCode}`, { headers: p1H })).status,
+      404
+    );
+    assert.equal(await store.resolveTournamentByJoinCode(qrRegen.joinCode), null);
+
+    // Released code can be reused in tournamentJoinCodes (no lingering reservation)
+    const rawDb = store.__rawDb || store.db;
+    if (rawDb && typeof rawDb.collection === 'function') {
+      const codeSnap = await rawDb.collection('tournamentJoinCodes').doc(qrRegen.joinCode).get();
+      assert.equal(codeSnap.exists, false);
+    }
 
     const ci2Ok = await fetch(`${baseUrl}/api/player/tournaments/${t2.id}/check-in`, {
       method: 'POST',
@@ -621,5 +639,76 @@ describe('Fase 1 Tournament Joining E2E (QR, Unique Code, Store Auto-Join, Staff
     ).json();
     assert.equal(playerT1.ok, true);
     assert.equal('awardedPrizes' in playerT1.tournament, false);
+
+    // Decimal Scryfall card prize PATCH persists prices / marketValue / publicPrizes.faceValue
+    const cardPatch = await fetch(`${baseUrl}/api/tournaments/${t2.id}`, {
+      method: 'PATCH',
+      headers: storeH,
+      body: JSON.stringify({
+        prizes: [
+          {
+            place: '1º',
+            kind: 'card',
+            name: 'Force of Will',
+            qty: 1,
+            finish: 'nonfoil',
+            manualPrice: 10.25,
+            marketValue: 12.37,
+            prices: { eur: 12.37, eur_foil: null, usd: 13.5, usd_foil: null },
+          },
+        ],
+      }),
+    });
+    assert.equal(cardPatch.status, 200);
+    const updatedCardT2 = (await cardPatch.json()).item;
+    assert.equal(updatedCardT2.config.prizes[0].prices.eur, 12.37);
+    assert.equal(updatedCardT2.config.prizes[0].marketValue, 12.37);
+    assert.equal(updatedCardT2.publicPrizes[0].faceValue, 12.37);
+    const pubCardT2 = await store.getPublicTournamentById(t2.id);
+    assert.equal(pubCardT2.publicPrizes[0].faceValue, 12.37);
+
+    // Standalone QR projection page is served CSP-safe without banned strings or cross-portal links
+    const qrHtmlRes = await fetch(`${baseUrl}/qr-display.html`);
+    assert.equal(qrHtmlRes.status, 200);
+    const qrHtml = await qrHtmlRes.text();
+    assert.doesNotMatch(qrHtml, /<script(?![^>]*\bsrc=)[^>]*>/i);
+    assert.doesNotMatch(qrHtml, /% margen|eldar|type="date"|\/admin|\/play/i);
+
+    const qrJsRes = await fetch(`${baseUrl}/qr-display.js`);
+    assert.equal(qrJsRes.status, 200);
+    const qrJs = await qrJsRes.text();
+    assert.doesNotMatch(qrJs, /% margen|eldar|innerHTML|\/admin|\/play/i);
+
+    // Round-1 revert: in_progress (round 1) -> draft succeeds; round 2 -> draft returns 400
+    const startR1 = await fetch(`${baseUrl}/api/tournaments/${t2.id}/status`, {
+      method: 'PATCH',
+      headers: storeH,
+      body: JSON.stringify({ status: 'in_progress', currentRound: 1 }),
+    });
+    assert.equal(startR1.status, 200);
+
+    const revertR1 = await fetch(`${baseUrl}/api/tournaments/${t2.id}/status`, {
+      method: 'PATCH',
+      headers: storeH,
+      body: JSON.stringify({ status: 'draft' }),
+    });
+    assert.equal(revertR1.status, 200);
+    const revertedItem = (await revertR1.json()).item;
+    assert.equal(revertedItem.status, 'draft');
+    assert.equal(revertedItem.currentRound, 0);
+
+    const startR2 = await fetch(`${baseUrl}/api/tournaments/${t2.id}/status`, {
+      method: 'PATCH',
+      headers: storeH,
+      body: JSON.stringify({ status: 'in_progress', currentRound: 2 }),
+    });
+    assert.equal(startR2.status, 200);
+
+    const revertR2Blocked = await fetch(`${baseUrl}/api/tournaments/${t2.id}/status`, {
+      method: 'PATCH',
+      headers: storeH,
+      body: JSON.stringify({ status: 'draft' }),
+    });
+    assert.equal(revertR2Blocked.status, 400);
   });
 });

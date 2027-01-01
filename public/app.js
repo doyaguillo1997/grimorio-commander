@@ -185,6 +185,7 @@ const VALID_RESTORABLE_VIEWS = new Set([
   'designer',
   'manager',
   'history',
+  'drafts',
   'insights',
   'store-profile',
   'leagues-beta',
@@ -625,7 +626,7 @@ function applyAuthModeUI() {
   syncCreditAutoPrizes();
   syncVoucherPrizeUI();
 
-  const authedOnlyViews = new Set(['store-profile', 'manager', 'history', 'insights', 'leagues-beta', 'stock-beta', 'zone-beta']);
+  const authedOnlyViews = new Set(['store-profile', 'manager', 'history', 'drafts', 'insights', 'leagues-beta', 'stock-beta', 'zone-beta']);
   if (!authed && authedOnlyViews.has(activeView)) {
     switchView('landing');
   } else {
@@ -2342,6 +2343,11 @@ const HERO_VIEW_META = {
     title: 'Historial',
     sub: 'Consulta torneos pasados y los premios entregados',
   },
+  drafts: {
+    eyebrow: 'Gestor de Torneos',
+    title: 'Borradores',
+    sub: 'Torneos guardados pendientes de publicar',
+  },
   insights: {
     eyebrow: 'Gestor de Torneos',
     title: 'Analítica',
@@ -2389,7 +2395,7 @@ function setSettingsMenuOpen(open) {
 
 function switchView(view) {
   const authed = isUserAuthenticated();
-  const authedOnlyViews = new Set(['store-profile', 'manager', 'history', 'insights', 'leagues-beta', 'stock-beta', 'zone-beta']);
+  const authedOnlyViews = new Set(['store-profile', 'manager', 'history', 'drafts', 'insights', 'leagues-beta', 'stock-beta', 'zone-beta']);
   const storeOnlyViews = new Set(['store-profile', 'leagues-beta', 'stock-beta', 'zone-beta']);
   if (!authed && authedOnlyViews.has(view)) {
     view = 'landing';
@@ -2409,7 +2415,7 @@ function switchView(view) {
   }
   syncSectionHero(view);
   setSettingsMenuOpen(false);
-  const isTournamentModule = ['designer', 'manager', 'history', 'insights'].includes(view);
+  const isTournamentModule = ['designer', 'manager', 'history', 'drafts', 'insights'].includes(view);
 
   document.querySelectorAll('[data-view]').forEach((btn) => {
     const isActive = btn.dataset.view === view;
@@ -2430,6 +2436,7 @@ function switchView(view) {
     designer: els.viewDesigner,
     manager: els.viewManager,
     history: els.viewHistory,
+    drafts: els.viewDrafts,
     insights: els.viewInsights,
     'store-profile': els.viewStoreProfile,
     'leagues-beta': els.viewLeaguesBeta,
@@ -2462,6 +2469,7 @@ function switchView(view) {
     managerCtrl.stopPolling();
   }
   if (view === 'history') refreshHistoryView();
+  if (view === 'drafts') refreshDraftsView();
   if (view === 'insights') refreshInsightsView();
   if (view === 'tutorial') {
     tutorialPlayer?.start();
@@ -2494,10 +2502,12 @@ async function refreshHealthStatus() {
 async function refreshHistoryCount() {
   const res = await listHistory({});
   const items = res.items || [];
-  els.historyCount.textContent = String(items.length);
-  if (els.activeTournamentsCount) {
-    els.activeTournamentsCount.textContent = String(items.filter((t) => t.status !== 'closed').length);
-  }
+  const activeCount = items.filter((t) => t.status === 'published' || t.status === 'in_progress').length;
+  const historyCount = items.filter((t) => t.status !== 'draft').length;
+  const draftsCount = items.filter((t) => t.status === 'draft').length;
+  els.historyCount.textContent = String(historyCount);
+  if (els.activeTournamentsCount) els.activeTournamentsCount.textContent = String(activeCount);
+  if (els.draftsCount) els.draftsCount.textContent = String(draftsCount);
 }
 
 els.btnSaveEditTournament?.addEventListener('click', async () => {
@@ -2699,6 +2709,7 @@ const managerCtrl = createTournamentManagerController({
   updateTournamentStatus,
   updateTournamentRules,
   updateTournamentVisibility,
+  getActiveWorkspaceUid,
   isStoreActivated: () => Boolean(accountStoreState.storeActivated),
   onEditTournamentInCreator: (item) => loadTournamentIntoDesigner(item, { asEdit: true }),
   onOpenOrgProfile: () => openAuthDialog(false),
@@ -2708,7 +2719,7 @@ const managerCtrl = createTournamentManagerController({
 
 // --- Save Tournament Dialog & History View ---
 
-const { refreshHistoryView, clearHistoryCache } = createHistoryController({
+const { refreshHistoryView, refreshDraftsView, clearHistoryCache } = createHistoryController({
   els,
   getState: () => state,
   getCalcInput,
@@ -2718,6 +2729,7 @@ const { refreshHistoryView, clearHistoryCache } = createHistoryController({
   saveTournament,
   fetchTournamentRegistrations,
   updateTournament,
+  updateTournamentStatus,
   exportHistoryJson,
   showToast,
   refreshHistoryCount,
@@ -2740,7 +2752,8 @@ const { refreshHistoryView, clearHistoryCache } = createHistoryController({
     }
     showToast('Torneo eliminado');
     await refreshHistoryCount();
-    refreshHistoryView();
+    if (activeView === 'drafts') refreshDraftsView();
+    else refreshHistoryView();
   },
 });
 

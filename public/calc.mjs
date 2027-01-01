@@ -13,6 +13,7 @@ export {
   copyTierPrizes,
   getPlaceMultiplier,
   formatMoney,
+  resolveActiveTierCutoff,
 } from "./store/calc/primitives.mjs";
 
 export {

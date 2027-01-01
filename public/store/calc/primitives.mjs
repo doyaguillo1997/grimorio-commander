@@ -281,10 +281,11 @@ export function calcPrizeUnitPrice(prize, currency = 'eur') {
   }
 
   const market = getMarketPrice(prize?.prices, currency, prize?.finish || 'nonfoil');
-  const manual = toNum(prize?.manualPrice);
+  const manual = toNum(prize?.manualPrice) ?? toNum(prize?.manualCost);
+  const explicitMarket = toNum(prize?.marketValue) ?? toNum(prize?.faceValue);
   if (manual !== null) {
     const unitPrice = round2(manual);
-    const mv = market.price ?? toNum(prize?.marketValue);
+    const mv = market.price ?? explicitMarket;
     return {
       unitPrice,
       priceSource: 'manual',
@@ -296,7 +297,22 @@ export function calcPrizeUnitPrice(prize, currency = 'eur') {
     const unitPrice = round2(market.price);
     return { unitPrice, priceSource: 'scryfall', priceKey: market.key, marketPrice: unitPrice };
   }
+  if (explicitMarket !== null) {
+    const unitPrice = round2(explicitMarket);
+    return { unitPrice, priceSource: 'manual', priceKey: null, marketPrice: unitPrice };
+  }
   return { unitPrice: 0, priceSource: 'missing', priceKey: null, marketPrice: 0 };
+}
+
+export function resolveActiveTierCutoff(prizes = [], players = 0) {
+  const n = Math.max(0, Math.floor(toNum(players) ?? 0));
+  let best = 0;
+  for (const item of Array.isArray(prizes) ? prizes : []) {
+    if (!item) continue;
+    const mp = Math.max(0, Math.floor(toNum(item.minPlayers) ?? 0));
+    if (mp > best && mp <= n) best = mp;
+  }
+  return best;
 }
 
 export function roundUpToStep(value, step = 0) {

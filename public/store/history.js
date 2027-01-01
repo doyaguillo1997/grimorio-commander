@@ -1,4 +1,4 @@
-import { calcTournament, formatMoney, getFormatMeta } from '../calc.mjs';
+import { calcPrizeUnitPrice, calcTournament, formatMoney, getFormatMeta, resolveActiveTierCutoff } from '../calc.mjs';
 
 export function createHistoryController({
   els,
@@ -10,6 +10,7 @@ export function createHistoryController({
   saveTournament,
   fetchTournamentRegistrations,
   updateTournament,
+  updateTournamentStatus,
   exportHistoryJson,
   showToast,
   refreshHistoryCount,
@@ -38,15 +39,25 @@ export function createHistoryController({
         recipientUid: a.recipientUid || null,
       }));
     } else if (Array.isArray(item.config?.prizes) && item.config.prizes.length > 0) {
-      rows = item.config.prizes.map((p) => ({
-        place: String(p.place || ''),
-        prizeName: String(p.name || ''),
-        kind: String(p.kind || 'custom'),
-        qty: Math.max(1, Math.floor(Number(p.qty) || 1)),
-        faceValue: Math.max(0, Number(p.faceValue ?? p.marketValue ?? p.manualPrice ?? 0) || 0),
-        recipientName: '',
-        recipientUid: null,
-      }));
+      const cur = item.currency || item.config?.currency || 'eur';
+      const actual = item.actualPlayers ?? item.config?.players ?? item.plannedPlayers ?? 0;
+      const activeCutoff = resolveActiveTierCutoff(item.config.prizes, actual);
+      const activePrizes = item.config.prizes.filter(
+        (p) => Math.max(0, Math.floor(Number(p?.minPlayers) || 0)) === activeCutoff
+      );
+      rows = activePrizes.map((p) => {
+        const { unitPrice, marketPrice } = calcPrizeUnitPrice(p, cur);
+        const val = marketPrice || Number(p.faceValue) || Number(p.marketValue) || unitPrice || 0;
+        return {
+          place: String(p.place || ''),
+          prizeName: String(p.name || ''),
+          kind: String(p.kind || 'custom'),
+          qty: Math.max(1, Math.floor(Number(p.qty) || 1)),
+          faceValue: Math.max(0, Math.round(val * 100) / 100),
+          recipientName: '',
+          recipientUid: null,
+        };
+      });
     } else if (Array.isArray(item.publicPrizes) && item.publicPrizes.length > 0) {
       rows = item.publicPrizes.map((p) => ({
         place: String(p.place || ''),
@@ -81,7 +92,17 @@ export function createHistoryController({
     title.textContent = 'Premios entregados y destinatarios';
     const sub = document.createElement('span');
     sub.className = 'field-hint';
-    sub.textContent = item.notes ? `Nota: ${item.notes}` : 'Registra quién recibió cada premio del torneo.';
+    const actual = item.actualPlayers ?? item.config?.players ?? item.plannedPlayers ?? 0;
+    const liveCalc = item.config ? calcTournament({ ...item.config, players: actual }) : null;
+    const cutoffs = liveCalc?.tierCutoffs || item.metrics?.tierCutoffs || [];
+    const activeCutoff = liveCalc?.activeTierCutoff ?? item.metrics?.activeTierCutoff ?? 0;
+    const tierNote =
+      cutoffs.length > 0
+        ? `Tramos: Base, ${cutoffs.map((n) => `${n}+`).join(', ')} · Aplicado: ${activeCutoff > 0 ? `${activeCutoff}+` : 'Base'}`
+        : '';
+    sub.textContent = [tierNote, item.notes ? `Nota: ${item.notes}` : '']
+      .filter(Boolean)
+      .join(' · ') || 'Registra quién recibió cada premio del torneo.';
     titleWrap.append(title, document.createElement('br'), sub);
     head.appendChild(titleWrap);
 
@@ -168,7 +189,7 @@ export function createHistoryController({
           num: true,
           cls: 'w-money',
           min: 0,
-          step: 0.5,
+          step: 'any',
           onInput: (e) => {
             a.faceValue = Math.max(0, Number(e.target.value) || 0);
             updateSummarySpan();
@@ -374,10 +395,13 @@ export function createHistoryController({
       });
 
       const cur = item.currency || item.config?.currency || 'eur';
-      const m = item.metrics || calcTournament(item.config || item);
       const actual = item.actualPlayers ?? item.config?.players ?? 0;
       const planned = item.plannedPlayers ?? actual;
       const delta = actual - planned;
+      const liveCalc = item.config ? calcTournament({ ...item.config, players: actual }) : null;
+      const m = liveCalc || item.metrics || {};
+      const tierCutoffs = liveCalc?.tierCutoffs || item.metrics?.tierCutoffs || [];
+      const activeTierCutoff = liveCalc?.activeTierCutoff ?? item.metrics?.activeTierCutoff ?? 0;
 
       // Date + chevron
       const tdDate = document.createElement('td');
@@ -421,6 +445,16 @@ export function createHistoryController({
         awBadge.className = 'badge badge-voucher';
         awBadge.textContent = `${item.awardedPrizes.length} entr.`;
         sub.appendChild(awBadge);
+      }
+
+      if (tierCutoffs.length > 0) {
+        const tierBadge = document.createElement('span');
+        tierBadge.className = `badge ${activeTierCutoff > 0 ? 'badge-pos' : 'badge-neutral'}`;
+        tierBadge.textContent =
+          activeTierCutoff > 0
+            ? `Tramo ${activeTierCutoff}+`
+            : `Base · Tramos ${tierCutoffs.join('/')}`;
+        sub.appendChild(tierBadge);
       }
 
       if (Array.isArray(item.tags)) {
@@ -530,7 +564,11 @@ export function createHistoryController({
       q: els.histQ.value.trim(),
     };
     const { items } = await listHistory(filters);
-    cachedHistoryItems = items;
+    const nonDrafts = items.filter((t) => t.status !== 'draft');
+    for (const t of nonDrafts) {
+      awardsDraftById.delete(t.id || t._id);
+    }
+    cachedHistoryItems = nonDrafts;
     if (
       fmtVal === 'all' &&
       filters.eventType === 'all' &&
@@ -538,9 +576,117 @@ export function createHistoryController({
       !filters.to &&
       !filters.q
     ) {
-      els.historyCount.textContent = String(items.length);
+      els.historyCount.textContent = String(nonDrafts.length);
     }
     renderHistoryRows();
+  }
+
+  function renderDraftRows(drafts) {
+    if (!els.draftsTbody) return;
+    const hasItems = drafts.length > 0;
+    els.draftsEmpty?.classList.toggle('hidden', hasItems);
+    els.draftsTableWrap?.classList.toggle('hidden', !hasItems);
+    els.draftsTbody.textContent = '';
+
+    for (const item of drafts) {
+      const id = item.id || item._id;
+      const cur = item.currency || item.config?.currency || 'eur';
+      const m = item.metrics || calcTournament(item.config || item);
+      const cap = item.capacity ?? item.plannedPlayers ?? item.config?.players ?? 0;
+
+      const tr = document.createElement('tr');
+      const tdDate = document.createElement('td');
+      tdDate.className = 'hist-date';
+      tdDate.textContent = item.playedAt || '—';
+
+      const tdName = document.createElement('td');
+      const titleEl = document.createElement('div');
+      titleEl.className = 'prize-name';
+      titleEl.textContent = item.name || 'Borrador';
+      const sub = document.createElement('div');
+      sub.className = 'prize-sub';
+      const fmtBadge = document.createElement('span');
+      fmtBadge.className = 'badge badge-scryfall';
+      fmtBadge.textContent = String(item.format || 'modern').toUpperCase();
+      const stBadge = document.createElement('span');
+      stBadge.className = 'badge badge-neutral';
+      stBadge.textContent = 'Borrador';
+      sub.append(fmtBadge, stBadge);
+      tdName.append(titleEl, sub);
+
+      const tdCap = document.createElement('td');
+      tdCap.textContent = cap > 0 ? `${cap} jug.` : '—';
+
+      const tdEntry = document.createElement('td');
+      tdEntry.className = 'num';
+      tdEntry.textContent = formatMoney(m.entryFee || 0, cur);
+
+      const tdCost = document.createElement('td');
+      tdCost.className = 'num';
+      const costVal = document.createElement('div');
+      costVal.textContent = formatMoney(m.totalCost || 0, cur);
+      const pvpSub = document.createElement('div');
+      pvpSub.className = 'hist-sub-num';
+      pvpSub.textContent = `PVP ${formatMoney(m.prizeMarket || m.prizeMarketTotal || 0, cur)}`;
+      tdCost.append(costVal, pvpSub);
+
+      const tdAct = document.createElement('td');
+      const actWrap = document.createElement('div');
+      actWrap.className = 'hist-actions';
+
+      const btnPub = document.createElement('button');
+      btnPub.type = 'button';
+      btnPub.className = 'mac-btn mac-btn-primary mac-btn-sm';
+      btnPub.textContent = 'Publicar';
+      btnPub.addEventListener('click', async () => {
+        if (typeof updateTournamentStatus !== 'function') return;
+        btnPub.disabled = true;
+        btnPub.textContent = 'Publicando…';
+        try {
+          const res = await updateTournamentStatus(id, 'published');
+          if (!res?.ok) {
+            showToast(res?.error || 'No se pudo publicar el borrador.');
+            return;
+          }
+          showToast('Torneo publicado y listo para inscripciones.');
+          await refreshHistoryCount();
+          await refreshDraftsView();
+          onManageTournament?.(id);
+        } finally {
+          btnPub.disabled = false;
+          btnPub.textContent = 'Publicar';
+        }
+      });
+
+      const btnEdit = document.createElement('button');
+      btnEdit.type = 'button';
+      btnEdit.className = 'mac-btn mac-btn-secondary mac-btn-sm';
+      btnEdit.textContent = 'Editar';
+      btnEdit.addEventListener('click', () => onLoadTemplate(item));
+
+      const btnDel = document.createElement('button');
+      btnDel.type = 'button';
+      btnDel.className = 'btn-icon';
+      btnDel.textContent = '×';
+      btnDel.title = `Eliminar ${item.name}`;
+      btnDel.setAttribute('aria-label', `Eliminar ${item.name}`);
+      btnDel.addEventListener('click', async () => {
+        await onDeleteHistoryItem(id);
+      });
+
+      actWrap.append(btnPub, btnEdit, btnDel);
+      tdAct.appendChild(actWrap);
+
+      tr.append(tdDate, tdName, tdCap, tdEntry, tdCost, tdAct);
+      els.draftsTbody.appendChild(tr);
+    }
+  }
+
+  async function refreshDraftsView() {
+    const { items } = await listHistory({});
+    const drafts = items.filter((t) => t.status === 'draft');
+    if (els.draftsCount) els.draftsCount.textContent = String(drafts.length);
+    renderDraftRows(drafts);
   }
 
   // Wire Save Dialog & History Filter events
@@ -626,6 +772,7 @@ export function createHistoryController({
       );
       await refreshHistoryCount();
       if (getActiveView() === 'history') refreshHistoryView();
+      if (getActiveView() === 'drafts') refreshDraftsView();
       if (getActiveView() === 'insights') refreshInsightsView();
       if (payload.status === 'published' && saved?.item?.id) {
         onManageTournament?.(saved.item.id);
@@ -655,6 +802,7 @@ export function createHistoryController({
   return {
     updateSavePreview,
     refreshHistoryView,
+    refreshDraftsView,
     clearHistoryCache,
   };
 }

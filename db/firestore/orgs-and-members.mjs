@@ -384,12 +384,17 @@ export function createOrgsAndMembersRepo({ getDb, assertConnected }) {
       }
 
       if (nextSlug !== prevSlug) {
-        if (nextSlug) {
-          const nextSlugRef = db.collection(ORGANIZATION_SLUGS_COLLECTION).doc(nextSlug);
-          const nextSlugSnap = await readDoc(nextSlugRef);
-          if (nextSlugSnap.exists && String(nextSlugSnap.data()?.organizationId || '') !== orgId) {
-            throw makeHttpError(409, 'Ese slug público ya está en uso');
-          }
+        const nextSlugRef = nextSlug ? db.collection(ORGANIZATION_SLUGS_COLLECTION).doc(nextSlug) : null;
+        const prevSlugRef = prevSlug ? db.collection(ORGANIZATION_SLUGS_COLLECTION).doc(prevSlug) : null;
+        const [nextSlugSnap, prevSlugSnap] = await Promise.all([
+          nextSlugRef ? readDoc(nextSlugRef) : Promise.resolve(null),
+          prevSlugRef ? readDoc(prevSlugRef) : Promise.resolve(null),
+        ]);
+
+        if (nextSlugRef && nextSlugSnap?.exists && String(nextSlugSnap.data()?.organizationId || '') !== orgId) {
+          throw makeHttpError(409, 'Ese slug público ya está en uso');
+        }
+        if (nextSlugRef) {
           await writeDoc(
             nextSlugRef,
             {
@@ -401,12 +406,8 @@ export function createOrgsAndMembersRepo({ getDb, assertConnected }) {
             { merge: true }
           );
         }
-        if (prevSlug) {
-          const prevSlugRef = db.collection(ORGANIZATION_SLUGS_COLLECTION).doc(prevSlug);
-          const prevSlugSnap = await readDoc(prevSlugRef);
-          if (prevSlugSnap.exists && String(prevSlugSnap.data()?.organizationId || '') === orgId) {
-            await deleteDoc(prevSlugRef);
-          }
+        if (prevSlugRef && prevSlugSnap?.exists && String(prevSlugSnap.data()?.organizationId || '') === orgId) {
+          await deleteDoc(prevSlugRef);
         }
       } else if (nextSlug && isValidOrganizationSlug(nextSlug)) {
         // Self-heal missing organizationSlugs entry for legacy docs

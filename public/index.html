@@ -45,6 +45,7 @@
                 <button type="button" class="subnav-tab active" data-view="designer" role="tab" aria-selected="true">Creador de torneos</button>
                 <button type="button" class="subnav-tab" data-view="manager" role="tab" aria-selected="false">Torneos activos <span class="count-pill" id="active-tournaments-count">0</span></button>
                 <button type="button" class="subnav-tab" data-view="history" role="tab" aria-selected="false">Historial <span class="count-pill" id="history-count">0</span></button>
+                <button type="button" class="subnav-tab" data-view="drafts" role="tab" aria-selected="false">Borradores <span class="count-pill" id="drafts-count">0</span></button>
                 <button type="button" class="subnav-tab" data-view="insights" role="tab" aria-selected="false">Analítica</button>
               </div>
             </div>
@@ -999,8 +1000,47 @@
                   <button type="button" id="btn-mgr-close" class="mac-btn mac-btn-secondary mac-btn-sm hidden">Cerrar torneo</button>
                 </div>
               </div>
+              <ol id="mgr-stepper" class="mgr-stepper" aria-label="Estado del torneo">
+                <li class="mgr-step" data-step="published">
+                  <span class="mgr-step-dot" aria-hidden="true">1</span>
+                  <span class="mgr-step-label">Inscripciones</span>
+                </li>
+                <li class="mgr-step" data-step="in_progress">
+                  <span class="mgr-step-dot" aria-hidden="true">2</span>
+                  <span class="mgr-step-label">En curso</span>
+                </li>
+                <li class="mgr-step" data-step="closed">
+                  <span class="mgr-step-dot" aria-hidden="true">3</span>
+                  <span class="mgr-step-label">Finalizado</span>
+                </li>
+              </ol>
             </div>
 
+            <div id="mgr-subtabs" class="mgr-subtabs" role="tablist" aria-label="Secciones del torneo activo">
+              <button type="button" class="mgr-subtab active" data-mgr-tab="manage" role="tab" aria-selected="true" aria-controls="mgr-panel-manage">Opciones y gestión</button>
+              <button type="button" class="mgr-subtab" data-mgr-tab="join" role="tab" aria-selected="false" aria-controls="mgr-panel-join">Unirse (QR y código)</button>
+            </div>
+
+            <div id="mgr-panel-join" class="surface-card mgr-join-panel hidden" role="tabpanel" aria-label="Proyección de acceso al torneo">
+              <div class="mgr-join-head">
+                <h2 id="mgr-join-title" class="mgr-join-title">Torneo</h2>
+                <span id="mgr-join-meta" class="field-hint"></span>
+              </div>
+              <div class="mgr-qr-frame mgr-join-qr-frame">
+                <div id="mgr-qr-svg" class="mgr-qr-svg mgr-join-qr-svg" aria-label="Código QR de acceso al torneo"></div>
+              </div>
+              <div class="mgr-code-box mgr-join-code-box">
+                <span class="field-hint">Código único para unirse</span>
+                <strong id="mgr-join-code" class="mgr-join-code mgr-join-code-lg">------</strong>
+              </div>
+              <div class="mgr-qr-actions">
+                <button type="button" id="btn-mgr-fullscreen-qr" class="mac-btn mac-btn-primary mac-btn-sm">Pantalla completa</button>
+                <button type="button" id="btn-mgr-copy-code" class="mac-btn mac-btn-secondary mac-btn-sm">Copiar código</button>
+                <button type="button" id="btn-mgr-regen-qr" class="mac-btn mac-btn-secondary mac-btn-sm">Regenerar</button>
+              </div>
+            </div>
+
+            <div id="mgr-panel-manage" class="mgr-panel-manage" role="tabpanel" aria-label="Opciones y gestión del torneo">
             <section id="mgr-kpi-strip" class="summary-strip mgr-kpi-strip" aria-label="Resumen económico del torneo activo">
               <div class="summary-cell summary-accent">
                 <span class="kpi-label">Apuntados</span>
@@ -1026,27 +1066,6 @@
 
             <div class="mgr-grid">
             <div class="mgr-col-side">
-              <article class="surface-card mgr-qr-card">
-                <div class="card-head">
-                  <div>
-                    <h2>Acceso al torneo</h2>
-                    <span class="field-hint">QR y código único para unirse</span>
-                  </div>
-                </div>
-                <div class="mgr-qr-frame">
-                  <div id="mgr-qr-svg" class="mgr-qr-svg" aria-label="Código QR de acceso al torneo"></div>
-                </div>
-                <div class="mgr-code-box">
-                  <span class="field-hint">Código único</span>
-                  <strong id="mgr-join-code" class="mgr-join-code">------</strong>
-                </div>
-                <div class="mgr-qr-actions">
-                  <button type="button" id="btn-mgr-copy-code" class="mac-btn mac-btn-primary mac-btn-sm">Copiar código</button>
-                  <button type="button" id="btn-mgr-fullscreen-qr" class="mac-btn mac-btn-secondary mac-btn-sm">Pantalla completa</button>
-                  <button type="button" id="btn-mgr-regen-qr" class="mac-btn mac-btn-secondary mac-btn-sm">Regenerar</button>
-                </div>
-              </article>
-
               <article class="surface-card">
                 <div class="card-head">
                   <div>
@@ -1177,7 +1196,7 @@
                   <div class="mgr-edit-head-grid">
                     <div class="field-stack">
                       <label for="mgr-edit-entry">Entrada (<span class="cur-symbol">€</span>)</label>
-                      <input id="mgr-edit-entry" class="mac-input" type="number" min="0" step="0.5" value="0" />
+                      <input id="mgr-edit-entry" class="mac-input" type="number" min="0" step="any" value="0" />
                     </div>
                     <div class="field-stack">
                       <label for="mgr-edit-capacity">Aforo previsto</label>
@@ -1264,6 +1283,7 @@
               </article>
             </div>
             </div>
+            </div>
           </div>
         </section>
 
@@ -1326,6 +1346,39 @@
                   </tr>
                 </thead>
                 <tbody id="history-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- View 3b: Drafts -->
+        <section id="view-drafts" class="page-view hidden" aria-label="Borradores de torneos">
+          <div class="surface-card">
+            <div class="card-head">
+              <div>
+                <h2>Borradores</h2>
+                <span class="field-hint">Torneos guardados antes de abrir inscripciones. Publícalos cuando estén listos.</span>
+              </div>
+            </div>
+
+            <div id="drafts-empty" class="empty-state hidden">
+              <p>No tienes borradores pendientes</p>
+              <span>Cuando guardes un torneo como borrador aparecerá aquí para editarlo o publicarlo.</span>
+            </div>
+
+            <div id="drafts-table-wrap" class="table-wrap hidden">
+              <table class="data-table history-table">
+                <thead>
+                  <tr>
+                    <th>Fecha</th>
+                    <th>Torneo</th>
+                    <th>Aforo</th>
+                    <th class="num">Entrada</th>
+                    <th class="num">Coste vs PVP</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="drafts-tbody"></tbody>
               </table>
             </div>
           </div>
@@ -1433,6 +1486,14 @@
                 <div id="insights-prize-mix"></div>
               </article>
             </section>
+
+            <article class="surface-card">
+              <div class="card-head">
+                <h2>Impacto de tramos</h2>
+                <span class="field-hint">Asistencia media en torneos con tramos vs sin tramos</span>
+              </div>
+              <div id="insights-tier-impact" class="field-hint"></div>
+            </article>
 
             <article class="surface-card">
               <div class="card-head">

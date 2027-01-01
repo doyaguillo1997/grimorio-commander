@@ -6,6 +6,7 @@ import {
   parsePlace,
   getPlaceMultiplier,
   formatMoney,
+  resolveActiveTierCutoff,
 } from "./primitives.mjs";
 
 export function calcCedhDistribution(input = {}) {
@@ -402,9 +403,11 @@ export function calcCostAtPlayers(
   const extra = toNum(extraCosts) ?? 0;
   const material = Math.max(0, toNum(perPlayerMaterialCost) ?? 0);
   let sum = extra + round2(material * n);
-  for (const item of Array.isArray(prizeItems) ? prizeItems : []) {
+  const items = Array.isArray(prizeItems) ? prizeItems : [];
+  const activeCutoff = resolveActiveTierCutoff(items, n);
+  for (const item of items) {
     const mp = Math.max(0, Math.floor(toNum(item?.minPlayers) ?? 0));
-    if (mp <= n) {
+    if (mp === activeCutoff) {
       const explicitUnit = toNum(item?.unitPrice);
       let resolvedUnitPrice = explicitUnit;
       if (resolvedUnitPrice === null) {
