@@ -318,6 +318,14 @@
 .mgr-edit-inp.w-money { width: 78px; text-align: right; }
 .mgr-edit-sel { height: 30px; padding: 0 6px; font-size: 12px; min-width: 106px; }
 .mgr-edit-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.prize-name-cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.prize-name-cell .mac-input { flex: 1; min-width: 120px; }
+.prize-mini-thumb {
+  width: 26px; height: 36px; object-fit: cover; border-radius: 3px; flex: 0 0 26px;
+  border: 1px solid var(--border-strong); background: var(--surface-alt);
+  transition: transform 0.14s ease;
+}
+.prize-mini-thumb:hover { transform: scale(2.4); position: relative; z-index: 30; box-shadow: var(--shadow-popover); }
 
 /* --- Expandable History Rows (Awarded Prizes Dropdown) --- */
 .hist-row.is-clickable { cursor: pointer; }

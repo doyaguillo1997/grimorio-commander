@@ -329,7 +329,20 @@ export function createTournamentManagerController({
       nameInp.addEventListener('input', () => {
         row.name = nameInp.value;
       });
-      tdName.appendChild(nameInp);
+      const imgSrc = String(row.imageSmall || row.imageUrl || '').trim();
+      if (/^https:\/\//i.test(imgSrc)) {
+        const wrap = document.createElement('div');
+        wrap.className = 'prize-name-cell';
+        const thumb = document.createElement('img');
+        thumb.className = 'prize-mini-thumb';
+        thumb.src = imgSrc;
+        thumb.alt = row.name || 'Carta';
+        thumb.loading = 'lazy';
+        wrap.append(thumb, nameInp);
+        tdName.appendChild(wrap);
+      } else {
+        tdName.appendChild(nameInp);
+      }
 
       const tdKind = document.createElement('td');
       const kindSel = document.createElement('select');

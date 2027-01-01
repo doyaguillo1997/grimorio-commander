@@ -141,7 +141,28 @@
 .payout-chip.tone-neg strong { color: var(--danger); }
 
 .payout-list { display: flex; flex-direction: column; gap: 7px; }
-.payout-row { display: grid; grid-template-columns: 110px minmax(0, 1fr) 124px; align-items: center; gap: 10px; font-size: 12.5px; }
+.payout-row { position: relative; display: grid; grid-template-columns: 110px minmax(0, 1fr) 124px; align-items: center; gap: 10px; font-size: 12.5px; }
+.payout-row.has-prizes { cursor: pointer; padding: 3px 5px; margin: -3px -5px; border-radius: 6px; transition: background 0.12s ease; }
+.payout-row.has-prizes:hover,
+.payout-row.has-prizes:focus-within { background: var(--surface-alt); z-index: 25; }
+.payout-hover-card {
+  display: none; position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 40;
+  min-width: 220px; max-width: 340px; padding: 9px 11px;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px;
+  box-shadow: var(--shadow-popover); pointer-events: none;
+}
+.payout-row.has-prizes:hover .payout-hover-card,
+.payout-row.has-prizes:focus-within .payout-hover-card { display: flex; flex-direction: column; gap: 7px; }
+.payout-hover-head { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary); }
+.payout-hover-items { display: flex; flex-direction: column; gap: 6px; }
+.payout-hover-item { display: flex; align-items: center; gap: 8px; }
+.payout-hover-thumb {
+  width: 42px; height: 59px; object-fit: cover; border-radius: 4px; flex: 0 0 42px;
+  border: 1px solid var(--border-strong); background: var(--surface-alt);
+}
+.payout-hover-info { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.payout-hover-info strong { font-size: 12px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.payout-hover-info span { font-size: 11px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .payout-row.is-raffle { padding: 6px 9px; border: 1px solid var(--border-strong); background: var(--accent-soft); }
 .payout-label { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .payout-track { position: relative; height: 8px; background: var(--track-bg); }

@@ -280,12 +280,15 @@ export function calcPayouts(prizeItems = [], players = 0, entryFee = 0) {
       raffleUnits: 0,
       rafflePoolMarket: 0,
       raffleExpectedValue: 0,
+      rafflePrizes: [],
       estimatedWinners: 0,
       feelGoodPct: 0,
     };
   }
 
   const buckets = new Array(nPlayers).fill(0);
+  const positionPrizes = Array.from({ length: nPlayers }, () => []);
+  const rafflePrizes = [];
   let assignedTotal = 0;
   let unassignedValue = 0;
   let rafflePoolMarket = 0;
@@ -295,9 +298,9 @@ export function calcPayouts(prizeItems = [], players = 0, entryFee = 0) {
     const parsed = parsePlace(item?.place, nPlayers);
     const isRaffle =
       parsed.kind === 'raffle' || (item?.kind === 'raffle' && parsed.kind === 'unknown');
+    const qty = Math.max(1, Math.floor(toNum(item?.qty) ?? 1));
     let val = toNum(item?.marketLineTotal) ?? toNum(item?.lineTotal);
     if (val === null) {
-      const qty = Math.max(1, Math.floor(toNum(item?.qty) ?? 1));
       const unit =
         toNum(item?.marketUnit) ??
         toNum(item?.unitPrice) ??
@@ -307,9 +310,17 @@ export function calcPayouts(prizeItems = [], players = 0, entryFee = 0) {
       val = round2(unit * qty * mult);
     }
     if (val <= 0) continue;
+    const baseEntry = {
+      name: String(item?.name || 'Premio'),
+      kind: String(item?.kind || 'custom'),
+      qty,
+      imageSmall: typeof item?.imageSmall === 'string' ? item.imageSmall : '',
+      imageUrl: typeof item?.imageUrl === 'string' ? item.imageUrl : '',
+    };
     if (isRaffle) {
       rafflePoolMarket += val;
-      raffleUnits += Math.max(1, Math.floor(toNum(item?.qty) ?? 1));
+      raffleUnits += qty;
+      rafflePrizes.push({ ...baseEntry, value: round2(val) });
       continue;
     }
     if (parsed.kind === 'unknown' || parsed.from === null || parsed.to === null) {
@@ -318,8 +329,10 @@ export function calcPayouts(prizeItems = [], players = 0, entryFee = 0) {
     }
     const count = parsed.to - parsed.from + 1;
     const share = val / count;
+    const entry = { ...baseEntry, value: round2(share) };
     for (let pos = parsed.from; pos <= parsed.to; pos += 1) {
       buckets[pos - 1] += share;
+      positionPrizes[pos - 1].push(entry);
     }
     assignedTotal += val;
   }
@@ -328,13 +341,17 @@ export function calcPayouts(prizeItems = [], players = 0, entryFee = 0) {
     const value = round2(rawVal);
     const net = round2(value - fee);
     const roiPct = fee > 0 ? round2(((value - fee) / fee) * 100) : null;
-    return { position: idx + 1, value, net, roiPct };
+    return { position: idx + 1, value, net, roiPct, prizes: positionPrizes[idx] };
   });
+
+  const prizeSig = (list) =>
+    list.map((it) => `${it.name}|${it.qty}|${it.value}|${it.imageSmall}`).join(';');
 
   const groups = [];
   for (const pos of positions) {
+    const sig = prizeSig(pos.prizes);
     const prev = groups[groups.length - 1];
-    if (prev && Math.abs(prev.value - pos.value) <= 0.005) {
+    if (prev && Math.abs(prev.value - pos.value) <= 0.005 && prev._sig === sig) {
       prev.to = pos.position;
     } else {
       groups.push({
@@ -343,9 +360,12 @@ export function calcPayouts(prizeItems = [], players = 0, entryFee = 0) {
         value: pos.value,
         net: pos.net,
         roiPct: pos.roiPct,
+        prizes: pos.prizes,
+        _sig: sig,
       });
     }
   }
+  for (const g of groups) delete g._sig;
 
   const paidPlayers = positions.filter((p) => p.value > 0).length;
   const recoverEntryCount =
@@ -367,6 +387,7 @@ export function calcPayouts(prizeItems = [], players = 0, entryFee = 0) {
     raffleUnits,
     rafflePoolMarket: round2(rafflePoolMarket),
     raffleExpectedValue,
+    rafflePrizes,
     estimatedWinners,
     feelGoodPct,
   };

@@ -29,15 +29,29 @@ export function createHistoryController({
     if (awardsDraftById.has(id)) return awardsDraftById.get(id);
     let rows = [];
     if (Array.isArray(item.awardedPrizes) && item.awardedPrizes.length > 0) {
-      rows = item.awardedPrizes.map((a) => ({
-        place: String(a.place || ''),
-        prizeName: String(a.prizeName || ''),
-        kind: String(a.kind || 'custom'),
-        qty: Math.max(1, Math.floor(Number(a.qty) || 1)),
-        faceValue: Math.max(0, Number(a.faceValue) || 0),
-        recipientName: String(a.recipientName || ''),
-        recipientUid: a.recipientUid || null,
-      }));
+      const refPrizes = [
+        ...(Array.isArray(item.config?.prizes) ? item.config.prizes : []),
+        ...(Array.isArray(item.publicPrizes) ? item.publicPrizes : []),
+      ];
+      const findImg = (name) => {
+        const key = String(name || '').trim().toLowerCase();
+        if (!key) return null;
+        return refPrizes.find((p) => String(p?.name || '').trim().toLowerCase() === key && (p.imageSmall || p.imageUrl)) || null;
+      };
+      rows = item.awardedPrizes.map((a) => {
+        const ref = a.imageSmall || a.imageUrl ? null : findImg(a.prizeName);
+        return {
+          place: String(a.place || ''),
+          prizeName: String(a.prizeName || ''),
+          kind: String(a.kind || 'custom'),
+          qty: Math.max(1, Math.floor(Number(a.qty) || 1)),
+          faceValue: Math.max(0, Number(a.faceValue) || 0),
+          recipientName: String(a.recipientName || ''),
+          recipientUid: a.recipientUid || null,
+          imageSmall: String(a.imageSmall || ref?.imageSmall || ''),
+          imageUrl: String(a.imageUrl || ref?.imageUrl || ''),
+        };
+      });
     } else if (Array.isArray(item.config?.prizes) && item.config.prizes.length > 0) {
       const cur = item.currency || item.config?.currency || 'eur';
       const actual = item.actualPlayers ?? item.config?.players ?? item.plannedPlayers ?? 0;
@@ -56,6 +70,8 @@ export function createHistoryController({
           faceValue: Math.max(0, Math.round(val * 100) / 100),
           recipientName: '',
           recipientUid: null,
+          imageSmall: String(p.imageSmall || ''),
+          imageUrl: String(p.imageUrl || ''),
         };
       });
     } else if (Array.isArray(item.publicPrizes) && item.publicPrizes.length > 0) {
@@ -67,6 +83,8 @@ export function createHistoryController({
         faceValue: Math.max(0, Number(p.faceValue) || 0),
         recipientName: '',
         recipientUid: null,
+        imageSmall: String(p.imageSmall || ''),
+        imageUrl: String(p.imageUrl || ''),
       }));
     }
     awardsDraftById.set(id, rows);
@@ -173,6 +191,19 @@ export function createHistoryController({
           maxLength: 120,
           onInput: (e) => { a.prizeName = e.target.value; },
         });
+        const imgSrc = String(a.imageSmall || a.imageUrl || '').trim();
+        if (/^https:\/\//i.test(imgSrc)) {
+          const inpEl = tdPrize.firstChild;
+          const wrap = document.createElement('div');
+          wrap.className = 'prize-name-cell';
+          const thumb = document.createElement('img');
+          thumb.className = 'prize-mini-thumb';
+          thumb.src = imgSrc;
+          thumb.alt = a.prizeName || 'Carta';
+          thumb.loading = 'lazy';
+          wrap.append(thumb, inpEl);
+          tdPrize.appendChild(wrap);
+        }
         const tdQty = mkCellInput(a.qty, {
           type: 'number',
           num: true,

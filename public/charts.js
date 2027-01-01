@@ -741,13 +741,56 @@ export function renderPayoutChart(container, payouts, entryFee = 0, currency = '
   const list = document.createElement('div');
   list.className = 'payout-list';
 
+  const appendPrizeHoverCard = (row, prizes, heading) => {
+    if (!Array.isArray(prizes) || prizes.length === 0) return;
+    row.classList.add('has-prizes');
+    row.tabIndex = 0;
+
+    const tip = document.createElement('div');
+    tip.className = 'payout-hover-card';
+    tip.setAttribute('role', 'tooltip');
+
+    const head = document.createElement('div');
+    head.className = 'payout-hover-head';
+    head.textContent = heading;
+    tip.appendChild(head);
+
+    const itemsWrap = document.createElement('div');
+    itemsWrap.className = 'payout-hover-items';
+    for (const pr of prizes) {
+      const itemEl = document.createElement('div');
+      itemEl.className = 'payout-hover-item';
+      const imgSrc = String(pr.imageSmall || pr.imageUrl || '').trim();
+      if (/^https:\/\//i.test(imgSrc)) {
+        const img = document.createElement('img');
+        img.className = 'payout-hover-thumb';
+        img.src = imgSrc;
+        img.alt = pr.name || 'Carta';
+        img.loading = 'lazy';
+        itemEl.appendChild(img);
+      }
+      const info = document.createElement('div');
+      info.className = 'payout-hover-info';
+      const nameEl = document.createElement('strong');
+      nameEl.textContent = pr.qty > 1 ? `${pr.qty}× ${pr.name}` : pr.name;
+      const valLine = document.createElement('span');
+      valLine.textContent = formatMoney(pr.value || 0, currency);
+      info.append(nameEl, valLine);
+      itemEl.appendChild(info);
+      itemsWrap.appendChild(itemEl);
+    }
+    tip.appendChild(itemsWrap);
+    row.appendChild(tip);
+  };
+
   for (const g of p.groups) {
     const row = document.createElement('div');
     row.className = 'payout-row';
 
+    const rangeLabel = formatPlaceRange(g.from, g.to, g.value <= 0);
     const label = document.createElement('div');
     label.className = 'payout-label';
-    label.textContent = formatPlaceRange(g.from, g.to, g.value <= 0);
+    label.textContent = rangeLabel;
 
     const track = document.createElement('div');
     track.className = 'payout-track';
@@ -778,6 +821,7 @@ export function renderPayoutChart(container, payouts, entryFee = 0, currency = '
     nums.append(valEl, metaEl);
 
     row.append(label, track, nums);
+    appendPrizeHoverCard(row, g.prizes, `Premios · ${rangeLabel}`);
     list.appendChild(row);
   }
 
@@ -806,6 +850,7 @@ export function renderPayoutChart(container, payouts, entryFee = 0, currency = '
     nums.append(valEl, metaEl);
 
     raffleRow.append(label, track, nums);
+    appendPrizeHoverCard(raffleRow, p.rafflePrizes, 'Premios de sorteo');
     list.appendChild(raffleRow);
   }
 
