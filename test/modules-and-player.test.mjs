@@ -106,6 +106,38 @@ function createMockMultiPortalStore({ connected = true, adminUsers = {} } = {}) 
     async getUserProfile(uid) {
       return profiles.get(uid) || { uid, preferences: { theme: 'chaos' } };
     },
+    async ensurePlayerProfile(uid, { email = '', displayName = '', photoURL = '' } = {}) {
+      const prev = profiles.get(`player:${uid}`);
+      if (prev) return prev;
+      const next = {
+        uid,
+        email,
+        displayName: displayName || 'Jugador',
+        photoURL,
+        preferredFormat: '',
+        city: '',
+        activeTournamentId: null,
+      };
+      profiles.set(`player:${uid}`, next);
+      return next;
+    },
+    async updatePlayerProfile(uid, { displayName, preferredFormat, city } = {}) {
+      const cleanName = String(displayName ?? '').trim().slice(0, 80);
+      if (!cleanName || /@/.test(cleanName)) {
+        const err = new Error('El nombre de jugador no puede estar vacío ni contener un correo');
+        err.statusCode = 400;
+        throw err;
+      }
+      const prev = profiles.get(`player:${uid}`) || { uid, preferredFormat: '', city: '', activeTournamentId: null };
+      const next = {
+        ...prev,
+        displayName: cleanName,
+        ...(preferredFormat !== undefined ? { preferredFormat: String(preferredFormat || '').trim().toLowerCase() } : {}),
+        ...(city !== undefined ? { city: String(city || '').trim().slice(0, 80) } : {}),
+      };
+      profiles.set(`player:${uid}`, next);
+      return next;
+    },
     async getUserAdminStatus(uid) {
       return profiles.get(uid)?.adminMeta?.status || 'active';
     },
@@ -390,12 +422,18 @@ describe('Multi-Portal Runtime, /play Coming-Soon & /api/player/* Contracts', ()
       assert.ok(res.headers.get('permissions-policy')?.includes('camera=(self)'), `${route} must allow same-origin camera for QR scanner`);
       const html = await res.text();
       assert.ok(html.includes('viewport-fit=cover'), `${route} must set viewport-fit=cover`);
+      assert.ok(html.includes('/play/boot-guard.js'), `${route} must load /play/boot-guard.js`);
+      assert.ok(html.includes('play-boot-loader'), `${route} must include pre-paint boot loader`);
       assert.ok(html.includes('/play/play.js'), `${route} must load /play/play.js`);
       assert.ok(html.includes('Identificarse con Google'), `${route} must offer Google Sign-In`);
       assert.ok(html.includes('play-bottom-nav'), `${route} must include mobile bottom navigation`);
       assert.ok(html.includes('play-qr-dialog'), `${route} must include QR scanner dialog`);
       assert.ok(html.includes('play-code-form'), `${route} must include unique tournament code form`);
       assert.ok(html.includes('play-store-search'), `${route} must include organizer search UI`);
+      assert.ok(html.includes('play-type-chips'), `${route} must include organizer type filter chips`);
+      assert.ok(html.includes('play-tournaments-active'), `${route} must include active tournament section`);
+      assert.ok(html.includes('play-view-profile'), `${route} must include edit profile view`);
+      assert.ok(html.includes('play-profile-form'), `${route} must include edit profile form`);
       assert.ok(html.includes('play-records-grid'), `${route} must include personal records grid`);
       assert.ok(html.includes('play-prizes-list'), `${route} must include prizes list`);
       assert.equal(html.includes('type="password"'), false);
@@ -443,7 +481,7 @@ describe('Multi-Portal Runtime, /play Coming-Soon & /api/player/* Contracts', ()
     assert.equal(await rawStatus('/admin/%2e%2e/index.html'), 403);
 
     // Frontend hygiene, camera only in /play/play.js, no leagues/per-store rankings, no innerHTML, and no cross-links
-    for (const file of ['public/play/index.html', 'public/play/play.css', 'public/play/play.js']) {
+    for (const file of ['public/play/index.html', 'public/play/play.css', 'public/play/play.js', 'public/play/boot-guard.js']) {
       const content = fs.readFileSync(file, 'utf8');
       assert.equal(/% margen/i.test(content), false, `Forbidden "% margen" in ${file}`);
       assert.equal(/eldar/i.test(content), false, `Forbidden "eldar" in ${file}`);
@@ -459,7 +497,7 @@ describe('Multi-Portal Runtime, /play Coming-Soon & /api/player/* Contracts', ()
 
     const playJs = fs.readFileSync('public/play/play.js', 'utf8');
     assert.ok(playJs.includes("import { createScopedAuthClient, formatAuthError } from '/auth.js';"));
-    assert.ok(playJs.includes("createScopedAuthClient({ appName: 'topcut-player', persistence: 'session' })"));
+    assert.ok(playJs.includes("createScopedAuthClient({ appName: 'topcut-player', persistence: 'local' })"));
     assert.equal(/^\s*(?:await\s+)?(?:signOutUser|signInWithGoogle|initFirebaseAuth|getIdToken|getCurrentUser|onAuthUserChanged)\(/m.test(playJs), false);
 
     for (const file of [
@@ -561,6 +599,30 @@ describe('Multi-Portal Runtime, /play Coming-Soon & /api/player/* Contracts', ()
 
       // Audit logs captured player.login_denied events
       assert.ok(pStore.auditLogs.some((l) => l.action === 'player.login_denied' && l.target === '/play'));
+
+      // GET / PUT /api/player/profile validates displayName and saves preferredFormat + city
+      const pAuthH = { Authorization: 'Bearer tok-player-allowed', 'Content-Type': 'application/json' };
+      const getProfRes = await fetch(`${pUrl}/api/player/profile`, { headers: pAuthH });
+      assert.equal(getProfRes.status, 200);
+      assert.equal((await getProfRes.json()).profile.displayName, 'Beta Player');
+
+      const badProfRes = await fetch(`${pUrl}/api/player/profile`, {
+        method: 'PUT',
+        headers: pAuthH,
+        body: JSON.stringify({ displayName: 'bad@email.com' }),
+      });
+      assert.equal(badProfRes.status, 400);
+
+      const putProfRes = await fetch(`${pUrl}/api/player/profile`, {
+        method: 'PUT',
+        headers: pAuthH,
+        body: JSON.stringify({ displayName: 'Beta Pro', preferredFormat: 'modern', city: 'Madrid' }),
+      });
+      assert.equal(putProfRes.status, 200);
+      const savedProf = (await putProfRes.json()).profile;
+      assert.equal(savedProf.displayName, 'Beta Pro');
+      assert.equal(savedProf.preferredFormat, 'modern');
+      assert.equal(savedProf.city, 'Madrid');
     } finally {
       await pApp.close();
     }
@@ -779,6 +841,7 @@ describe('Module Isolation: SERVICE_MODULES, players/{uid} Guard & Scoped Auth C
 
       assert.equal((await fetch(`${url}/play`)).status, 200);
       assert.equal((await fetch(`${url}/play/`)).status, 200);
+      assert.equal((await fetch(`${url}/play/boot-guard.js`)).status, 200);
       assert.equal((await fetch(`${url}/play/play.css`)).status, 200);
       assert.equal((await fetch(`${url}/play/play.js`)).status, 200);
       assert.equal((await fetch(`${url}/auth.js`)).status, 200);
@@ -1302,5 +1365,96 @@ describe('Module Isolation: SERVICE_MODULES, players/{uid} Guard & Scoped Auth C
       adminSrc.includes("createScopedAuthClient({ appName: 'topcut-admin', persistence: 'session' })")
     );
     assert.equal(/^\s*(?:await\s+)?(?:signOutUser|signInWithGoogle|initFirebaseAuth|getIdToken|getCurrentUser|onAuthUserChanged)\(/m.test(adminSrc), false);
+  });
+
+  it('aligns Firebase authDomain on *.web.app, deduplicates mobile Google double-taps, and maps missing-initial-state', () => {
+    const loaderSrc = `
+      export async function resolve(specifier, context, nextResolve) {
+        if (specifier.startsWith('https://www.gstatic.com/firebasejs/')) {
+          return { url: 'mock:' + specifier, shortCircuit: true };
+        }
+        return nextResolve(specifier, context);
+      }
+      export async function load(url, context, nextLoad) {
+        if (url.endsWith('/firebase-app.js')) {
+          return {
+            format: 'module',
+            shortCircuit: true,
+            source: \`
+              const apps = [];
+              export const getApps = () => apps;
+              export const initializeApp = (cfg, name) => {
+                globalThis.__initCfg = cfg;
+                const app = { name, cfg };
+                apps.push(app);
+                return app;
+              };
+            \`,
+          };
+        }
+        if (url.endsWith('/firebase-auth.js')) {
+          return {
+            format: 'module',
+            shortCircuit: true,
+            source: \`
+              export const browserLocalPersistence = { type: 'LOCAL' };
+              export const browserSessionPersistence = { type: 'SESSION' };
+              export const getAuth = (app) => ({ appName: app.name });
+              export const setPersistence = async () => {};
+              export const onAuthStateChanged = (_auth, cb) => { queueMicrotask(() => cb(null)); return () => {}; };
+              export class GoogleAuthProvider { setCustomParameters() {} }
+              export const signInWithPopup = () => {
+                globalThis.__popupCalls += 1;
+                return new Promise((resolve) => {
+                  setTimeout(() => resolve({ user: { uid: 'u-mob' } }), 15);
+                });
+              };
+              export const signOut = async () => {};
+            \`,
+          };
+        }
+        return nextLoad(url, context);
+      }
+    `;
+    const runSrc = `
+      import assert from 'node:assert/strict';
+      globalThis.window = { location: { hostname: 'topcut-demo.web.app' } };
+      globalThis.__popupCalls = 0;
+      const { createScopedAuthClient, formatAuthError } = await import('./public/auth.js');
+      const client = createScopedAuthClient({ appName: 'topcut-player', persistence: 'local' });
+      await client.initFirebaseAuth({
+        apiKey: 'k',
+        projectId: 'topcut-demo',
+        authDomain: 'topcut-demo.firebaseapp.com',
+      });
+      assert.equal(globalThis.__initCfg.authDomain, 'topcut-demo.web.app');
+
+      // Rapid double-tap shares one popup promise
+      const [u1, u2] = await Promise.all([
+        client.signInWithGoogle({ promptSelectAccount: true }),
+        client.signInWithGoogle({ promptSelectAccount: true }),
+      ]);
+      assert.equal(globalThis.__popupCalls, 1);
+      assert.equal(u1.uid, 'u-mob');
+      assert.equal(u2.uid, 'u-mob');
+
+      const missingMsg = formatAuthError({ message: 'Unable to process request due to missing initial state.' });
+      assert.ok(/Safari|Chrome/i.test(missingMsg));
+      assert.ok(/ventana/i.test(formatAuthError({ code: 'auth/popup-blocked' })));
+      assert.ok(/curso/i.test(formatAuthError({ code: 'auth/cancelled-popup-request' })));
+    `;
+    const child = spawnSync(
+      process.execPath,
+      [
+        '--no-warnings',
+        '--experimental-loader',
+        'data:text/javascript,' + encodeURIComponent(loaderSrc),
+        '--input-type=module',
+        '-e',
+        runSrc,
+      ],
+      { encoding: 'utf8' }
+    );
+    assert.equal(child.status, 0, child.stderr || child.stdout);
   });
 });

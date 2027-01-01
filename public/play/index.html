@@ -9,8 +9,21 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="stylesheet" href="/styles.css" />
     <link rel="stylesheet" href="/play/play.css" />
+    <link rel="preconnect" href="https://www.gstatic.com" crossorigin />
+    <script src="/play/boot-guard.js"></script>
   </head>
   <body class="play-body">
+    <!-- Pre-paint Session Restore Loader (zero flash of unauthenticated gate) -->
+    <div id="play-boot-loader" class="play-boot-loader hidden" aria-live="polite" aria-label="Restaurando sesión">
+      <div class="play-boot-card surface-card">
+        <span class="play-boot-spinner" aria-hidden="true"></span>
+        <div>
+          <strong>Cargando TopCut Play…</strong>
+          <p class="field-hint">Restaurando tu sesión</p>
+        </div>
+      </div>
+    </div>
+
     <!-- Auth Gate: Google-only allowlist (preview restricted) -->
     <main id="play-gate" class="play-gate">
       <section class="play-gate-card surface-card" aria-labelledby="play-gate-title">
@@ -57,7 +70,7 @@
     <!-- Authenticated Mobile-First Player Shell -->
     <div id="play-shell" class="play-shell hidden" role="application" aria-label="TopCut Play">
       <header class="play-topbar">
-        <div class="play-topbar-brand">
+        <button type="button" class="play-topbar-brand play-topbar-brand-btn" data-play-jump="profile" aria-label="Abrir editar perfil">
           <div class="brand-mark play-topbar-mark" aria-hidden="true">
             <svg viewBox="0 0 64 64" fill="none" width="18" height="18">
               <path class="spark-outer" d="M32 4L40 25L58 32L40 39L32 60L24 39L6 32L24 25L32 4Z" fill="currentColor" />
@@ -68,8 +81,14 @@
             <span class="play-topbar-title">TopCut Play</span>
             <span id="play-user-name" class="play-topbar-user">Jugador</span>
           </div>
-        </div>
+        </button>
         <div class="play-topbar-actions">
+          <button type="button" id="btn-play-profile" class="play-icon-btn" aria-label="Editar perfil" title="Editar perfil">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+              <circle cx="12" cy="7" r="4" />
+            </svg>
+          </button>
           <button type="button" id="btn-play-theme" class="play-icon-btn" aria-label="Cambiar tema" title="Cambiar tema">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="4" />
@@ -93,9 +112,17 @@
 
           <div class="play-section-head">
             <h2 id="play-home-heading">Tu actividad</h2>
-            <span class="field-hint">Resumen personal</span>
+            <button type="button" class="play-link-btn" data-play-jump="profile">Editar perfil</button>
           </div>
           <div id="play-home-stats" class="play-stat-grid"></div>
+
+          <div id="play-home-active-wrap" class="play-stack">
+            <div class="play-section-head">
+              <h3>Torneo activo</h3>
+              <button type="button" class="play-link-btn" data-play-jump="tournaments:active">Ver sección</button>
+            </div>
+            <div id="play-home-active"></div>
+          </div>
 
           <div class="play-section-head">
             <h3>Próximo torneo</h3>
@@ -138,7 +165,10 @@
 
           <div id="play-active-round-tournaments" class="play-active-round-slot hidden" aria-live="polite"></div>
 
-          <div class="play-segmented" role="tablist" aria-label="Filtrar mis torneos">
+          <div class="play-segmented play-segmented-3" role="tablist" aria-label="Filtrar mis torneos">
+            <button type="button" class="play-seg-btn" data-tournaments-tab="active" role="tab" aria-selected="false">
+              Activo
+            </button>
             <button type="button" class="play-seg-btn is-active" data-tournaments-tab="upcoming" role="tab" aria-selected="true">
               Próximos
             </button>
@@ -147,6 +177,7 @@
             </button>
           </div>
 
+          <div id="play-tournaments-active" class="play-stack hidden"></div>
           <div id="play-tournaments-upcoming" class="play-stack"></div>
           <div id="play-tournaments-results" class="play-stack hidden"></div>
         </section>
@@ -188,6 +219,7 @@
             </p>
           </div>
 
+          <div id="play-type-chips" class="play-chips" role="group" aria-label="Filtrar por tipo de organizador"></div>
           <div id="play-format-chips" class="play-chips" role="group" aria-label="Filtrar por formato"></div>
 
           <div id="play-stores-list" class="play-stack"></div>
@@ -211,6 +243,83 @@
             <h3>Desglose por torneo</h3>
           </div>
           <div id="play-prizes-list" class="play-stack"></div>
+        </section>
+
+        <!-- View 5: Edit Profile / Editar perfil -->
+        <section id="play-view-profile" class="play-panel hidden" data-play-panel="profile" aria-labelledby="play-profile-heading">
+          <div class="play-section-head">
+            <h2 id="play-profile-heading">Editar perfil</h2>
+            <button type="button" class="play-link-btn" data-play-jump="home">Volver</button>
+          </div>
+
+          <article class="play-card play-profile-hero">
+            <div id="play-profile-avatar" class="play-profile-avatar" aria-hidden="true">J</div>
+            <div class="play-profile-identity">
+              <strong id="play-profile-display" class="play-card-title">Jugador</strong>
+              <span id="play-profile-email" class="play-card-sub">Cuenta de Google verificada</span>
+            </div>
+          </article>
+
+          <form id="play-profile-form" class="play-card play-profile-form">
+            <div class="play-field">
+              <label for="play-profile-name">Nombre visible en torneos</label>
+              <input
+                id="play-profile-name"
+                class="play-input"
+                type="text"
+                required
+                maxlength="80"
+                autocomplete="nickname"
+                placeholder="Tu nombre o nick de jugador"
+              />
+              <span class="field-hint">Este nombre aparecerá en listas de inscritos y mesas. No puede contener @.</span>
+            </div>
+
+            <div class="play-field">
+              <label for="play-profile-format">Formato favorito</label>
+              <select id="play-profile-format" class="play-input">
+                <option value="">Sin preferencia</option>
+                <option value="commander">Commander</option>
+                <option value="modern">Modern</option>
+                <option value="standard">Standard</option>
+                <option value="pioneer">Pioneer</option>
+                <option value="pauper">Pauper</option>
+                <option value="legacy">Legacy</option>
+                <option value="draft">Draft</option>
+                <option value="sealed">Sealed</option>
+              </select>
+            </div>
+
+            <div class="play-field">
+              <label for="play-profile-city">Ciudad / Zona habitual</label>
+              <input
+                id="play-profile-city"
+                class="play-input"
+                type="text"
+                maxlength="80"
+                autocomplete="address-level2"
+                placeholder="Ej. Madrid"
+              />
+            </div>
+
+            <p id="play-profile-msg" class="play-profile-msg hidden" role="status" aria-live="polite"></p>
+
+            <button type="submit" id="btn-play-profile-save" class="mac-btn mac-btn-primary play-full-btn">
+              Guardar perfil
+            </button>
+          </form>
+
+          <article class="play-card play-profile-prefs">
+            <h3>Preferencias y sesión</h3>
+            <div class="play-profile-actions">
+              <button type="button" id="btn-play-profile-theme" class="mac-btn mac-btn-secondary play-full-btn">
+                Cambiar tema (Claro / Oscuro)
+              </button>
+              <button type="button" id="btn-play-profile-logout" class="mac-btn mac-btn-secondary play-full-btn">
+                Cerrar sesión
+              </button>
+            </div>
+          </article>
         </section>
       </main>
 

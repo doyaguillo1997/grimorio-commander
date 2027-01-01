@@ -20,12 +20,27 @@ import {
   ORGANIZATIONS_COLLECTION,
   ORGANIZATION_SLUGS_COLLECTION,
   ORGANIZATION_TYPES,
+  STORES_COLLECTION,
   TOURNAMENTS_COLLECTION,
   defaultOrgIdForUser,
   invitationDocId,
   membershipDocId,
   normalizeDoc,
 } from './collections.mjs';
+
+const ORG_TYPE_SEARCH_ALIASES = {
+  store: 'tienda store comercio',
+  club: 'club asociacion',
+  organizer: 'organizador organizacion organizer',
+};
+
+function normalizeSearchText(val) {
+  return String(val || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
 
 export function createOrgsAndMembersRepo({ getDb, assertConnected }) {
   function getOrgDocRef(orgId) {
@@ -266,6 +281,9 @@ export function createOrgsAndMembersRepo({ getDb, assertConnected }) {
           throw makeHttpError(400, 'El campo listed debe ser booleano');
         }
         updatePatch.listed = patch.listed;
+        if (!('allowInPublicDirectory' in patch)) {
+          updatePatch.allowInPublicDirectory = patch.listed;
+        }
       }
 
       if ('allowInPublicDirectory' in patch) {
@@ -273,6 +291,9 @@ export function createOrgsAndMembersRepo({ getDb, assertConnected }) {
           throw makeHttpError(400, 'El campo allowInPublicDirectory debe ser booleano');
         }
         updatePatch.allowInPublicDirectory = patch.allowInPublicDirectory;
+        if (!('listed' in patch) && patch.allowInPublicDirectory === false) {
+          updatePatch.listed = false;
+        }
       }
 
       let nextSlug = prevSlug;
@@ -344,6 +365,14 @@ export function createOrgsAndMembersRepo({ getDb, assertConnected }) {
 
       const nextName = 'name' in updatePatch ? updatePatch.name : String(existing.name || '').trim();
       const nextListed = 'listed' in updatePatch ? updatePatch.listed : Boolean(existing.listed);
+      const nextAllowDir =
+        'allowInPublicDirectory' in updatePatch
+          ? updatePatch.allowInPublicDirectory
+          : existing.allowInPublicDirectory !== false;
+
+      if (nextName && !isEmailLikeName(nextName)) {
+        updatePatch.nameLower = nextName.toLowerCase();
+      }
 
       if (nextListed) {
         if (!isValidOrganizationSlug(nextSlug)) {
@@ -379,16 +408,46 @@ export function createOrgsAndMembersRepo({ getDb, assertConnected }) {
             await deleteDoc(prevSlugRef);
           }
         }
+      } else if (nextSlug && isValidOrganizationSlug(nextSlug)) {
+        // Self-heal missing organizationSlugs entry for legacy docs
+        const slugRef = db.collection(ORGANIZATION_SLUGS_COLLECTION).doc(nextSlug);
+        const slugSnap = await readDoc(slugRef);
+        if (!slugSnap.exists) {
+          await writeDoc(
+            slugRef,
+            {
+              schemaVersion: 1,
+              slug: nextSlug,
+              organizationId: orgId,
+              updatedAt: now,
+            },
+            { merge: true }
+          );
+        }
       }
 
       updatePatch.updatedAt = now;
       await writeDoc(orgRef, updatePatch, { merge: true });
 
+      if (existing.storeId && ('listed' in updatePatch || 'allowInPublicDirectory' in updatePatch)) {
+        const storeRef = db.collection(STORES_COLLECTION).doc(String(existing.storeId));
+        await writeDoc(
+          storeRef,
+          {
+            allowInPublicDirectory: Boolean(nextListed && nextAllowDir),
+            updatedAt: now,
+          },
+          { merge: true }
+        );
+      }
+
       const nextOrg = { ...existing, ...updatePatch };
+      const effectiveListed = Boolean(nextOrg.listed && nextOrg.allowInPublicDirectory !== false);
+      const prevEffectiveListed = Boolean(existing.listed && existing.allowInPublicDirectory !== false);
       const snapshotChanged =
         (nextSlug || '') !== (prevSlug || '') ||
         sanitizePublicOrganizerName(nextOrg.name, '') !== sanitizePublicOrganizerName(existing.name, '') ||
-        Boolean(nextOrg.listed) !== Boolean(existing.listed) ||
+        effectiveListed !== prevEffectiveListed ||
         String(nextOrg.zoneCode || '') !== String(existing.zoneCode || '');
 
       return {
@@ -397,7 +456,7 @@ export function createOrgsAndMembersRepo({ getDb, assertConnected }) {
         snapshotPatch: {
           organizationSlug: nextSlug || '',
           organizationName: sanitizePublicOrganizerName(nextOrg.name, ''),
-          organizationListed: Boolean(nextOrg.listed),
+          organizationListed: effectiveListed,
           zoneCode: String(nextOrg.zoneCode || ''),
         },
       };
@@ -488,37 +547,20 @@ export function createOrgsAndMembersRepo({ getDb, assertConnected }) {
     return toPublicOrganizationView(resolved.org);
   }
 
-  async function searchPublicOrganizations({ q = '', zoneCode = '', type = '', limit = 25 } = {}) {
+  async function searchPublicOrganizations({ q = '', zoneCode = '', type = '', limit = 50 } = {}) {
     assertConnected();
     const db = getDb();
     const safeLimit = Number.isFinite(Number(limit))
-      ? Math.min(50, Math.max(1, Math.trunc(Number(limit))))
-      : 25;
+      ? Math.min(200, Math.max(1, Math.trunc(Number(limit))))
+      : 50;
 
-    let query = db.collection(ORGANIZATIONS_COLLECTION).where('listed', '==', true);
-    const zone = String(zoneCode || '').trim();
+    // Query solely by listed == true without orderBy('nameLower') so legacy docs
+    // missing nameLower are never silently excluded by Firestore.
+    const snap = await db.collection(ORGANIZATIONS_COLLECTION).where('listed', '==', true).get();
+    const zoneNorm = normalizeSearchText(zoneCode);
     const orgType = String(type || '').trim().toLowerCase();
-    const qLower = String(q || '').trim().toLowerCase();
+    const qNorm = normalizeSearchText(q);
 
-    if (zone) {
-      query = query.where('zoneCode', '==', zone);
-    }
-    if (orgType && ORGANIZATION_TYPES.includes(orgType)) {
-      query = query.where('type', '==', orgType);
-    }
-    if (qLower) {
-      query = query.where('nameLower', '>=', qLower).where('nameLower', '<=', `${qLower}\uf8ff`);
-    }
-
-    let snap;
-    try {
-      snap = await query.orderBy('nameLower', 'asc').limit(safeLimit).get();
-    } catch (err) {
-      const missingIdx =
-        err?.code === 9 || /FAILED_PRECONDITION|requires an index/i.test(String(err?.message || ''));
-      if (!missingIdx) throw err;
-      snap = await db.collection(ORGANIZATIONS_COLLECTION).where('listed', '==', true).get();
-    }
     return snap.docs
       .map((doc) => doc.data() || {})
       .filter(
@@ -527,11 +569,32 @@ export function createOrgsAndMembersRepo({ getDb, assertConnected }) {
           org.allowInPublicDirectory !== false &&
           isValidOrganizationSlug(String(org.slug || ''))
       )
-      .filter((org) => !zone || String(org.zoneCode || '') === zone)
-      .filter((org) => !orgType || !ORGANIZATION_TYPES.includes(orgType) || String(org.type || '') === orgType)
-      .filter((org) => !qLower || String(org.nameLower || org.name || '').toLowerCase().startsWith(qLower))
+      .filter((org) => {
+        if (!orgType || !ORGANIZATION_TYPES.includes(orgType)) return true;
+        const effectiveType = org.storeId ? 'store' : String(org.type || 'organizer').toLowerCase();
+        return effectiveType === orgType;
+      })
+      .filter((org) => !zoneNorm || normalizeSearchText(org.zoneCode) === zoneNorm)
+      .filter((org) => {
+        if (!qNorm) return true;
+        const effectiveType = org.storeId ? 'store' : String(org.type || 'organizer').toLowerCase();
+        const hay = normalizeSearchText(
+          [
+            org.name,
+            org.nameLower,
+            org.city,
+            org.country,
+            org.zoneCode,
+            org.slug,
+            org.description,
+            effectiveType,
+            ORG_TYPE_SEARCH_ALIASES[effectiveType] || '',
+          ].join(' ')
+        );
+        return hay.includes(qNorm);
+      })
       .sort((a, b) =>
-        String(a.nameLower || a.name || '').localeCompare(String(b.nameLower || b.name || ''))
+        String(a.name || '').localeCompare(String(b.name || ''), 'es', { sensitivity: 'base' })
       )
       .slice(0, safeLimit)
       .map((org) => toPublicOrganizationView(org));

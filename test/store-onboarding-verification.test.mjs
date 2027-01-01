@@ -612,4 +612,69 @@ describe('Additive Store Onboarding, Level 0, Level 1 Verification & Google-only
     assert.equal(selfRes.available, true);
     assert.equal(selfRes.ownedBySelf, true);
   });
+
+  it('finds legacy orgs without nameLower (accent-insensitive & by type) and syncs listed <-> allowInPublicDirectory', async () => {
+    // Seed a legacy club doc missing nameLower directly in mock Firestore
+    await store.db.collection('organizations').doc('org_legacy_club').set({
+      schemaVersion: 1,
+      type: 'club',
+      name: 'Círculo Chamberí Magic',
+      slug: 'circulo-chamberi-magic',
+      listed: true,
+      allowInPublicDirectory: true,
+      city: 'Madrid',
+      zoneCode: 'ES-28',
+      ownerUid: 'u-legacy',
+    });
+    await store.db.collection('organizationSlugs').doc('circulo-chamberi-magic').set({
+      schemaVersion: 1,
+      slug: 'circulo-chamberi-magic',
+      organizationId: 'org_legacy_club',
+    });
+
+    // Mid-word + accent-insensitive + type=club search must find legacy doc without nameLower
+    const byAccent = await (
+      await fetch(`${baseUrl}/api/player/organizers?q=chamberi&type=club`, { headers: playerH })
+    ).json();
+    assert.equal(byAccent.ok, true);
+    assert.equal(byAccent.organizers.length, 1);
+    assert.equal(byAccent.organizers[0].slug, 'circulo-chamberi-magic');
+    assert.equal(byAccent.organizers[0].type, 'club');
+
+    // Sync check: turning allowInPublicDirectory off in /api/store/profile sets org.listed=false
+    const hideRes = await fetch(`${baseUrl}/api/store/profile`, {
+      method: 'PATCH',
+      headers: orgH,
+      body: JSON.stringify({ allowInPublicDirectory: false }),
+    });
+    assert.equal(hideRes.status, 200);
+    const hiddenDir = await (
+      await fetch(`${baseUrl}/api/player/organizers?q=forja`, { headers: playerH })
+    ).json();
+    assert.equal(hiddenDir.organizers.some((o) => o.name === 'La Forja del Dado'), false);
+    const hiddenOrg = await store.getOrganization('org_u-org');
+    assert.equal(hiddenOrg.listed, false);
+
+    // Turning allowInPublicDirectory back on restores org.listed=true & searchability
+    const showRes = await fetch(`${baseUrl}/api/store/profile`, {
+      method: 'PATCH',
+      headers: orgH,
+      body: JSON.stringify({ allowInPublicDirectory: true }),
+    });
+    assert.equal(showRes.status, 200);
+    const shownDir = await (
+      await fetch(`${baseUrl}/api/player/organizers?q=forja&type=store`, { headers: playerH })
+    ).json();
+    assert.equal(shownDir.organizers.some((o) => o.name === 'La Forja del Dado'), true);
+
+    // Turning listed off via /api/account/organization syncs store.allowInPublicDirectory=false
+    const unlistedRes = await fetch(`${baseUrl}/api/account/organization`, {
+      method: 'PATCH',
+      headers: orgH,
+      body: JSON.stringify({ listed: false }),
+    });
+    assert.equal(unlistedRes.status, 200);
+    const orgStore = await store.getStoreByOrganizationId('org_u-org');
+    assert.equal(orgStore.allowInPublicDirectory, false);
+  });
 });

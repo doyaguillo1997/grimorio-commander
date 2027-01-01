@@ -9,6 +9,20 @@ import {
 const PLAYER_NOINDEX_HEADERS = { 'X-Robots-Tag': 'noindex, nofollow' };
 const SAFE_PLAYER_RESOURCE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
+const PLAYER_ORG_TYPE_ALIASES = {
+  store: 'tienda store comercio',
+  club: 'club asociacion',
+  organizer: 'organizador organizacion organizer',
+};
+
+function normalizeSearchText(val) {
+  return String(val || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
 function buildEndpoints(authEnabled) {
   const s = authEnabled ? 'active' : 'coming-soon';
   return [
@@ -234,6 +248,8 @@ export function createPlayerModule({
           player: {
             ...player,
             displayName: profile?.displayName || player.displayName,
+            preferredFormat: profile?.preferredFormat || '',
+            city: profile?.city || '',
             activeTournamentId: profile?.activeTournamentId || null,
           },
         },
@@ -270,7 +286,11 @@ export function createPlayerModule({
         return sendJsonResp(req, res, 501, { ok: false, module: 'player', error: 'Perfil no disponible' }, corsHeaders);
       }
       try {
-        const profile = await store.updatePlayerProfile(player.uid, { displayName: body.displayName });
+        const profile = await store.updatePlayerProfile(player.uid, {
+          displayName: body.displayName,
+          ...(body.preferredFormat !== undefined ? { preferredFormat: body.preferredFormat } : {}),
+          ...(body.city !== undefined ? { city: body.city } : {}),
+        });
         return sendJsonResp(req, res, 200, { ok: true, module: 'player', profile }, corsHeaders);
       } catch (err) {
         return sendJsonResp(req, res, err.statusCode || 400, { ok: false, module: 'player', error: err.message }, corsHeaders);
@@ -353,7 +373,8 @@ export function createPlayerModule({
       );
       if (!player) return true;
 
-      const q = String(url?.searchParams?.get('q') || '').trim().toLowerCase();
+      const q = String(url?.searchParams?.get('q') || '').trim();
+      const qNorm = normalizeSearchText(q);
       const zoneCode = String(url?.searchParams?.get('zone') || '').trim();
       const type = String(url?.searchParams?.get('type') || '').trim().toLowerCase();
       const format = String(url?.searchParams?.get('format') || '').trim().toLowerCase();
@@ -361,10 +382,10 @@ export function createPlayerModule({
       const [linkedRaw, searchedOrgs, allPublicEvents, myRegs] = await Promise.all([
         typeof store?.listPlayerStores === 'function' ? store.listPlayerStores(player.uid) : [],
         typeof store?.searchPublicOrganizations === 'function'
-          ? store.searchPublicOrganizations({ zoneCode, type, limit: 50 })
+          ? store.searchPublicOrganizations({ q, zoneCode, type, limit: 100 })
           : [],
         typeof store?.listPublicTournaments === 'function'
-          ? store.listPublicTournaments({ zoneCode, format, includeInProgress: true, limit: 50 })
+          ? store.listPublicTournaments({ zoneCode, format, includeInProgress: true, limit: 100 })
           : [],
         typeof store?.listPlayerRegistrations === 'function'
           ? store.listPlayerRegistrations(player.uid)
@@ -397,15 +418,50 @@ export function createPlayerModule({
         });
       }
 
+      // Merge any listed org referenced by public tournaments that wasn't already returned
+      const mergedOrgs = Array.isArray(searchedOrgs) ? [...searchedOrgs] : [];
+      const seenOrgSlugs = new Set(
+        mergedOrgs.map((o) => String(o?.slug || '').toLowerCase()).filter(Boolean)
+      );
+      if (typeof store?.getPublicOrganizationBySlug === 'function') {
+        const missingSlugs = Array.from(eventsBySlug.keys()).filter((s) => !seenOrgSlugs.has(s));
+        if (missingSlugs.length > 0) {
+          const extras = await Promise.all(
+            missingSlugs.map((slug) => store.getPublicOrganizationBySlug(slug).catch(() => null))
+          );
+          for (const extra of extras) {
+            if (!extra?.slug) continue;
+            const slugLower = String(extra.slug).toLowerCase();
+            if (seenOrgSlugs.has(slugLower)) continue;
+            seenOrgSlugs.add(slugLower);
+            mergedOrgs.push(extra);
+          }
+        }
+      }
+
+      const getEffectiveType = (org) =>
+        org?.isStore ? 'store' : String(org?.type || 'organizer').toLowerCase();
+
       const matchQuery = (org) => {
-        if (!q) return true;
-        const hay = [org.name, org.city, org.country, org.zoneCode, org.slug, org.description]
-          .join(' ')
-          .toLowerCase();
-        return hay.includes(q);
+        if (!qNorm) return true;
+        const effType = getEffectiveType(org);
+        const hay = normalizeSearchText(
+          [
+            org.name,
+            org.city,
+            org.country,
+            org.zoneCode,
+            org.slug,
+            org.description,
+            effType,
+            PLAYER_ORG_TYPE_ALIASES[effType] || '',
+          ].join(' ')
+        );
+        return hay.includes(qNorm);
       };
 
-      const organizers = searchedOrgs
+      const organizers = mergedOrgs
+        .filter((org) => !type || getEffectiveType(org) === type)
         .filter((org) => matchQuery(org))
         .map((org) => {
           const slug = String(org.slug || '').toLowerCase();
@@ -417,7 +473,10 @@ export function createPlayerModule({
             tournaments,
           };
         })
-        .filter((org) => !format || org.tournaments.length > 0);
+        .filter((org) => !format || org.tournaments.length > 0)
+        .sort((a, b) =>
+          String(a.name || '').localeCompare(String(b.name || ''), 'es', { sensitivity: 'base' })
+        );
 
       const linkedStores = linkedRaw
         .map((l) => {

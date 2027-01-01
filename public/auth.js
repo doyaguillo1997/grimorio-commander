@@ -1,5 +1,18 @@
 const FIREBASE_SDK_VERSION = '11.6.0';
 
+function resolveSameOriginFirebaseConfig(cfg) {
+  if (!cfg || typeof cfg !== 'object') return cfg;
+  if (typeof window === 'undefined' || !window.location?.hostname || !cfg.projectId) {
+    return cfg;
+  }
+  const host = String(window.location.hostname).toLowerCase();
+  const pid = String(cfg.projectId).toLowerCase();
+  if (host === `${pid}.web.app` || host === `${pid}.firebaseapp.com`) {
+    return { ...cfg, authDomain: host };
+  }
+  return cfg;
+}
+
 /**
  * Creates an isolated Firebase Auth client backed by a named Firebase App and
  * explicit storage persistence so separate portals do not share or clobber
@@ -13,6 +26,7 @@ export function createScopedAuthClient({ appName = 'topcut-store', persistence =
   let authMod = null;
   let currentUser = null;
   let initPromise = null;
+  let googleSignInPromise = null;
   const listeners = new Set();
 
   function notify() {
@@ -43,11 +57,13 @@ export function createScopedAuthClient({ appName = 'topcut-store', persistence =
     }
   }
 
-  async function initFirebaseAuth(firebaseConfig) {
-    if (!firebaseConfig || !firebaseConfig.apiKey || !firebaseConfig.projectId) {
+  async function initFirebaseAuth(rawConfig) {
+    if (!rawConfig || !rawConfig.apiKey || !rawConfig.projectId) {
       return { enabled: false };
     }
     if (initPromise) return initPromise;
+
+    const firebaseConfig = resolveSameOriginFirebaseConfig(rawConfig);
 
     initPromise = (async () => {
       try {
@@ -103,14 +119,24 @@ export function createScopedAuthClient({ appName = 'topcut-store', persistence =
     return initPromise;
   }
 
-  async function signInWithGoogle({ promptSelectAccount = false } = {}) {
-    if (!authInstance || !authMod) throw new Error('Autenticación no disponible');
+  function signInWithGoogle({ promptSelectAccount = false } = {}) {
+    if (!authInstance || !authMod) {
+      return Promise.reject(new Error('Autenticación no disponible'));
+    }
+    if (googleSignInPromise) return googleSignInPromise;
     const provider = new authMod.GoogleAuthProvider();
     if (promptSelectAccount && typeof provider.setCustomParameters === 'function') {
       provider.setCustomParameters({ prompt: 'select_account' });
     }
-    const cred = await authMod.signInWithPopup(authInstance, provider);
-    return cred.user;
+    // Keep signInWithPopup synchronous inside the click turn (no await before it)
+    // to preserve mobile popup permissions, and deduplicate double taps.
+    googleSignInPromise = authMod
+      .signInWithPopup(authInstance, provider)
+      .then((cred) => cred.user)
+      .finally(() => {
+        googleSignInPromise = null;
+      });
+    return googleSignInPromise;
   }
 
   async function signInWithEmail(email, password) {
@@ -201,6 +227,19 @@ export function formatAuthError(err) {
   }
   if (code === 'auth/popup-closed-by-user') {
     return 'Inicio de sesión cancelado.';
+  }
+  if (code === 'auth/cancelled-popup-request') {
+    return 'Ya hay un inicio de sesión en curso. Completa la ventana abierta.';
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'El navegador bloqueó la ventana de Google. Permite ventanas emergentes o abre la página en Safari / Chrome.';
+  }
+  if (
+    code === 'auth/missing-initial-state' ||
+    code === 'auth/web-storage-unsupported' ||
+    /missing initial state/i.test(String(err?.message || ''))
+  ) {
+    return 'No se pudo validar el estado temporal de Google en este navegador. Si abriste el enlace desde otra app o lector QR, ábrelo en Safari o Chrome e inténtalo de nuevo.';
   }
   return err?.message || 'Error al iniciar sesión.';
 }

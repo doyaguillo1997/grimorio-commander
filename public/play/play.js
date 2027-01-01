@@ -1,9 +1,24 @@
 import { createScopedAuthClient, formatAuthError } from '/auth.js';
 
-const playerAuth = createScopedAuthClient({ appName: 'topcut-player', persistence: 'session' });
+const playerAuth = createScopedAuthClient({ appName: 'topcut-player', persistence: 'local' });
 const THEME_STORAGE_KEY = 'commander-calc-theme';
 const PENDING_CODE_KEY = 'topcut_pending_join_code';
+const PLAYER_SESSION_HINT_KEY = 'topcut:play-had-session';
+const PLAYER_LAST_TAB_KEY = 'topcut:play-last-tab';
+const PUBLIC_CONFIG_CACHE_KEY = 'topcut:public-config:v1';
+const VALID_RESTORABLE_TABS = new Set(['home', 'tournaments', 'explore', 'prizes', 'profile']);
 const FORMATS = ['Todos', 'Commander', 'Modern', 'Standard', 'Pauper', 'Pioneer', 'Draft', 'Sealed'];
+const ORG_TYPE_FILTERS = [
+  { key: 'all', label: 'Todos' },
+  { key: 'store', label: 'Tiendas' },
+  { key: 'club', label: 'Clubs' },
+  { key: 'organizer', label: 'Organizadores' },
+];
+const ORG_TYPE_LABELS = {
+  store: 'Tienda',
+  club: 'Club',
+  organizer: 'Organizador',
+};
 
 const $ = (id) => document.getElementById(id);
 
@@ -15,6 +30,7 @@ const els = {
   shell: $('play-shell'),
   main: $('play-main'),
   userName: $('play-user-name'),
+  profileBtn: $('btn-play-profile'),
   themeBtn: $('btn-play-theme'),
   logoutBtn: $('btn-play-logout'),
   // Active Round
@@ -31,10 +47,12 @@ const els = {
   roundDetailBtn: $('btn-play-round-detail'),
   // Home
   homeStats: $('play-home-stats'),
+  homeActive: $('play-home-active'),
   homeNext: $('play-home-next'),
   homeRecent: $('play-home-recent'),
   quickQrBtn: $('btn-play-quick-qr'),
   // Tournaments
+  tournamentsActive: $('play-tournaments-active'),
   tournamentsUpcoming: $('play-tournaments-upcoming'),
   tournamentsResults: $('play-tournaments-results'),
   // Explore
@@ -42,12 +60,25 @@ const els = {
   linkedStoresWrap: $('play-linked-stores-wrap'),
   linkedStores: $('play-linked-stores'),
   storeSearch: $('play-store-search'),
+  typeChips: $('play-type-chips'),
   formatChips: $('play-format-chips'),
   storesList: $('play-stores-list'),
   // Prizes
   recordsGrid: $('play-records-grid'),
   prizesSummary: $('play-prizes-summary'),
   prizesList: $('play-prizes-list'),
+  // Profile
+  profileAvatar: $('play-profile-avatar'),
+  profileDisplay: $('play-profile-display'),
+  profileEmail: $('play-profile-email'),
+  profileForm: $('play-profile-form'),
+  profileName: $('play-profile-name'),
+  profileFormat: $('play-profile-format'),
+  profileCity: $('play-profile-city'),
+  profileMsg: $('play-profile-msg'),
+  profileSaveBtn: $('btn-play-profile-save'),
+  profileThemeBtn: $('btn-play-profile-theme'),
+  profileLogoutBtn: $('btn-play-profile-logout'),
   // QR + Code Sheet
   qrBtn: $('btn-play-qr'),
   qrDialog: $('play-qr-dialog'),
@@ -79,13 +110,19 @@ const els = {
 let activePlayer = null;
 let activeTab = 'home';
 let activeTournamentSubtab = 'upcoming';
+let activeTypeChip = 'all';
 let activeFormatChip = 'Todos';
 let openStoreSlug = '';
 let verifyingSession = false;
 let toastTimer = null;
+let authReady = false;
+let authBootTimeout = null;
+let lastOrganizersError = '';
 
 let myActiveTournamentId = null;
 let myRegistrations = [];
+let activeTournamentDetail = null;
+let activeTournamentDetailId = '';
 let directoryOrganizers = [];
 let linkedStoresData = [];
 let searchDebounceTimer = null;
@@ -448,8 +485,369 @@ function closeRoundSheet() {
   }
 }
 
+function finishAuthBoot() {
+  if (authBootTimeout) {
+    clearTimeout(authBootTimeout);
+    authBootTimeout = null;
+  }
+  delete document.documentElement.dataset.authBoot;
+}
+
+function setSessionHint(active) {
+  try {
+    if (active) localStorage.setItem(PLAYER_SESSION_HINT_KEY, '1');
+    else localStorage.removeItem(PLAYER_SESSION_HINT_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function readLastTab() {
+  try {
+    const t = localStorage.getItem(PLAYER_LAST_TAB_KEY) || '';
+    return VALID_RESTORABLE_TABS.has(t) ? t : '';
+  } catch {
+    return '';
+  }
+}
+
+function saveLastTab(tab) {
+  try {
+    if (VALID_RESTORABLE_TABS.has(tab)) {
+      localStorage.setItem(PLAYER_LAST_TAB_KEY, tab);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function clearLastTab() {
+  try {
+    localStorage.removeItem(PLAYER_LAST_TAB_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function getCachedPublicConfig() {
+  try {
+    const raw = localStorage.getItem(PUBLIC_CONFIG_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed?.firebase?.apiKey && parsed?.firebase?.projectId) return parsed;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchPublicConfig() {
+  try {
+    const res = await fetch('/api/config', { headers: { Accept: 'application/json' } });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    if (data) {
+      try {
+        localStorage.setItem(
+          PUBLIC_CONFIG_CACHE_KEY,
+          JSON.stringify({
+            authRequired: data.authRequired !== false,
+            allowEmailPasswordAuth: data.allowEmailPasswordAuth === true,
+            firebase: data.firebase || null,
+          })
+        );
+      } catch {
+        // ignore storage quota errors
+      }
+      return data;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function orgTypeLabel(org) {
+  const key = org?.isStore ? 'store' : String(org?.type || 'organizer').toLowerCase();
+  return ORG_TYPE_LABELS[key] || 'Organizador';
+}
+
+function getCurrentActiveTournamentItem() {
+  const live = getActiveInProgressItem();
+  if (live) return live;
+  const active = myRegistrations.filter(
+    (it) => it.registration?.status !== 'dropped' && it.tournament?.status !== 'closed'
+  );
+  if (myActiveTournamentId) {
+    const byId = active.find((it) => it.tournament?.id === myActiveTournamentId);
+    if (byId) return byId;
+  }
+  const checkedIn = active.find((it) => it.registration?.status === 'checked_in');
+  return checkedIn || null;
+}
+
+function renderActiveSectionHome() {
+  if (!els.homeActive) return;
+  els.homeActive.textContent = '';
+  const item = getCurrentActiveTournamentItem();
+  if (!item) {
+    const upcoming = myRegistrations.find(
+      (it) => it.tournament?.status === 'published' && it.registration?.status === 'registered'
+    );
+    if (upcoming) {
+      const card = el('article', 'play-card');
+      card.append(
+        el('p', 'play-card-sub', 'Aún no has hecho check-in en tu próximo torneo.'),
+        el('strong', 'play-card-title', upcoming.tournament?.name || 'Torneo próximo')
+      );
+      const actions = el('div', 'play-quick-actions');
+      const ciBtn = el('button', 'mac-btn mac-btn-primary play-btn-sm', 'Hacer check-in');
+      ciBtn.type = 'button';
+      ciBtn.addEventListener('click', () => checkInTournament(upcoming.tournament.id));
+      const scanBtn = el('button', 'mac-btn mac-btn-secondary play-btn-sm', 'Scan / Código');
+      scanBtn.type = 'button';
+      scanBtn.addEventListener('click', openQrSheet);
+      actions.append(ciBtn, scanBtn);
+      card.appendChild(actions);
+      els.homeActive.appendChild(card);
+    } else {
+      els.homeActive.appendChild(
+        makeEmptyCard(
+          'No estás participando en ningún torneo activo ahora mismo.',
+          'Buscar tiendas',
+          () => setActiveTab('explore')
+        )
+      );
+    }
+    return;
+  }
+  els.homeActive.appendChild(makeRegistrationCard(item, { hero: true }));
+}
+
+async function loadActiveTournamentDetail(tournamentId) {
+  if (!tournamentId) {
+    activeTournamentDetail = null;
+    activeTournamentDetailId = '';
+    return;
+  }
+  const { ok, data } = await apiFetch(`/api/player/tournaments/${encodeURIComponent(tournamentId)}`);
+  if (!ok || !data?.ok || !data?.tournament) return;
+  activeTournamentDetail = data.tournament;
+  activeTournamentDetailId = tournamentId;
+  renderActiveTournamentPanel();
+}
+
+function renderActiveTournamentPanel() {
+  if (!els.tournamentsActive) return;
+  els.tournamentsActive.textContent = '';
+  const item = getCurrentActiveTournamentItem();
+  if (!item) {
+    els.tournamentsActive.appendChild(
+      makeEmptyCard(
+        'No tienes ningún torneo activo en este momento. Haz check-in en un torneo próximo o escanea un código QR.',
+        'Scan / Código',
+        openQrSheet
+      )
+    );
+    return;
+  }
+
+  const ev =
+    activeTournamentDetail && activeTournamentDetailId === item.tournament?.id
+      ? { ...item.tournament, ...activeTournamentDetail }
+      : item.tournament || {};
+  const reg = item.registration || {};
+  const isInProgress = ev.status === 'in_progress';
+
+  const card = el('article', 'play-card play-card-hero');
+  const head = el('div', 'play-card-row');
+  const info = el('div');
+  info.append(
+    el('span', 'play-pill play-pill-accent', formatEventLabel(ev.format)),
+    el('h3', 'play-card-title', ev.name || 'Torneo activo'),
+    el('p', 'play-card-sub', [ev.organizationName, ev.zoneCode].filter(Boolean).join(' · ') || 'Organizador')
+  );
+  head.append(
+    info,
+    el(
+      'span',
+      `play-pill ${isInProgress || reg.status === 'checked_in' ? 'play-pill-positive' : 'play-pill-accent'}`,
+      isInProgress ? 'En curso' : reg.status === 'checked_in' ? 'Check-in OK' : 'Inscrito'
+    )
+  );
+  card.appendChild(head);
+
+  const meta = el('div', 'play-detail-grid');
+  const cells = [
+    ['Fecha', ev.playedAt || '—'],
+    ['Entrada', formatMoney(ev.entryFee, ev.currency)],
+    ['Plazas', seatsLabel(ev)],
+    ['Sistema', scoringModeLabel(ev)],
+  ];
+  if (ev.joinCode) cells.push(['Código', ev.joinCode]);
+  cells.push(['Pago', reg.paid ? 'Pagado' : 'Pendiente']);
+  for (const [k, v] of cells) {
+    const cell = el('div', 'play-detail-cell');
+    cell.append(el('span', '', k), el('strong', '', v));
+    meta.appendChild(cell);
+  }
+  card.appendChild(meta);
+
+  const actions = el('div', 'play-active-actions');
+  if (isInProgress) {
+    const roundBtn = el('button', 'mac-btn mac-btn-primary play-full-btn', 'Ver ronda actual');
+    roundBtn.type = 'button';
+    roundBtn.addEventListener('click', () => openRoundSheet(item));
+    actions.appendChild(roundBtn);
+  }
+  if (reg.status !== 'checked_in') {
+    const ciBtn = el('button', 'mac-btn mac-btn-primary play-full-btn', 'Hacer check-in');
+    ciBtn.type = 'button';
+    ciBtn.addEventListener('click', () => checkInTournament(ev.id));
+    actions.appendChild(ciBtn);
+  }
+  const rowBtns = el('div', 'play-quick-actions');
+  const refreshBtn = el('button', 'mac-btn mac-btn-secondary play-btn-sm', 'Actualizar');
+  refreshBtn.type = 'button';
+  refreshBtn.addEventListener('click', async () => {
+    await loadRegistrations();
+    await loadActiveTournamentDetail(ev.id);
+    showToast('Torneo activo actualizado.');
+  });
+  const leaveBtn = el(
+    'button',
+    'mac-btn mac-btn-secondary play-btn-sm',
+    isInProgress ? 'Retirarme (drop)' : 'Liberar plaza'
+  );
+  leaveBtn.type = 'button';
+  leaveBtn.addEventListener('click', () => leaveTournament(ev.id));
+  rowBtns.append(refreshBtn, leaveBtn);
+  actions.appendChild(rowBtns);
+  card.appendChild(actions);
+  els.tournamentsActive.appendChild(card);
+
+  // Announced prizes card
+  const prizes = Array.isArray(ev.publicPrizes) ? ev.publicPrizes : [];
+  if (prizes.length > 0) {
+    const pCard = el('article', 'play-card');
+    pCard.appendChild(el('h3', 'play-card-title', 'Premios anunciados'));
+    const pList = el('div', 'play-detail-prizes');
+    for (const p of prizes) {
+      const label = [p.place, p.qty > 1 ? `${p.qty}×` : '', p.name || p.kind].filter(Boolean).join(' ');
+      pList.appendChild(el('div', 'play-detail-prize-row', label));
+    }
+    pCard.appendChild(pList);
+    els.tournamentsActive.appendChild(pCard);
+  }
+
+  // Standings / attendees (strictly when enabled by organizer publicVisibility)
+  if (Array.isArray(ev.standings) && ev.standings.length > 0) {
+    const sCard = el('article', 'play-card');
+    sCard.appendChild(el('h3', 'play-card-title', 'Clasificación del torneo'));
+    const sList = el('div', 'play-active-list');
+    for (const row of ev.standings) {
+      const rEl = el('div', 'play-active-list-row');
+      rEl.append(
+        el('span', '', `#${row.rank} · ${row.displayName || 'Jugador'}`),
+        el('strong', '', `${row.points ?? 0} pts`)
+      );
+      sList.appendChild(rEl);
+    }
+    sCard.appendChild(sList);
+    els.tournamentsActive.appendChild(sCard);
+  }
+  if (Array.isArray(ev.attendees) && ev.attendees.length > 0) {
+    const aCard = el('article', 'play-card');
+    aCard.appendChild(el('h3', 'play-card-title', `Inscritos (${ev.attendees.length})`));
+    const aList = el('div', 'play-active-list');
+    for (const att of ev.attendees) {
+      const rEl = el('div', 'play-active-list-row');
+      rEl.appendChild(el('span', '', att.displayName || 'Jugador'));
+      aList.appendChild(rEl);
+    }
+    aCard.appendChild(aList);
+    els.tournamentsActive.appendChild(aCard);
+  }
+}
+
+function setProfileMsg(msg = '', kind = '') {
+  if (!els.profileMsg) return;
+  if (!msg) {
+    els.profileMsg.textContent = '';
+    els.profileMsg.className = 'play-profile-msg hidden';
+    return;
+  }
+  els.profileMsg.textContent = msg;
+  els.profileMsg.className = `play-profile-msg${kind ? ` is-${kind}` : ''}`;
+}
+
+function renderProfile() {
+  const p = activePlayer || {};
+  const name = p.displayName || p.email || 'Jugador';
+  if (els.profileAvatar) {
+    els.profileAvatar.textContent = String(name).trim().charAt(0).toUpperCase() || 'J';
+  }
+  if (els.profileDisplay) els.profileDisplay.textContent = name;
+  if (els.profileEmail) els.profileEmail.textContent = p.email || 'Cuenta de Google verificada';
+  if (els.profileName) els.profileName.value = p.displayName || '';
+  if (els.profileFormat) els.profileFormat.value = p.preferredFormat || '';
+  if (els.profileCity) els.profileCity.value = p.city || '';
+  if (els.userName) els.userName.textContent = name;
+}
+
+async function loadProfile() {
+  const { ok, data } = await apiFetch('/api/player/profile');
+  if (!ok || !data?.ok || !data?.profile) return;
+  activePlayer = { ...(activePlayer || {}), ...data.profile };
+  renderProfile();
+}
+
+async function saveProfileForm(e) {
+  e.preventDefault();
+  setProfileMsg('');
+  const displayName = String(els.profileName?.value || '').trim();
+  const preferredFormat = String(els.profileFormat?.value || '').trim();
+  const city = String(els.profileCity?.value || '').trim();
+  if (!displayName) {
+    setProfileMsg('El nombre de jugador no puede estar vacío.', 'error');
+    els.profileName?.focus();
+    return;
+  }
+  if (displayName.includes('@')) {
+    setProfileMsg('El nombre visible no puede contener un correo electrónico (@).', 'error');
+    els.profileName?.focus();
+    return;
+  }
+  if (els.profileSaveBtn) {
+    els.profileSaveBtn.disabled = true;
+    els.profileSaveBtn.textContent = 'Guardando…';
+  }
+  try {
+    const { ok, data } = await apiFetch('/api/player/profile', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ displayName, preferredFormat, city }),
+    });
+    if (!ok || !data?.ok) {
+      setProfileMsg(data?.error || 'No se pudo guardar el perfil.', 'error');
+      return;
+    }
+    activePlayer = { ...(activePlayer || {}), ...(data.profile || {}) };
+    renderProfile();
+    setProfileMsg('Perfil guardado correctamente.', 'ok');
+    showToast('Perfil actualizado.');
+    await loadRegistrations();
+  } finally {
+    if (els.profileSaveBtn) {
+      els.profileSaveBtn.disabled = false;
+      els.profileSaveBtn.textContent = 'Guardar perfil';
+    }
+  }
+}
+
 function renderHome() {
   renderActiveRoundSlots();
+  renderActiveSectionHome();
   const activeList = myRegistrations.filter(
     (it) => it.tournament?.status !== 'closed' && it.registration?.status !== 'dropped'
   );
@@ -488,6 +886,8 @@ function renderTournaments() {
   const upcoming = myRegistrations.filter((it) => it.tournament?.status !== 'closed');
   const closed = myRegistrations.filter((it) => it.tournament?.status === 'closed');
 
+  renderActiveTournamentPanel();
+
   els.tournamentsUpcoming.textContent = '';
   if (upcoming.length > 0) {
     for (const item of upcoming) {
@@ -513,14 +913,36 @@ function renderTournaments() {
 }
 
 function setTournamentSubtab(tab) {
-  activeTournamentSubtab = tab === 'results' ? 'results' : 'upcoming';
+  const allowed = ['active', 'upcoming', 'results'];
+  activeTournamentSubtab = allowed.includes(tab) ? tab : 'upcoming';
   for (const btn of document.querySelectorAll('[data-tournaments-tab]')) {
     const isAct = btn.getAttribute('data-tournaments-tab') === activeTournamentSubtab;
     btn.classList.toggle('is-active', isAct);
     btn.setAttribute('aria-selected', String(isAct));
   }
+  els.tournamentsActive?.classList.toggle('hidden', activeTournamentSubtab !== 'active');
   els.tournamentsUpcoming.classList.toggle('hidden', activeTournamentSubtab !== 'upcoming');
   els.tournamentsResults.classList.toggle('hidden', activeTournamentSubtab !== 'results');
+  if (activeTournamentSubtab === 'active') {
+    const item = getCurrentActiveTournamentItem();
+    if (item?.tournament?.id) loadActiveTournamentDetail(item.tournament.id);
+  }
+}
+
+function renderTypeChips() {
+  if (!els.typeChips) return;
+  els.typeChips.textContent = '';
+  for (const entry of ORG_TYPE_FILTERS) {
+    const chip = el('button', `play-chip${entry.key === activeTypeChip ? ' is-active' : ''}`, entry.label);
+    chip.type = 'button';
+    chip.setAttribute('aria-pressed', String(entry.key === activeTypeChip));
+    chip.addEventListener('click', () => {
+      activeTypeChip = entry.key;
+      renderTypeChips();
+      loadOrganizers();
+    });
+    els.typeChips.appendChild(chip);
+  }
 }
 
 function renderFormatChips() {
@@ -565,7 +987,7 @@ function buildOrganizerCard(org, { isLinkedSection = false } = {}) {
   titleRow.append(el('span', 'play-store-title', org.name || 'Organizador'), verifyPill);
   info.append(
     titleRow,
-    el('span', 'play-store-meta', [org.type, org.city, org.zoneCode].filter(Boolean).join(' · ') || 'Organizador')
+    el('span', 'play-store-meta', [orgTypeLabel(org), org.city, org.zoneCode].filter(Boolean).join(' · ') || 'Organizador')
   );
 
   const right = el('div', 'play-store-right');
@@ -665,9 +1087,17 @@ function renderStores() {
   }
 
   els.storesList.textContent = '';
+  if (lastOrganizersError) {
+    els.storesList.appendChild(
+      makeEmptyCard(lastOrganizersError, 'Reintentar', () => loadOrganizers())
+    );
+    return;
+  }
   if (directoryOrganizers.length === 0) {
     els.storesList.appendChild(
-      makeEmptyCard('No se encontraron tiendas públicas con ese filtro.')
+      makeEmptyCard(
+        'No se encontraron tiendas, clubs u organizadores públicos con ese filtro. Asegúrate de que tengan «Visible en buscador» activado en su perfil público.'
+      )
     );
     return;
   }
@@ -706,21 +1136,36 @@ async function loadRegistrations() {
   renderHome();
   renderTournaments();
   renderPrizes();
+  const activeItem = getCurrentActiveTournamentItem();
+  if (activeItem?.tournament?.id && activeTournamentSubtab === 'active') {
+    loadActiveTournamentDetail(activeItem.tournament.id);
+  }
 }
 
 async function loadOrganizers() {
   const params = new URLSearchParams();
   const q = String(els.storeSearch?.value || '').trim();
   if (q) params.set('q', q);
+  if (activeTypeChip && activeTypeChip !== 'all') {
+    params.set('type', activeTypeChip);
+  }
   if (activeFormatChip && activeFormatChip !== 'Todos') {
     params.set('format', activeFormatChip.toLowerCase());
   }
   const qs = params.toString();
   const { ok, data } = await apiFetch(`/api/player/organizers${qs ? `?${qs}` : ''}`);
-  if (!ok || !data?.ok) return;
+  if (!ok || !data?.ok) {
+    lastOrganizersError = data?.error || 'No se pudieron cargar las tiendas y organizadores.';
+    renderStores();
+    return;
+  }
+  lastOrganizersError = '';
   linkedStoresData = Array.isArray(data.linkedStores) ? data.linkedStores : [];
   directoryOrganizers = Array.isArray(data.organizers) ? data.organizers : [];
-  if (!openStoreSlug && directoryOrganizers.length > 0) {
+  if (
+    directoryOrganizers.length > 0 &&
+    !directoryOrganizers.some((o) => o.slug === openStoreSlug)
+  ) {
     openStoreSlug = directoryOrganizers[0].slug || '';
   }
   renderHome();
@@ -966,8 +1411,8 @@ async function startCameraScanner() {
 }
 
 function setActiveTab(tab) {
-  const allowed = ['home', 'tournaments', 'explore', 'prizes'];
-  activeTab = allowed.includes(tab) ? tab : 'home';
+  activeTab = VALID_RESTORABLE_TABS.has(tab) ? tab : 'home';
+  if (activePlayer) saveLastTab(activeTab);
 
   for (const panel of document.querySelectorAll('[data-play-panel]')) {
     panel.classList.toggle('hidden', panel.getAttribute('data-play-panel') !== activeTab);
@@ -977,6 +1422,11 @@ function setActiveTab(tab) {
     btn.classList.toggle('is-active', isAct);
     if (isAct) btn.setAttribute('aria-current', 'page');
     else btn.removeAttribute('aria-current');
+  }
+  els.profileBtn?.classList.toggle('is-active', activeTab === 'profile');
+  if (activeTab === 'profile' && activePlayer) {
+    setProfileMsg('');
+    renderProfile();
   }
   if (els.main) els.main.scrollTo({ top: 0, behavior: 'auto' });
   window.scrollTo({ top: 0, behavior: 'auto' });
@@ -1090,6 +1540,8 @@ function showGate() {
   stopCamera();
   stopRoundTimer();
   activePlayer = null;
+  activeTournamentDetail = null;
+  activeTournamentDetailId = '';
   document.documentElement.classList.remove('play-shell-open');
   document.body.classList.remove('play-shell-open');
   els.shell.classList.add('hidden');
@@ -1099,14 +1551,21 @@ function showGate() {
 async function showShell(player) {
   activePlayer = player;
   myActiveTournamentId = player.activeTournamentId || null;
-  els.userName.textContent = player.displayName || player.email || 'Jugador';
+  const savedTab = readLastTab();
+  if (savedTab) activeTab = savedTab;
+  renderProfile();
   document.documentElement.classList.add('play-shell-open');
   document.body.classList.add('play-shell-open');
   els.gate.classList.add('hidden');
   els.shell.classList.remove('hidden');
+  renderTypeChips();
   renderFormatChips();
+  renderHome();
+  renderTournaments();
   setActiveTab(activeTab);
-  await Promise.all([loadRegistrations(), loadOrganizers()]);
+  finishAuthBoot();
+
+  await Promise.all([loadRegistrations(), loadOrganizers(), loadProfile()]);
 
   // Auto-resolve pending QR deep link (?code=XXXXXX) saved before Google sign-in
   let pendingCode = '';
@@ -1131,7 +1590,10 @@ async function verifyPlayerSession() {
   if (verifyingSession) return;
   const user = playerAuth.getCurrentUser();
   if (!user) {
+    setSessionHint(false);
+    clearLastTab();
     showGate();
+    finishAuthBoot();
     return;
   }
   verifyingSession = true;
@@ -1140,16 +1602,35 @@ async function verifyPlayerSession() {
     if (!ok || !data?.ok || !data?.player) {
       const msg =
         data?.error || 'No tienes permisos para acceder al portal de jugadores. Acceso en vista previa privada.';
+      setSessionHint(false);
+      clearLastTab();
       await playerAuth.signOutUser();
       showGate();
       showGateError(msg);
+      finishAuthBoot();
       return;
     }
+    setSessionHint(true);
     showGateError('');
     await showShell(data.player);
   } finally {
     verifyingSession = false;
   }
+}
+
+function setGoogleButtonLabel(text, disabled) {
+  if (!els.googleBtn) return;
+  els.googleBtn.disabled = Boolean(disabled);
+  const span = els.googleBtn.querySelector('span');
+  if (span) span.textContent = text;
+}
+
+async function handleSignOut() {
+  setSessionHint(false);
+  clearLastTab();
+  await playerAuth.signOutUser();
+  showGate();
+  showGateError('');
 }
 
 function bindDialogBackdropDismiss(dialogEl, closeFn) {
@@ -1185,6 +1666,10 @@ async function boot() {
 
   els.gateThemeBtn?.addEventListener('click', toggleTheme);
   els.themeBtn?.addEventListener('click', toggleTheme);
+  els.profileBtn?.addEventListener('click', () => setActiveTab('profile'));
+  els.profileThemeBtn?.addEventListener('click', toggleTheme);
+  els.profileForm?.addEventListener('submit', saveProfileForm);
+  els.profileLogoutBtn?.addEventListener('click', handleSignOut);
 
   for (const btn of document.querySelectorAll('[data-play-tab]')) {
     btn.addEventListener('click', () => setActiveTab(btn.getAttribute('data-play-tab')));
@@ -1229,35 +1714,61 @@ async function boot() {
     if (document.hidden) stopCamera();
   });
 
-  els.logoutBtn?.addEventListener('click', async () => {
-    await playerAuth.signOutUser();
-    showGate();
+  els.logoutBtn?.addEventListener('click', handleSignOut);
+
+  // Bind Google login immediately and keep disabled until Firebase Auth finishes initializing
+  // so rapid mobile taps cannot trigger duplicate popup handoffs.
+  setGoogleButtonLabel('Conectando…', true);
+  els.googleBtn?.addEventListener('click', async () => {
+    if (!authReady) return;
     showGateError('');
+    setGoogleButtonLabel('Abriendo Google…', true);
+    try {
+      await playerAuth.signInWithGoogle({ promptSelectAccount: true });
+    } catch (err) {
+      showGateError(formatAuthError(err));
+    } finally {
+      setGoogleButtonLabel('Identificarse con Google', false);
+    }
   });
 
-  const configRes = await fetch('/api/config', { headers: { Accept: 'application/json' } }).catch(() => null);
-  const config = configRes && configRes.ok ? await configRes.json().catch(() => null) : null;
+  // Fail-safe so the boot loader can never hang indefinitely if Firebase CDN is unreachable
+  authBootTimeout = setTimeout(() => finishAuthBoot(), 8000);
+
+  const cachedConfig = getCachedPublicConfig();
+  const freshConfigPromise = fetchPublicConfig();
+  const config = cachedConfig?.firebase ? cachedConfig : await freshConfigPromise;
   if (!config || !config.firebase) {
-    if (els.googleBtn) els.googleBtn.disabled = true;
+    setSessionHint(false);
+    clearLastTab();
+    setGoogleButtonLabel('Identificarse con Google', true);
+    showGate();
+    finishAuthBoot();
     showGateError('Autenticación de Google no configurada en este entorno.');
     return;
   }
 
   playerAuth.onAuthUserChanged((user) => {
-    if (user) verifyPlayerSession();
-    else showGate();
-  });
-
-  await playerAuth.initFirebaseAuth(config.firebase);
-
-  els.googleBtn?.addEventListener('click', async () => {
-    showGateError('');
-    try {
-      await playerAuth.signInWithGoogle({ promptSelectAccount: true });
-    } catch (err) {
-      showGateError(formatAuthError(err));
+    if (user) {
+      verifyPlayerSession();
+    } else {
+      setSessionHint(false);
+      clearLastTab();
+      showGate();
+      finishAuthBoot();
     }
   });
+
+  const initRes = await playerAuth.initFirebaseAuth(config.firebase);
+  if (initRes?.enabled) {
+    authReady = true;
+    setGoogleButtonLabel('Identificarse con Google', false);
+  } else {
+    setGoogleButtonLabel('Identificarse con Google', true);
+    showGate();
+    finishAuthBoot();
+    showGateError('No se pudo inicializar el inicio de sesión con Google.');
+  }
 }
 
 boot();

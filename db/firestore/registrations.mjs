@@ -322,6 +322,8 @@ export function createRegistrationsRepo({ getDb, assertConnected, getOrganizatio
         displayName: safeName,
         email: normEmail,
         photoURL: typeof photoURL === 'string' ? photoURL.slice(0, 400) : '',
+        preferredFormat: '',
+        city: '',
         activeTournamentId: null,
         createdAt: now,
         updatedAt: now,
@@ -339,7 +341,13 @@ export function createRegistrationsRepo({ getDb, assertConnected, getOrganizatio
         patch.updatedAt = now;
         await ref.set(patch, { merge: true });
       }
-      profile = { uid: cleanUid, ...existing, ...patch };
+      profile = {
+        uid: cleanUid,
+        preferredFormat: '',
+        city: '',
+        ...existing,
+        ...patch,
+      };
     }
 
     if (normEmail) {
@@ -362,7 +370,7 @@ export function createRegistrationsRepo({ getDb, assertConnected, getOrganizatio
     return { uid: cleanUid, ...(snap.data() || {}) };
   }
 
-  async function updatePlayerProfile(uid, { displayName } = {}) {
+  async function updatePlayerProfile(uid, { displayName, preferredFormat, city } = {}) {
     assertConnected();
     const cleanUid = String(uid || '').trim();
     if (!cleanUid) throw makeHttpError(400, 'uid requerido');
@@ -370,11 +378,57 @@ export function createRegistrationsRepo({ getDb, assertConnected, getOrganizatio
     if (!cleanName || /@/.test(cleanName)) {
       throw makeHttpError(400, 'El nombre de jugador no puede estar vacío ni contener un correo');
     }
-    const now = new Date().toISOString();
+    const patch = {
+      schemaVersion: 1,
+      uid: cleanUid,
+      displayName: cleanName,
+      updatedAt: new Date().toISOString(),
+    };
+    if (preferredFormat !== undefined) {
+      const fmt = String(preferredFormat ?? '').trim().toLowerCase();
+      if (fmt && !/^[a-z0-9_-]{1,32}$/.test(fmt)) {
+        throw makeHttpError(400, 'Formato favorito inválido');
+      }
+      patch.preferredFormat = fmt;
+    }
+    if (city !== undefined) {
+      patch.city = String(city ?? '').trim().slice(0, 80);
+    }
+
     const ref = getPlayerRef(cleanUid);
-    await ref.set({ schemaVersion: 1, uid: cleanUid, displayName: cleanName, updatedAt: now }, { merge: true });
+    await ref.set(patch, { merge: true });
+
+    // Best-effort propagation of displayName to active registrations & linked store rosters
+    const db = getDb();
+    try {
+      const regCol = db.collection(REGISTRATIONS_COLLECTION);
+      if (typeof regCol.where === 'function') {
+        const regSnap = await regCol.where('playerUid', '==', cleanUid).get();
+        if (regSnap && !regSnap.empty) {
+          await Promise.all(
+            regSnap.docs
+              .filter((d) => d.data()?.status !== 'dropped')
+              .map((d) => d.ref.set({ displayName: cleanName, updatedAt: patch.updatedAt }, { merge: true }))
+          );
+        }
+      }
+      const spCol = db.collection(STORE_PLAYERS_COLLECTION);
+      if (typeof spCol.where === 'function') {
+        const spSnap = await spCol.where('playerUid', '==', cleanUid).get();
+        if (spSnap && !spSnap.empty) {
+          await Promise.all(
+            spSnap.docs.map((d) =>
+              d.ref.set({ displayName: cleanName, updatedAt: patch.updatedAt }, { merge: true })
+            )
+          );
+        }
+      }
+    } catch {
+      // Non-fatal: player profile itself is already saved
+    }
+
     const snap = await ref.get();
-    return { uid: cleanUid, ...(snap.data() || {}) };
+    return { uid: cleanUid, preferredFormat: '', city: '', ...(snap.data() || {}) };
   }
 
   async function joinStoreForPlayer({

@@ -289,24 +289,55 @@ export function createStoresRepo({
       }
     }
 
+    const effectiveName = String(orgPatch.name || existingOrg?.name || existingStore.name || '').trim();
+    if (effectiveName && !isEmailLikeName(effectiveName)) {
+      orgPatch.nameLower = effectiveName.toLowerCase();
+    }
+
+    let resolvedSlug = existingOrg?.slug ? String(existingOrg.slug) : '';
     if (allowInPublicDirectory !== undefined) {
       if (typeof allowInPublicDirectory !== 'boolean') {
         throw makeHttpError(400, 'allowInPublicDirectory debe ser booleano.');
       }
       storePatch.allowInPublicDirectory = allowInPublicDirectory;
       orgPatch.allowInPublicDirectory = allowInPublicDirectory;
+      orgPatch.listed = allowInPublicDirectory;
+
+      if (allowInPublicDirectory === true) {
+        const db = getDb();
+        if (resolvedSlug && isValidOrganizationSlug(resolvedSlug)) {
+          const slugRef = db.collection(ORGANIZATION_SLUGS_COLLECTION).doc(resolvedSlug);
+          const slugSnap = await slugRef.get();
+          if (!slugSnap.exists) {
+            await slugRef.set(
+              { schemaVersion: 1, slug: resolvedSlug, organizationId: orgId, updatedAt: now },
+              { merge: true }
+            );
+          }
+        } else {
+          resolvedSlug = await reserveUniqueSlugForOrg(
+            db,
+            orgId,
+            effectiveName || 'tienda',
+            now
+          );
+          orgPatch.slug = resolvedSlug;
+        }
+      }
     }
 
     await getStoreRef(existingStore.id).set(storePatch, { merge: true });
     await getOrgRef(orgId).set(orgPatch, { merge: true });
 
     if (typeof syncOrgSnapshotToTournaments === 'function' && existingOrg) {
+      const nextListed =
+        allowInPublicDirectory !== undefined
+          ? allowInPublicDirectory
+          : Boolean(existingOrg.listed && existingOrg.allowInPublicDirectory !== false);
       await syncOrgSnapshotToTournaments(orgId, {
-        organizationSlug: existingOrg.slug || '',
+        organizationSlug: resolvedSlug || existingOrg.slug || '',
         organizationName: orgPatch.name || existingOrg.name || '',
-        organizationListed:
-          Boolean(existingOrg.listed) &&
-          (orgPatch.allowInPublicDirectory ?? existingOrg.allowInPublicDirectory) !== false,
+        organizationListed: nextListed,
         zoneCode: orgPatch.zoneCode || existingOrg.zoneCode || '',
       });
     }

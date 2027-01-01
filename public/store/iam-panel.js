@@ -174,7 +174,9 @@ export function createIamPanelController({
     }
     if (iamEls.orgCity) iamEls.orgCity.value = org.city || '';
     if (iamEls.orgZone) iamEls.orgZone.value = org.zoneCode || '';
-    if (iamEls.orgListed) iamEls.orgListed.checked = Boolean(org.listed);
+    if (iamEls.orgListed) {
+      iamEls.orgListed.checked = org.slug ? Boolean(org.listed) : org.allowInPublicDirectory !== false;
+    }
   }
 
   function showIamStatus(msg = '', isError = true) {
